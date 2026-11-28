@@ -66,7 +66,7 @@ test("Coach returns no invented legs and tells the user when the entire prop boa
       requestedLegs: 15, askText: "15 leg NBA player props only", signal: AbortSignal.timeout(5000),
     });
     assert.deepEqual(result.picks, []);
-    assert.match(result.note, /Prop markets unavailable right now/);
+    assert.match(result.deliveryStatus ?? "", /Prop markets unavailable right now/);
     assert.ok(propRequests.length >= 3 && propRequests.length <= 6);
     assert.equal(new Set(propRequests).size, propRequests.length);
   } finally { globalThis.fetch = original; }

@@ -1,6 +1,6 @@
 import { coachCanStartRemainingGameLines, coachGameLinePasses, coachGameSideCounts } from "./coachGameLineOrder.ts";
 import { evaluateCoachQualification } from "./coach/qualifyCoachCandidate.ts";
-import { coachLineHoldReason } from "./coachSpreadPolicy.ts";
+import { capCoachMoneylineGrade, coachLineHoldReason } from "./coachSpreadPolicy.ts";
 import { applyDeliveryGroundingGate } from "./coachDeliveryGrounding.ts";
 import { propRequestCooldown } from "./propRequestCooldown.ts";
 import { prioritizeUnscannedPropSeeds, distinctPropSimSeeds, postedPropCoverageForBatch, propDistributionIdentity, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
@@ -1649,14 +1649,15 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         manifestRecorder.recordMarketFound(row.pick);
         const simHit = gameSimHitForPick(row.pick, sim);
         if (sim) manifestRecorder.recordGameLineSimulated();
-        const lineHold = coachLineHoldReason({ ...row.pick, finalAiScore: row.finalAiScore });
+        const lineHold = coachLineHoldReason({ ...row.pick, edgePct: row.edgePct, finalAiScore: row.finalAiScore });
         if (lineHold) {
           opts.onGameLineEvaluated?.(row.pick, lineHold);
           if (lineHold === "check_line") opts.onCheckLine?.(row.pick);
           opts.propAudit?.observe(row.pick, "grading", lineHold);
           continue;
         }
-        const leg = scoredFromEvalRow(row, opts.perfByFamily, simHit, opts.calibration);
+        const capped = capCoachMoneylineGrade({ ...row.pick, finalAiScore: row.finalAiScore });
+        const leg = scoredFromEvalRow({ ...row, pick: capped, finalAiScore: capped.finalAiScore ?? row.finalAiScore }, opts.perfByFamily, simHit, opts.calibration);
         opts.onGameLineEvaluated?.(
           row.pick,
           leg ? evaluateCoachQualification(leg.pick).reason : "simulation_or_grade_unavailable",

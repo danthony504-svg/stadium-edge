@@ -95,6 +95,8 @@ type Role = "user" | "assistant";
 type CoachResponseKind = "nleg_ticket" | "recommendation" | "qa";
 
 type CoachMessage = {
+  deliveryStatus?: string;
+  researchOnly?: boolean;
   heldLines?: { spreads: string[]; totals: string[] };
   id: string;
   role: Role;
@@ -335,6 +337,7 @@ export default function CoachScreen() {
         /** Absolute flush while props still scoring — honest shortfall, not quality bar. */
         propsPending?: boolean;
         heldLines?: CoachMessage["heldLines"];
+        deliveryStatus?: string;
       },
     ) => {
       const picks = dedupePicksByMarketLadder(opts.picks);
@@ -413,6 +416,7 @@ export default function CoachScreen() {
             ? Math.max(0, Date.now() - sessionRef.current.startedAtMs)
             : undefined,
         text: storedText,
+        deliveryStatus: opts.deliveryStatus,
         heldLines: storedPicks.length && !coachPremiumUnlocked && !isFreeTwoLegCoachPreview(opts.requestedLegs)
           ? undefined : opts.heldLines,
         requestedLegs: opts.requestedLegs || undefined,
@@ -570,6 +574,7 @@ export default function CoachScreen() {
         id: assistantId,
         role: "assistant",
         text: "",
+        researchOnly: parlayBuild && researchTesterUnlocked,
         building: true,
         buildStatus: hasOutgoingImages
           ? "Reading your ticket photo…"
@@ -752,7 +757,7 @@ export default function CoachScreen() {
               if (sendGenRef.current !== sendGen) return;
               patchAssistant(assistantId, { buildStatus: status });
             },
-            onPartialPicks: (picks) => {
+            onPartialPicks: (picks, deliveryStatus) => {
               if (sendGenRef.current !== sendGen) return;
               // Buffer raw picks for build/flush logic only — never leave identity in message state for free users.
               pendingTicketPicksRef.current = [...picks];
@@ -791,6 +796,7 @@ export default function CoachScreen() {
                   finishSession(assistantId, {
                     picks: validated,
                     text: "",
+                    deliveryStatus,
                     requestedLegs,
                     propsPending: false,
                   });
@@ -910,6 +916,7 @@ export default function CoachScreen() {
                 building: false,
                 buildStatus: undefined,
                 picks: storedLate,
+                deliveryStatus: result.deliveryStatus,
                 // A late upgrade gets its actual delivery time, not the earlier shortfall time.
                 buildDurationMs:
                   requestedLegs >= 2 && picks.length > 0 && sessionRef.current.startedAtMs > 0
@@ -965,6 +972,7 @@ export default function CoachScreen() {
             // Full N/N after revalidation — never surface budget-stop copy.
             text: sanitizeCoachUserNote(result.note),
             heldLines: result.heldLines,
+            deliveryStatus: result.deliveryStatus,
             requestedLegs,
           });
           return;
@@ -1213,10 +1221,11 @@ export default function CoachScreen() {
                     <View key={`${item.id}-pick-${idx}`} style={{ paddingHorizontal: 12 }}>
                       <PickCard
                         pick={displayPick}
+                        badge={item.researchOnly ? { text: "Research only", tone: "value" } : undefined}
                         freeCoachPreview={isFreeTwoLegCoachPreview(item.requestedLegs)}
                         onPress={statsHandlerFor(pick)}
                         lockPickDetails={freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).showSubscribeToReveal}
-                        allowSlipActions={item.responseKind !== "nleg_ticket" && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).allowSlipActions}
+                        allowSlipActions={!item.researchOnly && item.responseKind !== "nleg_ticket" && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).allowSlipActions}
                       />
                     </View>
                   );
@@ -1271,6 +1280,11 @@ export default function CoachScreen() {
                       </Pressable>
                     ) : null}
                   </View>
+                ) : null}
+                {item.deliveryStatus ? (
+                  <Text style={{ marginHorizontal: 16, color: colors.mutedForeground, fontFamily: FONT.body }}>
+                    {item.deliveryStatus}
+                  </Text>
                 ) : null}
                 {item.heldLines && (item.heldLines.spreads.length + item.heldLines.totals.length > 0) ? (
                   <View style={{ paddingHorizontal: 16 }}>

@@ -11,6 +11,7 @@ export function summarizeCoachGameLineDecisions(decisions: readonly string[]) {
     missing_score: "missing score",
     sim_unsupported: "unsupported simulation",
     sim_invalid: "invalid simulation",
+    moneyline_edge_outlier: "moneyline edge above calibration guard",
     check_line: "held pending calibration",
   };
   for (const reason of decisions) {
