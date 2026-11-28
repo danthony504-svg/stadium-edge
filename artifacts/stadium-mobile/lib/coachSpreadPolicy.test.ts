@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coachLineHoldReason, coachTimeBudgetNote } from "./coachSpreadPolicy.ts";
+import { capCoachMoneylineGrade, coachLineHoldReason, coachTimeBudgetNote } from "./coachSpreadPolicy.ts";
 import { applyDeliveryGroundingGate } from "./coachDeliveryGrounding.ts";
 import { capGradeForConfidence } from "./finalAiScore.ts";
 
@@ -68,4 +68,19 @@ test("Coach holds game and team totals while preserving player overs and unders"
     assert.equal(coachLineHoldReason({ ...extreme, market }), "check_line");
   }
   assert.equal(coachLineHoldReason({ market: "Total", sport: "nba", isProp: true }), null);
+});
+
+test("moneyline guard blocks the Nets +205 outlier and uses a tighter underdog ceiling", () => {
+  assert.equal(coachLineHoldReason({ market: "Moneyline", odds: 205, finalAiScore: { edgePct: 21.9, simHit: 0.547 } }), "moneyline_edge_outlier");
+  assert.equal(coachLineHoldReason({ market: "Moneyline", odds: 205, edgePct: 11 }), "moneyline_edge_outlier");
+  assert.equal(coachLineHoldReason({ market: "Moneyline", odds: -120, edgePct: 15 }), null);
+  assert.equal(coachLineHoldReason({ market: "Moneyline", odds: -120, edgePct: 15.1 }), "moneyline_edge_outlier");
+  assert.equal(coachLineHoldReason({ market: "Moneyline", odds: 205, edgePct: 10 }), null);
+});
+
+test("uncalibrated moneyline scores are capped at B without raising a lower grade", () => {
+  const pick = { market: "Moneyline", finalAiScore: { grade: "B+" } } as Parameters<typeof capCoachMoneylineGrade>[0];
+  assert.equal(capCoachMoneylineGrade(pick).finalAiScore?.grade, "B");
+  const lower = { market: "Moneyline", finalAiScore: { grade: "C+" } } as Parameters<typeof capCoachMoneylineGrade>[0];
+  assert.equal(capCoachMoneylineGrade(lower).finalAiScore?.grade, "C+");
 });
