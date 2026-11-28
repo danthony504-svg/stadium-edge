@@ -73,6 +73,7 @@ test("Coach holds game and team totals while preserving player overs and unders"
 test("moneyline guard blocks the Nets +205 outlier and uses a tighter underdog ceiling", () => {
   assert.equal(coachLineHoldReason({ market: "Moneyline", odds: 205, finalAiScore: { edgePct: 21.9, simHit: 0.547 } }), "moneyline_edge_outlier");
   assert.equal(coachLineHoldReason({ market: "Moneyline", odds: 205, edgePct: 11 }), "moneyline_edge_outlier");
+  assert.equal(coachLineHoldReason({ market: "Moneyline", odds: -120, edgePct: 14.9 }), null);
   assert.equal(coachLineHoldReason({ market: "Moneyline", odds: -120, edgePct: 15 }), null);
   assert.equal(coachLineHoldReason({ market: "Moneyline", odds: -120, edgePct: 15.1 }), "moneyline_edge_outlier");
   assert.equal(coachLineHoldReason({ market: "Moneyline", odds: 205, edgePct: 10 }), null);
