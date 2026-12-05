@@ -287,7 +287,10 @@ export function matchCoachTimedEvent(
   events: readonly CoachTimedEvent[],
   toleranceMs: number,
 ): { event: CoachTimedEvent } | {
-  reason: "invalid_start_time" | "team_name_mismatch" | "start_time_outside_tolerance" | "ambiguous";
+  reason: "invalid_start_time" | "team_name_mismatch" | "ambiguous";
+} | {
+  reason: "start_time_outside_tolerance";
+  offsetsMinutes: number[];
 } {
   const start = Date.parse(odds.startTime);
   if (!Number.isFinite(start)) return { reason: "invalid_start_time" };
@@ -304,5 +307,8 @@ export function matchCoachTimedEvent(
     .map(event => [event.eventId, event]));
   if (matches.size > 1) return { reason: "ambiguous" };
   const event = matches.values().next().value;
-  return event ? { event } : { reason: "start_time_outside_tolerance" };
+  return event ? { event } : {
+    reason: "start_time_outside_tolerance",
+    offsetsMinutes: timed.map(candidate => (Date.parse(candidate.startTime) - start) / 60_000),
+  };
 }
