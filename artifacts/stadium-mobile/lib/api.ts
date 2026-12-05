@@ -2273,6 +2273,7 @@ export async function fetchPropSimulations(
     awayTeamId?: string | null;
     /** ESPN team ids keyed by "Away @ Home" (and nickname fallback). */
     teamIdsByGame?: Map<string, PropSimTeamIds>;
+    boundPropEvents?: ReadonlyMap<string, PropSimTeamIds>;
     startsAt?: string;
     weatherImpact?: number | null;
     tier?: "quick" | "deep";
@@ -2286,6 +2287,7 @@ export async function fetchPropSimulations(
   let historyCoalesced = 0;
   type BuiltProp = {
     startsAt?: string | null;
+    providerEventId?: string;
     player: string;
     market: string;
     line: number;
@@ -2313,7 +2315,9 @@ export async function fetchPropSimulations(
     const sport = (p.sport ?? pool?.sport ?? "").toLowerCase();
     if (!sport) continue;
     const game = p.game ?? pool?.game ?? "";
-    const dedupeKey = `${p.player}|${market}|${p.propLine}|${side}|${game}`;
+    const providerEventId = p.eventId ?? pool?.eventId ?? undefined;
+    if (opts?.boundPropEvents && (!providerEventId || !opts.boundPropEvents.has(providerEventId))) continue;
+    const dedupeKey = `${p.player}|${market}|${p.propLine}|${side}|${opts?.boundPropEvents ? providerEventId : game}`;
     if (seenKeys.has(dedupeKey)) continue;
     seenKeys.add(dedupeKey);
 
@@ -2340,6 +2344,7 @@ export async function fetchPropSimulations(
       athleteId: p.athleteId ?? pool?.athleteId,
       playerTeamId: pool?.playerTeamId ?? null,
       startsAt: pool?.startsAt ?? null,
+      providerEventId,
       sport,
       game,
       ...(additionalLines.length ? { additionalLines } : {}),
@@ -2352,7 +2357,7 @@ export async function fetchPropSimulations(
 
   const byGame = new Map<string, BuiltProp[]>();
   for (const row of props) {
-    const label = row.game || "_unknown";
+    const label = (opts?.boundPropEvents ? row.providerEventId : row.game) || "_unknown";
     const arr = byGame.get(label) ?? [];
     arr.push(row);
     byGame.set(label, arr);
@@ -2370,9 +2375,11 @@ export async function fetchPropSimulations(
       let awayTeamId = opts?.awayTeamId ?? null;
 
       const fromMap =
-        gameLabel !== "_unknown"
-          ? resolvePropSimTeamIds(gameLabel, opts?.teamIdsByGame, sport)
-          : null;
+        opts?.boundPropEvents
+          ? opts.boundPropEvents.get(gameLabel)
+          : gameLabel !== "_unknown"
+            ? resolvePropSimTeamIds(gameLabel, opts?.teamIdsByGame, sport)
+            : null;
       if (fromMap) {
         homeTeamId = fromMap.homeTeamId;
         awayTeamId = fromMap.awayTeamId;
@@ -2405,7 +2412,7 @@ export async function fetchPropSimulations(
         chunks.map((chunk) =>
           fetchPropSimulationsBatch(
             sport,
-            chunk.map(({ game: _g, ...r }) => {
+            chunk.map(({ game: _g, providerEventId: _event, ...r }) => {
               const own = String(r.playerTeamId ?? "").trim();
               const hId = String(homeTeamId ?? "").trim();
               const aId = String(awayTeamId ?? "").trim();
@@ -2433,19 +2440,32 @@ export async function fetchPropSimulations(
           ),
         ),
       );
-      return chunkRows;
+      return { chunkRows, eventKey: gameLabel };
     }),
   );
 
-  for (const chunkResults of gameResults) {
-    for (const batch of chunkResults) {
+  const resultOwners = new Map<string, string>();
+  const ambiguousKeys = new Set<string>();
+  function setResult(key: string, value: PropSimulationResult, eventKey: string) {
+    const owner = resultOwners.get(key);
+    if (opts?.boundPropEvents && owner != null && owner !== eventKey) {
+      ambiguousKeys.add(key);
+      out.delete(key);
+      return;
+    }
+    if (ambiguousKeys.has(key)) return;
+    resultOwners.set(key, eventKey);
+    out.set(key, value);
+  }
+  for (const { chunkRows, eventKey } of gameResults) {
+    for (const batch of chunkRows) {
       historyShared += batch.historyShared ?? 0;
       historyCoalesced += batch.historyCoalesced ?? 0;
       for (const [athleteId, hist] of Object.entries(batch.playerHistories ?? {})) {
         if (!playerHistories[athleteId]) playerHistories[athleteId] = hist;
       }
       for (const row of batch.props) {
-        out.set(row.key, row);
+        setResult(row.key, row, eventKey);
         // Expand shared-draw ladder into per-line map entries so every genuine
         // provider rung can be graded without a second Monte Carlo request.
         const bySide = row.lineHitRatesBySide;
@@ -2464,8 +2484,8 @@ export async function fetchPropSimulations(
             if (!Number.isFinite(line) || hit == null) continue;
             for (const market of markets) {
               const key = `${row.player}|${market}|${line}|${side}`;
-              if (out.has(key)) continue;
-              out.set(key, {
+              if (out.has(key) && (!opts?.boundPropEvents || resultOwners.get(key) === eventKey)) continue;
+              setResult(key, {
                 ...row,
                 key,
                 market,
@@ -2473,7 +2493,7 @@ export async function fetchPropSimulations(
                 side,
                 hitProbability: hit,
                 lineHitRates: undefined,
-              });
+              }, eventKey);
             }
           }
         }

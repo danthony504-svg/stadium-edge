@@ -68,3 +68,32 @@ test("full-board scanner rejects a missing ESPN slate explicitly", async () => {
     target: 2, oddsGames: [], propPool: [], realOdds: [], gameMeta: [], teamIdMap: new Map(),
   }), /coach_espn_slate_missing/);
 });
+
+test("Coach prop rematches use bound team IDs and suppress colliding legacy responses", async t => {
+  const { fetchPropSimulations } = await import("./api.ts");
+  const calls: { homeTeamId: string; awayTeamId: string; props: Array<{ opponentTeamId: string }> }[] = [];
+  const key = "Player One|player_points|20.5|Over";
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json({ props: [{ key, market: "player_points", hitProbability: 0.7 }] });
+  });
+  const game = "Away @ Home";
+  const rows = ["first", "second", "unbound"].map(eventId => ({
+    eventId, game, sport: "nba", player: "Player One", line: 20.5, side: "Over" as const,
+    odds: -110, marketLabel: "Points", marketKey: "player_points",
+    playerTeamId: "11", athleteId: "123",
+  }));
+  const picks = rows.map(row => ({
+    ...row, isProp: true, propLine: row.line, propSide: row.side, propMarketKey: row.marketKey,
+  }));
+  const result = await fetchPropSimulations(picks, rows, {
+    boundPropEvents: new Map([
+      ["first", { homeTeamId: "11", awayTeamId: "22" }],
+      ["second", { homeTeamId: "11", awayTeamId: "33" }],
+    ]),
+  });
+  assert.deepEqual(calls.map(c => [c.homeTeamId, c.awayTeamId, c.props[0]?.opponentTeamId]).sort(), [
+    ["11", "22", "22"], ["11", "33", "33"],
+  ]);
+  assert.equal(result.hits.has(key), false);
+});

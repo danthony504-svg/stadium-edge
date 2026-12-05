@@ -193,7 +193,7 @@ function poolRowForPropPick(pick: ParsedPick, pool: PropPoolEntry[]): PropPoolEn
       e.player === pick.player &&
       e.side === pick.propSide &&
       (pick.propLine == null || e.line === pick.propLine) &&
-      (pick.game ? e.game === pick.game : true),
+      (pick.eventId ? e.eventId === pick.eventId : !pick.game || e.game === pick.game),
   );
 }
 
@@ -439,7 +439,7 @@ export async function simPropBatch(
   pool: PropPoolEntry[],
   teamIdsByGame?: Map<string, GameTeamIds>,
   signal?: AbortSignal,
-  batchOpts?: { enrichTimeoutMs?: number; coverage?: ParsedPick[] },
+  batchOpts?: { enrichTimeoutMs?: number; coverage?: ParsedPick[]; boundPropEvents?: ReadonlyMap<string, GameTeamIds> },
 ): Promise<{
   hits: Map<string, { hitProbability: number | null; nullReason?: string | null }>;
   timedOut: boolean;
@@ -452,7 +452,7 @@ export async function simPropBatch(
   try {
     const simResult = await runCoachBounded(
       childSignal => fetchPropSimulations(batch, pool,
-        { tier: "deep", teamIdsByGame: teamIdsByGame as Map<string, PropSimTeamIds> | undefined }, childSignal),
+        { tier: "deep", teamIdsByGame: teamIdsByGame as Map<string, PropSimTeamIds> | undefined, boundPropEvents: batchOpts?.boundPropEvents }, childSignal),
       PROP_SIM_BATCH_TIMEOUT_MS, signal,
     );
     const postedCoverage = postedPropCoverageForBatch(batchOpts?.coverage ?? batch, batch);
@@ -962,7 +962,7 @@ export async function simPropPoolUntilQualified(
     const batch = rankedProps.slice(simIndex, simIndex + batchSize);
     simIndex += batch.length;
     const wave = await simPropBatch(batch, pool, opts.teamIdsByGame, signal, {
-      enrichTimeoutMs, coverage: rankedAll,
+      enrichTimeoutMs, coverage: rankedAll, boundPropEvents: opts.boundPropEvents,
     });
     for (const [k, v] of wave.hits) propHits.set(k, v);
     for (const [k, v] of Object.entries(wave.playerHistory)) {
