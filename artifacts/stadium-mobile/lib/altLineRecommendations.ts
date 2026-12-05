@@ -540,9 +540,12 @@ export function attachSimAltOptionsToPicks(
     let evaluated = false;
 
     if (isGameLinePick(pick) && !pick.isProp) {
-      const evalLines = evalLinesForGame(pick.game, opts.evalLinesByGame);
-      let sim = opts.gameSimulations.get(pick.game);
-      if (!sim) {
+      const eventId = pick.espnEventId;
+      const evalLines = eventId
+        ? opts.evalLinesByGame.get(eventId) ?? []
+        : evalLinesForGame(pick.game, opts.evalLinesByGame);
+      let sim = opts.gameSimulations.get(eventId ?? pick.game);
+      if (!sim && !eventId) {
         for (const [k, v] of opts.gameSimulations) {
           if (norm(k) === norm(pick.game)) {
             sim = v;

@@ -17,3 +17,24 @@ test('full-game simulation does not wait for irrelevant team period fetches; NBA
  await fetchSlateGameSimulationsWithStatus(new Map([[game,[{sport:'nba',game,market:'Q1 Spread',pick:'Audit Home -2.5',odds:-110}]]]),ids);
  assert.equal(requests.filter(r=>r.url.includes('team-period-stats')).length,2);
 });
+
+test("bound rematches issue distinct simulation requests without a label fallback", async t => {
+  const requests: { espnEventId: string; homeTeamId: string; awayTeamId: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    return Response.json({ espnEventId: body.espnEventId });
+  });
+  const game = "Rematch Away @ Rematch Home";
+  const line = { sport: "nba", game, market: "Moneyline", pick: "Rematch Home", odds: -110 };
+  const ids = { sport: "nba", homeTeamId: "11", awayTeamId: "22", homeTeam: "Rematch Home", awayTeam: "Rematch Away" };
+  const board = new Map([["401900001", [line]], ["401900002", [line]], ["unbound", [line]]]);
+  const bound = new Map([["401900001", ids], ["401900002", ids]]);
+  const result = await fetchSlateGameSimulationsWithStatus(board, new Map([[game, ids]]), undefined, bound);
+  assert.deepEqual(requests.map(({ espnEventId, homeTeamId, awayTeamId }) =>
+    [espnEventId, homeTeamId, awayTeamId]).sort(), [
+    ["401900001", "11", "22"], ["401900002", "11", "22"],
+  ]);
+  assert.deepEqual([...result.sims.keys()].sort(), ["401900001", "401900002"]);
+  assert.deepEqual(result.unresolved, ["unbound"]);
+});

@@ -248,6 +248,7 @@ export async function fetchSlateGameSimulationsWithStatus(
   evalLinesByGame: Map<string, RealOddsEntry[]>,
   teamIdsByGame: Map<string, GameTeamIds>,
   signal?: AbortSignal,
+  boundEvents?: ReadonlyMap<string, GameTeamIds>,
 ): Promise<SlateGameSimBatchResult> {
   const out = new Map<string, CoachGameSimEntry>();
   const unresolved: string[] = [];
@@ -269,7 +270,7 @@ export async function fetchSlateGameSimulationsWithStatus(
       return;
     }
     const sport = lines[0]?.sport;
-    const ids = resolveTeamIds(gameLabel, sport, teamIdsByGame);
+    const ids = boundEvents ? boundEvents.get(gameLabel) : resolveTeamIds(gameLabel, sport, teamIdsByGame);
     if (!ids) {
       unresolved.push(gameLabel);
       statuses.push({
@@ -315,6 +316,7 @@ export async function fetchSlateGameSimulationsWithStatus(
       const wantsPeriodStats = (sportKey === "ncaaf" || sportKey === "nfl" || sportKey === "nba") &&
         coverQueries.some(q => q.period != null && q.period !== "fg");
       const simOpts = {
+        espnEventId: boundEvents ? gameLabel : undefined,
         sport: ids.sport || sport || "mlb",
         homeTeamId: ids.homeTeamId || undefined,
         awayTeamId: ids.awayTeamId || undefined,
@@ -328,6 +330,7 @@ export async function fetchSlateGameSimulationsWithStatus(
       // against the same statistical draw when material sim inputs match.
       const simFp = fingerprintCoachGameSim({
         sport: String(simOpts.sport),
+        espnEventId: simOpts.espnEventId,
         homeTeamId: simOpts.homeTeamId,
         awayTeamId: simOpts.awayTeamId,
         homeTeam: simOpts.homeTeam,
@@ -352,7 +355,7 @@ export async function fetchSlateGameSimulationsWithStatus(
       // null), mirror Simulator — client fight analysis + 10k MC.
       let result = resultRaw;
       if (
-        !result &&
+        !result && !boundEvents &&
         (sportKey === "ufc" || sportKey === "mma") &&
         ids.homeTeam &&
         ids.awayTeam

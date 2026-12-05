@@ -457,9 +457,9 @@ export function optimizeGameLinePicksToBestFinalAi(
   for (const pick of picks) {
     const bucket = bucketKeyForPick(pick);
     if (!bucket || bestByBucket.has(bucket)) continue;
-    const evalLinesRaw = evalLinesForGame(pick.game, opts.evalLinesByGame);
+    const evalLinesRaw = pick.espnEventId ? opts.evalLinesByGame.get(pick.espnEventId) ?? [] : evalLinesForGame(pick.game, opts.evalLinesByGame);
     if (!evalLinesRaw.length) continue;
-    const sim = simForGame(pick.game, simByGame);
+    const sim = pick.espnEventId ? simByGame.get(pick.espnEventId) : simForGame(pick.game, simByGame);
     const evalLines = sim
       ? filterEvalLinesForProjectedMargin(evalLinesRaw, sim)
       : evalLinesRaw;
@@ -673,8 +673,8 @@ export function buildGameLineOptimizerNote(
     if (bucket && seenBuckets.has(bucket)) continue;
     if (bucket) seenBuckets.add(bucket);
 
-    const evalLines = evalLinesForGame(pick.game, opts.evalLinesByGame);
-    const sim = lookupGameSim(pick.game, simByGame) ?? simForGame(pick.game, simByGame);
+    const evalLines = pick.espnEventId ? opts.evalLinesByGame.get(pick.espnEventId) ?? [] : evalLinesForGame(pick.game, opts.evalLinesByGame);
+    const sim = pick.espnEventId ? simByGame.get(pick.espnEventId) : lookupGameSim(pick.game, simByGame) ?? simForGame(pick.game, simByGame);
     let match = resolveOddsRowForNote(pick, evalLines, opts.realOdds);
     if (!match && pick.odds != null) {
       match = {

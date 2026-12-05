@@ -91,6 +91,7 @@ export type ParsedPick = {
    * game lines; required (with sportsbook) for final player-prop seats.
    */
   eventId?: string | null;
+  espnEventId?: string;
   /**
    * Best-price sportsbook for THIS prop side (never inferred from the other
    * side). Required for final player-prop seats — see propProviderProvenance.

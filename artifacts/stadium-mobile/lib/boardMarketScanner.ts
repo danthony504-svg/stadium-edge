@@ -36,7 +36,7 @@ import {
   type CoachBoardScanManifest,
 } from "./coachBoardScanManifest.ts";
 import { filterBettableOddsGames, filterBettablePropPool } from "./slate.ts";
-import { bindOddsLabelsToTeamIdMap } from "./coachTeamIdResolve.ts";
+import { bindCoachTimedOddsBoard, bindOddsLabelsToTeamIdMap } from "./coachTeamIdResolve.ts";
 import { fetchSlateGameSimulationsWithStatus, type GameTeamIds, type CoachGameSimEntry } from "./coachGameMonteCarlo.ts";
 import {
   buildEvalLinesForAllGames,
@@ -1464,24 +1464,44 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
 
   // Pre-bind odds labels → ESPN ids so slate sims hit direct keys. Capture
   // bind counts — map.size alone overstates health (many keys per game).
-  const oddsBind = bindOddsLabelsToTeamIdMap(
-    opts.teamIdMap as unknown as Map<
-      string,
-      import("./coachTeamIdResolve.ts").CoachGameTeamIds
-    >,
-    oddsGames,
+  const timedEvents = (opts.espnGames ?? []).flatMap(game =>
+    game.id && game.homeTeam && game.awayTeam && game.homeTeamId && game.awayTeamId
+      ? [{ ...game, eventId: game.id, startTime: game.startsAt, homeTeam: game.homeTeam, awayTeam: game.awayTeam }]
+      : [],
   );
+  const timedBoard = opts.espnGames
+    ? bindCoachTimedOddsBoard(oddsGames, timedEvents, 30 * 60_000)
+    : undefined;
+  const boundTeamIds = new Map<string, GameTeamIds>();
+  const timedTeamsById = new Map(timedEvents.map(event => [event.eventId, event]));
+  const oddsBind = timedBoard
+    ? { bound: oddsGames.length - timedBoard.rejected.length, unresolved: timedBoard.rejected }
+    : bindOddsLabelsToTeamIdMap(opts.teamIdMap, oddsGames);
 
   let evalLinesByGame = new Map<string, RealOddsEntry[]>();
-  for (const og of oddsGames) {
-    const label = `${og.awayTeam} @ ${og.homeTeam}`;
-    const ladder = buildEvalLinesForAllGames([og]).get(label) ?? [];
-    evalLinesByGame.set(label, buildFullEvalLinesForGame(og, ladder));
+  function evalLines(odds: OddsGame): RealOddsEntry[] {
+    const label = `${odds.awayTeam} @ ${odds.homeTeam}`;
+    return buildFullEvalLinesForGame(odds, buildEvalLinesForAllGames([odds]).get(label) ?? []);
   }
-  evalLinesByGame = augmentEvalLinesWithPostedOdds(evalLinesByGame, [
-    ...opts.realOdds,
-    ...(opts.liveOdds ?? []),
-  ]);
+  if (timedBoard) {
+    for (const [eventId, bound] of timedBoard.byEventId) {
+      const event = timedTeamsById.get(eventId);
+      if (!event?.homeTeamId || !event.awayTeamId) continue;
+      boundTeamIds.set(eventId, {
+        sport: event.sport, homeTeamId: event.homeTeamId, awayTeamId: event.awayTeamId,
+        homeTeam: event.homeTeam, awayTeam: event.awayTeam,
+      });
+      evalLinesByGame.set(eventId, bound.odds.flatMap(evalLines));
+    }
+  } else {
+    for (const game of oddsGames) {
+      evalLinesByGame.set(`${game.awayTeam} @ ${game.homeTeam}`, evalLines(game));
+    }
+    evalLinesByGame = augmentEvalLinesWithPostedOdds(evalLinesByGame, [
+      ...opts.realOdds,
+      ...(opts.liveOdds ?? []),
+    ]);
+  }
   // Apply request/football period exclusions before any simulation queries.
   // Final delivery repeats the same constraint; discarded markets never qualify.
   const simulationConstraint = parseCoachAskMarketConstraint(opts.varietyContext?.askText);
@@ -1633,17 +1653,18 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         continue;
       }
       // Fuzzy bind — sims may be keyed under ESPN labels while eval uses odds labels.
-      const sim = lookupGameSim(game, gameSimulations);
+      const sim = timedBoard ? gameSimulations.get(game) : lookupGameSim(game, gameSimulations);
       const evaluated = evaluateGameLines({
         lines,
         gameSim: sim,
-        realOdds: mergedOdds,
+        realOdds: timedBoard ? lines : mergedOdds,
         matchupHistory: opts.matchupHistory,
         matchupInjuries: opts.matchupInjuries,
       });
       opts.onGameLinesChecked?.(lines.length);
       totalScanned += evaluated.length;
       for (const row of evaluated) {
+        if (timedBoard) row.pick.espnEventId = game;
         opts.propAudit?.observe(row.pick, "posted", "posted");
         opts.propAudit?.observe(row.pick, "simulation", sim ? "simulation_completed" : "simulation_unavailable");
         manifestRecorder.recordMarketFound(row.pick);
@@ -1854,6 +1875,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
           new Map(batch),
           opts.teamIdMap,
           opts.signal,
+          timedBoard ? boundTeamIds : undefined,
         );
         for (const [label, sim] of batchResult.sims) gameSimulations.set(label, sim);
         gameSimsFetchNull += batchResult.fetchNull.length;
