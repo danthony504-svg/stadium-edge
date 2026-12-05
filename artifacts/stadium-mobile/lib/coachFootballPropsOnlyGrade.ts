@@ -1,3 +1,4 @@
+import { propSimulationResultKey } from "./propSimulationResultKey.ts";
 /**
  * Pure local grading for NFL/NCAAF props-only tickets.
  * Kept free of api.ts so node:test can prove history → sim hit.
@@ -219,6 +220,7 @@ function propSimKey(
 
 export function propsOnlySimLookupKey(
   pick: {
+    espnEventId?: string | null;
     player?: string;
     propMarketKey?: string | null;
     market?: string;
@@ -242,7 +244,8 @@ export function propsOnlySimLookupKey(
         : null;
   if (!side) return null;
   const market = pick.propMarketKey ?? poolRow?.marketKey ?? pick.market ?? "";
-  return propSimKey(pick.player, market, line, side);
+  const key = propSimKey(pick.player, market, line, side);
+  return key && propSimulationResultKey(key, pick.espnEventId);
 }
 
 export function lookupPropsOnlyHit(

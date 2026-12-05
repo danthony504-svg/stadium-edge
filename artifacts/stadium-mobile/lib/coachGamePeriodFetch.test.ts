@@ -69,13 +69,14 @@ test("full-board scanner rejects a missing ESPN slate explicitly", async () => {
   }), /coach_espn_slate_missing/);
 });
 
-test("Coach prop rematches use bound team IDs and suppress colliding legacy responses", async t => {
+test("Coach prop rematches use bound team IDs and keep prop results separate when the input order changes", async t => {
   const { fetchPropSimulations } = await import("./api.ts");
   const calls: { homeTeamId: string; awayTeamId: string; props: Array<{ opponentTeamId: string }> }[] = [];
   const key = "Player One|player_points|20.5|Over";
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
-    calls.push(JSON.parse(String(init.body)));
-    return Response.json({ props: [{ key, market: "player_points", hitProbability: 0.7 }] });
+    const body = JSON.parse(String(init.body));
+    calls.push(body);
+    return Response.json({ props: [{ key, market: "player_points", simulations: 10000, hitProbability: body.awayTeamId === "22" ? 0.7 : 0.6 }] });
   });
   const game = "Away @ Home";
   const rows = ["first", "second", "unbound"].map(eventId => ({
@@ -87,22 +88,29 @@ test("Coach prop rematches use bound team IDs and suppress colliding legacy resp
     ...row, isProp: true, propLine: row.line, propSide: row.side, propMarketKey: row.marketKey,
   }));
   const boundPropEvents = new Map([
-    ["first", { sport: "nba", homeTeam: "Home", awayTeam: "Away", homeTeamId: "11", awayTeamId: "22" }],
-    ["second", { sport: "nba", homeTeam: "Home", awayTeam: "Away", homeTeamId: "11", awayTeamId: "33" }],
+    ["first", { sport: "nba", homeTeam: "Home", awayTeam: "Away", homeTeamId: "11", awayTeamId: "22", espnEventId: "101" }],
+    ["second", { sport: "nba", homeTeam: "Home", awayTeam: "Away", homeTeamId: "11", awayTeamId: "33", espnEventId: "102" }],
   ]);
   const result = await fetchPropSimulations(picks, rows, { boundPropEvents });
   assert.deepEqual(calls.map(c => [c.homeTeamId, c.awayTeamId, c.props[0]?.opponentTeamId]).sort(), [
     ["11", "22", "22"], ["11", "33", "33"],
   ]);
   assert.equal(result.hits.has(key), false);
-  assert.deepEqual([...result.legacyCollisionKeys ?? []], [key]);
+  assert.equal(result.hits.get(`espn:101|${key}`)?.hitProbability, 0.7);
+  assert.equal(result.hits.get(`espn:102|${key}`)?.hitProbability, 0.6);
 
   const { simPropBatch } = await import("./boardMarketScanner.ts");
-  const drops: string[] = [];
-  await simPropBatch(picks.map(p => ({ ...p, market: "Points", pick: "Player One Over 20.5 Points" })),
-    rows, undefined, undefined, {
-      boundPropEvents,
-      onLegacyCollision: p => drops.push(p.eventId!),
+  const scannerPicks = picks.map(p => ({ ...p, market: "Points", pick: "Player One Over 20.5 Points",
+    espnEventId: boundPropEvents.get(p.eventId)?.espnEventId,
+  }));
+  const { lookupPropSimHit } = await import("./propSelection.ts");
+  for (const order of [scannerPicks, [...scannerPicks].reverse()]) {
+    const { hits } = await simPropBatch(order, rows, undefined, undefined, { boundPropEvents });
+    assert.equal(hits.get(`espn:101|${key}`)?.hitProbability, 0.7);
+    assert.equal(hits.get(`espn:102|${key}`)?.hitProbability, 0.6);
+    assert.equal(hits.size, 2);
+    assert.deepEqual(Object.fromEntries(order.map(pick => [pick.eventId, lookupPropSimHit(pick, null, hits)])), {
+      first: 0.7, second: 0.6, unbound: null,
     });
-  assert.deepEqual(drops.sort(), ["first", "second"]);
+  }
 });

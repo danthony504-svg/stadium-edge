@@ -1,3 +1,4 @@
+import { propsOnlySimLookupKey } from "./coachFootballPropsOnlyGrade.ts";
 // Sim-driven line recommendations for AI Coach pick cards.
 // Every posted game-line rung (full game, periods, alts, team totals) and every
 // prop alt ladder rung is scored on the same 10k draw; qualifying lines are
@@ -116,8 +117,10 @@ function findPropSimResult(
   sims: Map<string, PropSimulationResult> | undefined,
 ): PropSimulationResult | undefined {
   if (!sims?.size || !pick.player || pick.propLine == null) return undefined;
+  if (pick.espnEventId) return sims.get(propsOnlySimLookupKey(pick) ?? "");
   const side = pick.propSide === "Under" ? "Under" : "Over";
   for (const sim of sims.values()) {
+    if (sim.key.startsWith("espn:")) continue;
     if (sim.player !== pick.player || sim.line !== pick.propLine || sim.side !== side) continue;
     if (pick.propMarketKey && sim.market !== pick.propMarketKey) continue;
     return sim;

@@ -1,3 +1,4 @@
+import { propSimulationResultKey } from "./propSimulationResultKey.ts";
 import { findExactPropPoolRow, createExactPropPoolLookup } from "./propPoolIdentity.ts";
 // Bridges the real chat/odds context to the pure pick rubric in lib/pickScore.
 // Given the picks parsePicks() already resolved to REAL odds/prop entries, this
@@ -1063,7 +1064,7 @@ export function propSimMapFromPicks(
   const m = new Map(base ?? []);
   for (const p of picks) {
     if (!p.isProp || !p.player || p.propLine == null || !p.propSide) continue;
-    const key = `${p.player}|${p.propMarketKey ?? p.market}|${p.propLine}|${p.propSide}`;
+    const key = propSimulationResultKey(`${p.player}|${p.propMarketKey ?? p.market}|${p.propLine}|${p.propSide}`, p.espnEventId);
     const hit = p.finalAiScore?.simHit;
     if (hit != null && !m.has(key)) m.set(key, { hitProbability: hit });
   }

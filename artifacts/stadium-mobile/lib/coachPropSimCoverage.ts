@@ -21,7 +21,7 @@ export function distinctPropSimSeeds<T extends ParsedPick>(picks: readonly T[]):
   });
 }
 
-/** Legacy response keys lack event id. Ambiguous keys must never bind evidence. */
+/** Match simulated distributions to posted sides. Reject ambiguous keys from legacy callers. */
 export function postedPropCoverageForBatch<T extends ParsedPick>(
   posted: readonly T[], seeds: readonly ParsedPick[],
 ): Map<string, T> {

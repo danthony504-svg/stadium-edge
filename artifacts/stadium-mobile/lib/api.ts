@@ -1,3 +1,4 @@
+import { propSimulationResultKey } from "./propSimulationResultKey.ts";
 import { createCoachPropBoardHealth, type CoachPropBoardCircuit, type CoachPropBoardHealth } from "./coachPropBoardHealth";
 import { runCoachBounded } from "./coachAbortable.ts";
 import { matchExplicitMarketLocks, canonicalExplicitMarketKey } from "./explicitMarketLock.ts";
@@ -2215,7 +2216,6 @@ export type PropSimFetchResult = {
   playerHistories: Record<string, PropSimPlayerHistoryPayload>;
   historyShared?: number;
   historyCoalesced?: number;
-  legacyCollisionKeys?: ReadonlySet<string>;
 };
 
 export type PropSimTeamIds = {
@@ -2274,7 +2274,7 @@ export async function fetchPropSimulations(
     awayTeamId?: string | null;
     /** ESPN team ids keyed by "Away @ Home" (and nickname fallback). */
     teamIdsByGame?: Map<string, PropSimTeamIds>;
-    boundPropEvents?: ReadonlyMap<string, PropSimTeamIds>;
+    boundPropEvents?: ReadonlyMap<string, PropSimTeamIds & { espnEventId: string }>;
     startsAt?: string;
     weatherImpact?: number | null;
     tier?: "quick" | "deep";
@@ -2445,20 +2445,8 @@ export async function fetchPropSimulations(
     }),
   );
 
-  const resultOwners = new Map<string, string>();
-  const ambiguousKeys = new Set<string>();
-  function setResult(key: string, value: PropSimulationResult, eventKey: string) {
-    const owner = resultOwners.get(key);
-    if (opts?.boundPropEvents && owner != null && owner !== eventKey) {
-      ambiguousKeys.add(key);
-      out.delete(key);
-      return;
-    }
-    if (ambiguousKeys.has(key)) return;
-    resultOwners.set(key, eventKey);
-    out.set(key, value);
-  }
   for (const { chunkRows, eventKey } of gameResults) {
+    const espnEventId = opts?.boundPropEvents?.get(eventKey)?.espnEventId;
     for (const batch of chunkRows) {
       historyShared += batch.historyShared ?? 0;
       historyCoalesced += batch.historyCoalesced ?? 0;
@@ -2466,7 +2454,8 @@ export async function fetchPropSimulations(
         if (!playerHistories[athleteId]) playerHistories[athleteId] = hist;
       }
       for (const row of batch.props) {
-        setResult(row.key, row, eventKey);
+        const resultKey = propSimulationResultKey(row.key, espnEventId);
+        out.set(resultKey, { ...row, key: resultKey });
         // Expand shared-draw ladder into per-line map entries so every genuine
         // provider rung can be graded without a second Monte Carlo request.
         const bySide = row.lineHitRatesBySide;
@@ -2484,9 +2473,9 @@ export async function fetchPropSimulations(
             const line = Number(lineStr);
             if (!Number.isFinite(line) || hit == null) continue;
             for (const market of markets) {
-              const key = `${row.player}|${market}|${line}|${side}`;
-              if (out.has(key) && (!opts?.boundPropEvents || resultOwners.get(key) === eventKey)) continue;
-              setResult(key, {
+              const key = propSimulationResultKey(`${row.player}|${market}|${line}|${side}`, espnEventId);
+              if (out.has(key)) continue;
+              out.set(key, {
                 ...row,
                 key,
                 market,
@@ -2494,14 +2483,14 @@ export async function fetchPropSimulations(
                 side,
                 hitProbability: hit,
                 lineHitRates: undefined,
-              }, eventKey);
+              });
             }
           }
         }
       }
     }
   }
-  return { hits: out, playerHistories, historyShared, historyCoalesced, legacyCollisionKeys: ambiguousKeys };
+  return { hits: out, playerHistories, historyShared, historyCoalesced };
 }
 
 export type GameSimulationResult = {

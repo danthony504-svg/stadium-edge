@@ -1,3 +1,4 @@
+import { propSimulationResultKey } from "./propSimulationResultKey.ts";
 // Multi-factor prop SELECTION ranking — same six-signal rubric used for grading
 // (matchup, trend, EV, injury, line-shopping, simulation) but applied to pick
 // WHICH props to surface. Simulation is a major factor, never the sole driver.
@@ -42,6 +43,7 @@ export function propSimKey(
 /** Canonical MC map key — prefers ESPN marketKey from the prop pool row. */
 export function propSimLookupKey(
   pick: {
+    espnEventId?: string | null;
     player?: string;
     propMarketKey?: string | null;
     market?: string;
@@ -54,7 +56,8 @@ export function propSimLookupKey(
   const side = pick.propSide === "Under" ? "Under" : pick.propSide === "Over" ? "Over" : null;
   if (!side) return null;
   const market = pick.propMarketKey ?? poolRow?.marketKey ?? pick.market ?? "";
-  return propSimKey(pick.player, market, pick.propLine, side);
+  const key = propSimKey(pick.player, market, pick.propLine, side);
+  return key && propSimulationResultKey(key, pick.espnEventId);
 }
 
 export function lookupPropSimHit(
