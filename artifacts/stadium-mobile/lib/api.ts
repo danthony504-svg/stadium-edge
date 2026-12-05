@@ -2484,6 +2484,7 @@ export async function fetchPropSimulations(
 }
 
 export type GameSimulationResult = {
+  espnEventId?: string;
   driveReplay?: { side: "home" | "away"; points: number }[];
   sport: string;
   simulations: number;
@@ -2569,6 +2570,7 @@ export async function getLiveOdds(sports: string[], signal?: AbortSignal): Promi
 export async function fetchGameOutcomeSimulation(
   opts: {
     sport: string;
+    espnEventId?: string;
     /** Required for team sports; optional for UFC/MMA/tennis (name-only). */
     homeTeamId?: string;
     awayTeamId?: string;
@@ -2589,6 +2591,7 @@ export async function fetchGameOutcomeSimulation(
 async function fetchGameOutcomeSimulationUnlim(
   opts: {
     sport: string;
+    espnEventId?: string;
     homeTeamId?: string;
     awayTeamId?: string;
     homeTeam?: string;
@@ -2613,6 +2616,7 @@ async function fetchGameOutcomeSimulationUnlim(
   };
   // Omit blank ids so name-only combat/tennis requests match the server contract
   // (homeTeam + awayTeam required; team ids optional).
+  if (opts.espnEventId) body.espnEventId = opts.espnEventId;
   if (opts.homeTeamId) body.homeTeamId = opts.homeTeamId;
   if (opts.awayTeamId) body.awayTeamId = opts.awayTeamId;
   const res = await withTimeout(
@@ -2627,7 +2631,11 @@ async function fetchGameOutcomeSimulationUnlim(
   );
   if (res.status === 429) propRequestCooldown.block(path, res.headers.get("retry-after"));
   if (!res.ok) return null;
-  return (await res.json()) as GameSimulationResult;
+  const result = (await res.json()) as GameSimulationResult;
+  if (opts.espnEventId && result?.espnEventId !== opts.espnEventId) {
+    throw new Error("game_simulation_event_id_mismatch");
+  }
+  return result;
 }
 
 /** ESPN L10 period scored/allowed — real only; null averages when unsupported. */
