@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchCoachTimedEvent } from "./coachTeamIdResolve.ts";
+import { bindCoachTimedOddsBoard, matchCoachTimedEvent } from "./coachTeamIdResolve.ts";
 
 const odds = {
   sport: "ncaab",
@@ -28,4 +28,27 @@ test("reports signed minute offsets for out-of-window meetings", () => {
     reason: "start_time_outside_tolerance",
     offsetsMinutes: [-45, 45],
   });
+});
+
+test("keeps odds and prices separate for same-team meetings on one slate", () => {
+  const day = { ...correct, eventId: "day", startTime: "2026-12-05T20:00:00Z" };
+  const earlyOdds = { ...odds, id: "book-day", commenceTime: day.startTime, price: -110 };
+  const lateOdds = { ...odds, id: "book-night", commenceTime: correct.startTime, price: 145 };
+  const result = bindCoachTimedOddsBoard([earlyOdds, lateOdds], [correct, day], toleranceMs);
+  assert.deepEqual([...result.byEventId], [
+    ["day", { event: day, odds: [earlyOdds] }],
+    ["night", { event: correct, odds: [lateOdds] }],
+  ]);
+  assert.deepEqual(result.rejected, []);
+});
+
+test("never stages an ambiguous or an unbound odds row", () => {
+  const sameTeams = { ...correct, eventId: "nearby", startTime: "2026-12-06T02:10:00Z" };
+  const ambiguous = { ...odds, id: "ambiguous", commenceTime: odds.startTime };
+  const unbound = { ...ambiguous, id: "unbound", commenceTime: "2026-12-07T02:00:00Z" };
+  const result = bindCoachTimedOddsBoard([ambiguous, unbound], [correct, sameTeams], toleranceMs);
+  assert.equal(result.byEventId.size, 0);
+  assert.deepEqual(result.rejected.map(row => row.result.reason), [
+    "ambiguous", "start_time_outside_tolerance",
+  ]);
 });
