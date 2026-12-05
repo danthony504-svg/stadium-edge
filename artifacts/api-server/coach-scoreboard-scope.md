@@ -40,3 +40,13 @@ Assign one reason per rejected event, in this order.
 7. `ambiguous` — more than one distinct event ID matches the teams and falls inside the window. Exclude the odds event even if one candidate is closer.
 
 Count reasons by sport and report the most frequent unmatched matchup labels. Count by odds event identity to avoid duplicating a matchup for every book or market.
+
+## Mobile regression and staging audit
+
+From `artifacts/stadium-mobile`, run the hooked offline regression:
+
+```sh
+COACH_QA_SKIP_LIVE_TERMINAL=1 node --import ./test/register-hooks.mjs --test --test-timeout=120000 --test-concurrency=1 'lib/**/*.test.ts'
+```
+
+Run the live terminal audit separately against a verified, isolated staging API with HTTPS and enforced request and credit caps. Do not use the package's production-host default for this staging check. The offline skip and opt-in cold/warm measurement must stay visible in the test report.
