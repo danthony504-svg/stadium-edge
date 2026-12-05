@@ -312,3 +312,34 @@ export function matchCoachTimedEvent(
     offsetsMinutes: timed.map(candidate => (Date.parse(candidate.startTime) - start) / 60_000),
   };
 }
+
+/** Keep provider odds rows separate until each has a unique ESPN event. */
+export function bindCoachTimedOddsBoard<T extends {
+  id: string;
+  sport: string;
+  homeTeam: string;
+  awayTeam: string;
+  commenceTime: string;
+}>(
+  oddsGames: readonly T[],
+  events: readonly CoachTimedEvent[],
+  toleranceMs: number,
+) {
+  const byEventId = new Map<string, { event: CoachTimedEvent; odds: T[] }>();
+  const rejected: Array<{
+    oddsEventId: string;
+    result: Exclude<ReturnType<typeof matchCoachTimedEvent>, { event: CoachTimedEvent }>;
+  }> = [];
+  for (const odds of oddsGames) {
+    const result = matchCoachTimedEvent({ ...odds, startTime: odds.commenceTime }, events, toleranceMs);
+    if (!("event" in result)) {
+      rejected.push({ oddsEventId: odds.id, result });
+      continue;
+    }
+    const { event } = result;
+    const existing = byEventId.get(event.eventId);
+    if (existing) existing.odds.push(odds);
+    else byEventId.set(event.eventId, { event, odds: [odds] });
+  }
+  return { byEventId, rejected };
+}
