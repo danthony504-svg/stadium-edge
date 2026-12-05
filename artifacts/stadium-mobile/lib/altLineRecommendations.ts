@@ -9,7 +9,6 @@ import type { PropPoolEntry, RealOddsEntry } from "./api.ts";
 import type { FinalAiScore } from "./finalAiScore.ts";
 import {
   evaluateGameLines,
-  evalLinesForGame,
   type EvaluatedGameLine,
 } from "./gameLineOptimizer.ts";
 import {
@@ -544,18 +543,9 @@ export function attachSimAltOptionsToPicks(
 
     if (isGameLinePick(pick) && !pick.isProp) {
       const eventId = pick.espnEventId;
-      const evalLines = eventId
-        ? opts.evalLinesByGame.get(eventId) ?? []
-        : evalLinesForGame(pick.game, opts.evalLinesByGame);
-      let sim = opts.gameSimulations.get(eventId ?? pick.game);
-      if (!sim && !eventId) {
-        for (const [k, v] of opts.gameSimulations) {
-          if (norm(k) === norm(pick.game)) {
-            sim = v;
-            break;
-          }
-        }
-      }
+      if (!eventId) throw new Error("coach_alt_line_espn_event_id_missing");
+      const evalLines = opts.evalLinesByGame.get(eventId) ?? [];
+      const sim = opts.gameSimulations.get(eventId);
       if ((sim?.simulations ?? 0) >= DEEP_SIM_COUNT) {
         evaluated = true;
         tiers = recommendGameAltTiers(pick, evalLines, sim, {

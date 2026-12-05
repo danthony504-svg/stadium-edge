@@ -232,18 +232,18 @@ function isGameTotalPick(pick: ParsedPick): boolean {
 
 function bucketKeyForPick(pick: ParsedPick): string | null {
   if (!isGameLinePick(pick) || pick.isProp) return null;
-  if (isGameTotalPick(pick)) return `${pick.game}|game-total`;
+  if (isGameTotalPick(pick)) return `${pick.espnEventId ?? pick.game}|game-total`;
   if (/team total/i.test(pick.market)) {
     const team = pickTeamName(pick.pick);
-    return team ? `${pick.game}|team-total|${norm(team)}` : `${pick.game}|team-total`;
+    return team ? `${pick.espnEventId ?? pick.game}|team-total|${norm(team)}` : `${pick.espnEventId ?? pick.game}|team-total`;
   }
   const team = pickTeamName(pick.pick);
-  if (!team) return `${pick.game}|team-sided`;
-  return `${pick.game}|team|${norm(team)}`;
+  if (!team) return `${pick.espnEventId ?? pick.game}|team-sided`;
+  return `${pick.espnEventId ?? pick.game}|team|${norm(team)}`;
 }
 
 function pickLegKey(pick: ParsedPick): string {
-  return `${pick.game}|${pick.market}|${pick.pick}|${pick.odds}`;
+  return `${pick.espnEventId ?? pick.game}|${pick.market}|${pick.pick}|${pick.odds}`;
 }
 
 function simForGame(
@@ -455,11 +455,14 @@ export function optimizeGameLinePicksToBestFinalAi(
   const bestByBucket = new Map<string, EvaluatedGameLine>();
 
   for (const pick of picks) {
+    if (isGameLinePick(pick) && !pick.isProp && !pick.espnEventId) {
+      throw new Error("coach_game_line_espn_event_id_missing");
+    }
     const bucket = bucketKeyForPick(pick);
     if (!bucket || bestByBucket.has(bucket)) continue;
-    const evalLinesRaw = pick.espnEventId ? opts.evalLinesByGame.get(pick.espnEventId) ?? [] : evalLinesForGame(pick.game, opts.evalLinesByGame);
+    const evalLinesRaw = opts.evalLinesByGame.get(pick.espnEventId ?? "") ?? [];
     if (!evalLinesRaw.length) continue;
-    const sim = pick.espnEventId ? simByGame.get(pick.espnEventId) : simForGame(pick.game, simByGame);
+    const sim = simByGame.get(pick.espnEventId ?? "");
     const evalLines = sim
       ? filterEvalLinesForProjectedMargin(evalLinesRaw, sim)
       : evalLinesRaw;

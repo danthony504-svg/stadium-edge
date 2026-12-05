@@ -261,3 +261,16 @@ test("buildGameLineOptimizerNote uses attachPickScores simHit on final ticket pi
   assert.match(note, /sim 56%/);
   assert.match(note, /edge \+1\.5%/);
 });
+
+test("Coach optimizer and alt-line lookup require ESPN IDs even when a matching label exists", async () => {
+  const { optimizeGameLinePicksToBestFinalAi } = await import("./gameLineOptimizer.ts");
+  const { attachSimAltOptionsToPicks } = await import("./altLineRecommendations.ts");
+  const game = "Away @ Home";
+  const pick = { game, sport: "nba", market: "Spread", pick: "Home -5.5", odds: -110 };
+  const options = { evalLinesByGame: new Map([[game, []]]), realOdds: [] };
+  assert.throws(() => optimizeGameLinePicksToBestFinalAi([pick], new Map(), options),
+    /coach_game_line_espn_event_id_missing/);
+  assert.throws(() => attachSimAltOptionsToPicks([pick], {
+    ...options, gameSimulations: new Map(), propPool: [],
+  }), /coach_alt_line_espn_event_id_missing/);
+});
