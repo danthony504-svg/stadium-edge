@@ -36,7 +36,7 @@ import {
   type CoachBoardScanManifest,
 } from "./coachBoardScanManifest.ts";
 import { filterBettableOddsGames, filterBettablePropPool } from "./slate.ts";
-import { bindCoachTimedOddsBoard, bindOddsLabelsToTeamIdMap } from "./coachTeamIdResolve.ts";
+import { bindCoachTimedOddsBoard } from "./coachTeamIdResolve.ts";
 import { fetchSlateGameSimulationsWithStatus, type GameTeamIds, type CoachGameSimEntry } from "./coachGameMonteCarlo.ts";
 import {
   buildEvalLinesForAllGames,
@@ -44,7 +44,7 @@ import {
   mergeOddsEntries,
   type EvaluatedGameLine,
 } from "./gameLineOptimizer.ts";
-import { gameSimHitForPick, lookupGameSim } from "./gameSimScoring.ts";
+import { gameSimHitForPick } from "./gameSimScoring.ts";
 import {
   deriveCoachScanFailureReason,
   type CoachScanFailureReason,
@@ -78,7 +78,6 @@ import {
 } from "./footballRushDefense.ts";
 import { parsedPickFromPoolEntry } from "./propSelection.ts";
 import { enforceSeatedPropProviderProvenance } from "./propProviderProvenance.ts";
-import { augmentEvalLinesWithPostedOdds } from "./postedGameLineMerge.ts";
 import { buildFullEvalLinesForGame } from "./postedMarketDiscovery.ts";
 import {
   enforceMultiSportFloorOnTicket,
@@ -528,6 +527,7 @@ function appendPropScoredLegs(
     oppRushDefense?: FootballOppDefenseMap;
     espnGames?: EspnGame[];
     teamIdMap?: Map<string, GameTeamIds>;
+    boundPropEvents?: ReadonlyMap<string, GameTeamIds>;
     perfByFamily?: Map<string, MarketPerf>;
     calibration?: Map<string, CalibrationBucket>;
     propAudit?: CoachPropAudit;
@@ -681,7 +681,9 @@ function appendPropScoredLegs(
         allowLotteryPath: opts.allowRareMultiCount,
       })
     ) {
-      const ids = opts.teamIdMap?.get(pick.game);
+      const ids = opts.boundPropEvents
+        ? opts.boundPropEvents.get(pick.eventId ?? "")
+        : opts.teamIdMap?.get(pick.game);
       const rawPlatoon =
         (pick.player &&
           pick.athleteId &&
@@ -811,6 +813,7 @@ export async function simPropPoolUntilQualified(
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
     teamIdsByGame?: Map<string, GameTeamIds>;
+    boundPropEvents?: ReadonlyMap<string, GameTeamIds>;
     propsOnly?: boolean;
     /** Football mix — skill-prop-first ranking + mix deadline. */
     requirePropMix?: boolean;
@@ -916,6 +919,7 @@ export async function simPropPoolUntilQualified(
     oppRushDefense: opts.oppRushDefense,
     espnGames: opts.espnGames,
     teamIdMap: opts.teamIdsByGame,
+    boundPropEvents: opts.boundPropEvents,
     perfByFamily: opts.perfByFamily,
     calibration: opts.calibration,
     propAudit: opts.propAudit,
@@ -1464,43 +1468,33 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
 
   // Pre-bind odds labels → ESPN ids so slate sims hit direct keys. Capture
   // bind counts — map.size alone overstates health (many keys per game).
-  const timedEvents = (opts.espnGames ?? []).flatMap(game =>
+  if (!opts.espnGames) throw new Error("coach_espn_slate_missing");
+  const timedEvents = opts.espnGames.flatMap(game =>
     game.id && game.homeTeam && game.awayTeam && game.homeTeamId && game.awayTeamId
       ? [{ ...game, eventId: game.id, startTime: game.startsAt, homeTeam: game.homeTeam, awayTeam: game.awayTeam }]
       : [],
   );
-  const timedBoard = opts.espnGames
-    ? bindCoachTimedOddsBoard(oddsGames, timedEvents, 30 * 60_000)
-    : undefined;
+  const timedBoard = bindCoachTimedOddsBoard(oddsGames, timedEvents, 30 * 60_000);
   const boundTeamIds = new Map<string, GameTeamIds>();
+  const boundPropEvents = new Map<string, GameTeamIds>();
   const timedTeamsById = new Map(timedEvents.map(event => [event.eventId, event]));
-  const oddsBind = timedBoard
-    ? { bound: oddsGames.length - timedBoard.rejected.length, unresolved: timedBoard.rejected }
-    : bindOddsLabelsToTeamIdMap(opts.teamIdMap, oddsGames);
+  const oddsBind = { bound: oddsGames.length - timedBoard.rejected.length, unresolved: timedBoard.rejected };
 
-  let evalLinesByGame = new Map<string, RealOddsEntry[]>();
+  const evalLinesByGame = new Map<string, RealOddsEntry[]>();
   function evalLines(odds: OddsGame): RealOddsEntry[] {
     const label = `${odds.awayTeam} @ ${odds.homeTeam}`;
     return buildFullEvalLinesForGame(odds, buildEvalLinesForAllGames([odds]).get(label) ?? []);
   }
-  if (timedBoard) {
-    for (const [eventId, bound] of timedBoard.byEventId) {
-      const event = timedTeamsById.get(eventId);
-      if (!event?.homeTeamId || !event.awayTeamId) continue;
-      boundTeamIds.set(eventId, {
-        sport: event.sport, homeTeamId: event.homeTeamId, awayTeamId: event.awayTeamId,
-        homeTeam: event.homeTeam, awayTeam: event.awayTeam,
-      });
-      evalLinesByGame.set(eventId, bound.odds.flatMap(evalLines));
-    }
-  } else {
-    for (const game of oddsGames) {
-      evalLinesByGame.set(`${game.awayTeam} @ ${game.homeTeam}`, evalLines(game));
-    }
-    evalLinesByGame = augmentEvalLinesWithPostedOdds(evalLinesByGame, [
-      ...opts.realOdds,
-      ...(opts.liveOdds ?? []),
-    ]);
+  for (const [eventId, bound] of timedBoard.byEventId) {
+    const event = timedTeamsById.get(eventId);
+    if (!event?.homeTeamId || !event.awayTeamId) continue;
+    const ids = {
+      sport: event.sport, homeTeamId: event.homeTeamId, awayTeamId: event.awayTeamId,
+      homeTeam: event.homeTeam, awayTeam: event.awayTeam,
+    };
+    boundTeamIds.set(eventId, ids);
+    for (const odds of bound.odds) boundPropEvents.set(odds.id, ids);
+    evalLinesByGame.set(eventId, bound.odds.flatMap(evalLines));
   }
   // Apply request/football period exclusions before any simulation queries.
   // Final delivery repeats the same constraint; discarded markets never qualify.
@@ -1653,18 +1647,18 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         continue;
       }
       // Fuzzy bind — sims may be keyed under ESPN labels while eval uses odds labels.
-      const sim = timedBoard ? gameSimulations.get(game) : lookupGameSim(game, gameSimulations);
+      const sim = gameSimulations.get(game);
       const evaluated = evaluateGameLines({
         lines,
         gameSim: sim,
-        realOdds: timedBoard ? lines : mergedOdds,
+        realOdds: lines,
         matchupHistory: opts.matchupHistory,
         matchupInjuries: opts.matchupInjuries,
       });
       opts.onGameLinesChecked?.(lines.length);
       totalScanned += evaluated.length;
       for (const row of evaluated) {
-        if (timedBoard) row.pick.espnEventId = game;
+        row.pick.espnEventId = game;
         opts.propAudit?.observe(row.pick, "posted", "posted");
         opts.propAudit?.observe(row.pick, "simulation", sim ? "simulation_completed" : "simulation_unavailable");
         manifestRecorder.recordMarketFound(row.pick);
@@ -1749,6 +1743,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         target: opts.target,
         ...propScoreOpts,
         teamIdsByGame: opts.teamIdMap,
+        boundPropEvents,
         propsOnly: opts.propsOnly,
         requirePropMix: opts.requirePropMix,
         exhaustPropBoard: opts.exhaustPropBoard,
@@ -1875,7 +1870,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
           new Map(batch),
           opts.teamIdMap,
           opts.signal,
-          timedBoard ? boundTeamIds : undefined,
+          boundTeamIds,
         );
         for (const [label, sim] of batchResult.sims) gameSimulations.set(label, sim);
         gameSimsFetchNull += batchResult.fetchNull.length;

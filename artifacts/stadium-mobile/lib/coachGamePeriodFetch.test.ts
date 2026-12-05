@@ -38,3 +38,33 @@ test("bound rematches issue distinct simulation requests without a label fallbac
   assert.deepEqual([...result.sims.keys()].sort(), ["401900001", "401900002"]);
   assert.deepEqual(result.unresolved, ["unbound"]);
 });
+
+test("legacy and event-aware simulation clients enforce the paired response contract", async t => {
+  const { fetchGameOutcomeSimulation } = await import("./api.ts");
+  const opts = {
+    sport: "nba", homeTeamId: "11", awayTeamId: "22", homeTeam: "Home", awayTeam: "Away",
+  };
+  let reply: Record<string, unknown> = {};
+  let sent: Record<string, unknown> = {};
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent = JSON.parse(String(init.body));
+    return Response.json(reply);
+  });
+  assert.deepEqual(await fetchGameOutcomeSimulation(opts), {});
+  assert.equal(sent.espnEventId, undefined);
+  const eventAware = { ...opts, espnEventId: "401900003" };
+  reply = { espnEventId: "401900003" };
+  assert.deepEqual(await fetchGameOutcomeSimulation(eventAware), reply);
+  assert.equal(sent.espnEventId, "401900003");
+  for (const oldOrWrongReply of [{}, { espnEventId: "401900004" }]) {
+    reply = oldOrWrongReply;
+    await assert.rejects(fetchGameOutcomeSimulation(eventAware), /game_simulation_event_id_mismatch/);
+  }
+});
+
+test("full-board scanner rejects a missing ESPN slate explicitly", async () => {
+  const { buildTopLegsFromFullBoardScan } = await import("./boardMarketScanner.ts");
+  await assert.rejects(buildTopLegsFromFullBoardScan({
+    target: 2, oddsGames: [], propPool: [], realOdds: [], gameMeta: [], teamIdMap: new Map(),
+  }), /coach_espn_slate_missing/);
+});
