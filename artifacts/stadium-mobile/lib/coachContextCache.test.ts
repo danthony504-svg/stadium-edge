@@ -153,3 +153,17 @@ test("warming empty defense evidence expires quickly but completed evidence keep
   now+=6000;await withCoachContextCache(path,"teamDefense",fetcher);assert.equal(calls,2);
  }finally{Date.now=realNow;clearCoachContextCache();}
 });
+
+test("same-team meetings have different simulation cache keys", () => {
+  const base = {
+    sport: "ncaab",
+    homeTeamId: "10",
+    awayTeamId: "20",
+    simulations: 10_000,
+    coverQueries: [{ id: "total", kind: "total", line: 140.5 }],
+  };
+  assert.notEqual(
+    fingerprintCoachGameSim({ ...base, espnEventId: "401000001" }),
+    fingerprintCoachGameSim({ ...base, espnEventId: "401000002" }),
+  );
+});
