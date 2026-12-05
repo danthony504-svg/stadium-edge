@@ -307,6 +307,7 @@ export type FullBoardScanResult = {
     gameSimsFetchNull?: number;
     gameSimsTimedOut?: number;
     propSimEvaluated?: number;
+    prop_legacy_response_key_collision?: number;
     /** Wall ms for sequential game-sim batches (observe-only). */
     gameSimMs?: number;
     /** Wall ms for prop deep-sim phase when measured (observe-only). */
@@ -439,7 +440,7 @@ export async function simPropBatch(
   pool: PropPoolEntry[],
   teamIdsByGame?: Map<string, GameTeamIds>,
   signal?: AbortSignal,
-  batchOpts?: { enrichTimeoutMs?: number; coverage?: ParsedPick[]; boundPropEvents?: ReadonlyMap<string, GameTeamIds> },
+  batchOpts?: { enrichTimeoutMs?: number; coverage?: ParsedPick[]; boundPropEvents?: ReadonlyMap<string, GameTeamIds>; onLegacyCollision?: (pick: ParsedPick, key: string) => void },
 ): Promise<{
   hits: Map<string, { hitProbability: number | null; nullReason?: string | null }>;
   timedOut: boolean;
@@ -455,7 +456,28 @@ export async function simPropBatch(
         { tier: "deep", teamIdsByGame: teamIdsByGame as Map<string, PropSimTeamIds> | undefined, boundPropEvents: batchOpts?.boundPropEvents }, childSignal),
       PROP_SIM_BATCH_TIMEOUT_MS, signal,
     );
-    const postedCoverage = postedPropCoverageForBatch(batchOpts?.coverage ?? batch, batch);
+    const coverage = (batchOpts?.coverage ?? batch).filter(pick =>
+      !batchOpts?.boundPropEvents || Boolean(pick.eventId && batchOpts.boundPropEvents.has(pick.eventId)),
+    );
+    const postedCoverage = postedPropCoverageForBatch(coverage, batch);
+    const returnedKeys = new Set([...simResult.hits.keys(), ...simResult.legacyCollisionKeys ?? []]);
+    const ownership = new Map<string, Set<string>>();
+    for (const pick of coverage) {
+      const key = propSimKeyForPick(pick);
+      const identity = propDistributionIdentity(pick);
+      if (!key || !identity || !returnedKeys.has(key)) continue;
+      const owners = ownership.get(key) ?? new Set<string>();
+      owners.add(identity);
+      ownership.set(key, owners);
+    }
+    const attempted = new Set(batch.map(propDistributionIdentity));
+    for (const pick of coverage) {
+      const key = propSimKeyForPick(pick);
+      if (!key || !attempted.has(propDistributionIdentity(pick))) continue;
+      if (simResult.legacyCollisionKeys?.has(key) || (ownership.get(key)?.size ?? 0) > 1) {
+        batchOpts?.onLegacyCollision?.(pick, key);
+      }
+    }
     for (const [k, v] of simResult.hits) {
       const batchPick = postedCoverage.get(k);
       if (!batchPick) continue; // Never authorize unposted or ambiguous response keys.
@@ -814,6 +836,7 @@ export async function simPropPoolUntilQualified(
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
     teamIdsByGame?: Map<string, GameTeamIds>;
     boundPropEvents?: ReadonlyMap<string, GameTeamIds>;
+    onLegacyCollision?: (pick: ParsedPick, key: string) => void;
     propsOnly?: boolean;
     /** Football mix — skill-prop-first ranking + mix deadline. */
     requirePropMix?: boolean;
@@ -963,6 +986,7 @@ export async function simPropPoolUntilQualified(
     simIndex += batch.length;
     const wave = await simPropBatch(batch, pool, opts.teamIdsByGame, signal, {
       enrichTimeoutMs, coverage: rankedAll, boundPropEvents: opts.boundPropEvents,
+      onLegacyCollision: opts.onLegacyCollision,
     });
     for (const [k, v] of wave.hits) propHits.set(k, v);
     for (const [k, v] of Object.entries(wave.playerHistory)) {
@@ -1711,6 +1735,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   let propScoredAcc: BoardScoredLeg[] = [];
   let propSimEvaluatedAcc = 0;
 
+  const droppedLegacyProps = new Set<string>();
   const runPropPhase = (activePool: PropPoolEntry[]) => {
     for (const entry of activePool) {
       const auditPick = parsedPickFromPoolEntry(entry);
@@ -1744,6 +1769,12 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         ...propScoreOpts,
         teamIdsByGame: opts.teamIdMap,
         boundPropEvents,
+        onLegacyCollision: (pick, key) => {
+          const id = JSON.stringify([propDistributionIdentity(pick), key]);
+          if (droppedLegacyProps.has(id)) return;
+          droppedLegacyProps.add(id);
+          opts.propAudit?.observe(pick, "simulation", "prop_legacy_response_key_collision");
+        },
         propsOnly: opts.propsOnly,
         requirePropMix: opts.requirePropMix,
         exhaustPropBoard: opts.exhaustPropBoard,
@@ -2008,6 +2039,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     gameSimsFetchNull,
     gameSimsTimedOut,
     propSimEvaluated: propSimEvaluatedAcc,
+    prop_legacy_response_key_collision: droppedLegacyProps.size,
     ...(gameSimMs != null ? { gameSimMs } : {}),
   };
   const result = buildScanResult(collapsed, {

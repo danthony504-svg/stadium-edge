@@ -2215,6 +2215,7 @@ export type PropSimFetchResult = {
   playerHistories: Record<string, PropSimPlayerHistoryPayload>;
   historyShared?: number;
   historyCoalesced?: number;
+  legacyCollisionKeys?: ReadonlySet<string>;
 };
 
 export type PropSimTeamIds = {
@@ -2500,7 +2501,7 @@ export async function fetchPropSimulations(
       }
     }
   }
-  return { hits: out, playerHistories, historyShared, historyCoalesced };
+  return { hits: out, playerHistories, historyShared, historyCoalesced, legacyCollisionKeys: ambiguousKeys };
 }
 
 export type GameSimulationResult = {

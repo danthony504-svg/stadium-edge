@@ -86,14 +86,23 @@ test("Coach prop rematches use bound team IDs and suppress colliding legacy resp
   const picks = rows.map(row => ({
     ...row, isProp: true, propLine: row.line, propSide: row.side, propMarketKey: row.marketKey,
   }));
-  const result = await fetchPropSimulations(picks, rows, {
-    boundPropEvents: new Map([
-      ["first", { homeTeamId: "11", awayTeamId: "22" }],
-      ["second", { homeTeamId: "11", awayTeamId: "33" }],
-    ]),
-  });
+  const boundPropEvents = new Map([
+    ["first", { sport: "nba", homeTeam: "Home", awayTeam: "Away", homeTeamId: "11", awayTeamId: "22" }],
+    ["second", { sport: "nba", homeTeam: "Home", awayTeam: "Away", homeTeamId: "11", awayTeamId: "33" }],
+  ]);
+  const result = await fetchPropSimulations(picks, rows, { boundPropEvents });
   assert.deepEqual(calls.map(c => [c.homeTeamId, c.awayTeamId, c.props[0]?.opponentTeamId]).sort(), [
     ["11", "22", "22"], ["11", "33", "33"],
   ]);
   assert.equal(result.hits.has(key), false);
+  assert.deepEqual([...result.legacyCollisionKeys ?? []], [key]);
+
+  const { simPropBatch } = await import("./boardMarketScanner.ts");
+  const drops: string[] = [];
+  await simPropBatch(picks.map(p => ({ ...p, market: "Points", pick: "Player One Over 20.5 Points" })),
+    rows, undefined, undefined, {
+      boundPropEvents,
+      onLegacyCollision: p => drops.push(p.eventId!),
+    });
+  assert.deepEqual(drops.sort(), ["first", "second"]);
 });
