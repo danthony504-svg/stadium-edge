@@ -62,9 +62,18 @@ export function postedLineKey(pick: {
   return m?.[1] ?? "na";
 }
 
+function ladderEventKey(pick: { game: string; sport?: string; espnEventId?: string | null; eventId?: string | null }) {
+  if (pick.espnEventId) return `espn:${pick.sport ?? ""}:${pick.espnEventId}`;
+  if (pick.eventId) return `provider:${pick.sport ?? ""}:${pick.eventId}`;
+  return canonicalGameKey(pick.game);
+}
+
 /** Stable key for one posted market ladder (game line family or player prop market). */
 export function marketLadderKey(pick: {
   game: string;
+  sport?: string;
+  espnEventId?: string | null;
+  eventId?: string | null;
   market: string;
   pick: string;
   isProp?: boolean;
@@ -72,7 +81,7 @@ export function marketLadderKey(pick: {
   propSide?: string | null;
   propMarketKey?: string | null;
 }): string {
-  const gameKey = canonicalGameKey(pick.game);
+  const gameKey = ladderEventKey(pick);
   if (pick.isProp) {
     const player = norm(pick.player ?? pick.pick.split(/\s+/)[0] ?? "");
     // Strip alt suffix so main + alt rungs of the same participant+stat+side
@@ -104,7 +113,7 @@ export function marketLadderKey(pick: {
  */
 export function ticketMarketLadderKey(pick: Parameters<typeof marketLadderKey>[0]): string {
   if (!pick.isProp && marketFamily(pick.market).endsWith("spread")) {
-    return `${canonicalGameKey(pick.game)}|${parseMarketPeriod(pick.market)}|spread-ticket`;
+    return `${ladderEventKey(pick)}|${parseMarketPeriod(pick.market)}|spread-ticket`;
   }
   return marketLadderKey(pick);
 }
@@ -117,6 +126,9 @@ export function ticketMarketLadderKey(pick: Parameters<typeof marketLadderKey>[0
  */
 export function marketLadderScoreKey(pick: {
   game: string;
+  sport?: string;
+  espnEventId?: string | null;
+  eventId?: string | null;
   market: string;
   pick: string;
   isProp?: boolean;
@@ -130,24 +142,8 @@ export function marketLadderScoreKey(pick: {
 
 /** True when `candidate` shares a market ladder already on the ticket. */
 export function wouldRepeatMarketLadder(
-  candidate: {
-    game: string;
-    market: string;
-    pick: string;
-    isProp?: boolean;
-    player?: string | null;
-    propSide?: string | null;
-  propMarketKey?: string | null;
-  },
-  ticket: readonly {
-    game: string;
-    market: string;
-    pick: string;
-    isProp?: boolean;
-    player?: string | null;
-    propSide?: string | null;
-  propMarketKey?: string | null;
-  }[],
+  candidate: Parameters<typeof marketLadderKey>[0],
+  ticket: readonly Parameters<typeof marketLadderKey>[0][],
 ): boolean {
   if (!ticket.length) return false;
   const key = ticketMarketLadderKey(candidate);
