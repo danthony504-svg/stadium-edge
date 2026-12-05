@@ -159,6 +159,13 @@ async function fetchTeamHistory(
 // POST /sports/simulate/game-outcome
 router.post("/sports/simulate/game-outcome", async (req, res): Promise<void> => {
   const sport = String(req.body?.sport ?? "").toLowerCase();
+  const espnEventId: unknown = req.body?.espnEventId;
+  if (espnEventId != null &&
+      (typeof espnEventId !== "string" || !/^\d{1,20}$/.test(espnEventId))) {
+    res.status(400).json({ error: "invalid_espn_event_id" });
+    return;
+  }
+  const eventIdentity = typeof espnEventId === "string" ? { espnEventId } : {};
   const homeTeamId = String(req.body?.homeTeamId ?? "");
   const awayTeamId = String(req.body?.awayTeamId ?? "");
   const simulations = Number(req.body?.simulations) || DEEP_SIMULATIONS;
@@ -215,6 +222,7 @@ router.post("/sports/simulate/game-outcome", async (req, res): Promise<void> => 
       homeTeam: homeTeam || null,
       awayTeam: awayTeam || null,
       ...result,
+      ...eventIdentity,
     });
     return;
   }
@@ -295,6 +303,7 @@ router.post("/sports/simulate/game-outcome", async (req, res): Promise<void> => 
     homeTeam: req.body?.homeTeam ?? null,
     awayTeam: req.body?.awayTeam ?? null,
     ...result,
+    ...eventIdentity,
   });
 });
 
