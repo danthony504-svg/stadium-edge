@@ -273,3 +273,36 @@ export function bindOddsLabelsToTeamIdMap(
   }
   return { bound, unresolved };
 }
+
+export type CoachTimedEvent = {
+  sport: string;
+  eventId: string;
+  homeTeam: string;
+  awayTeam: string;
+  startTime: string;
+};
+
+export function matchCoachTimedEvent(
+  odds: Omit<CoachTimedEvent, "eventId">,
+  events: readonly CoachTimedEvent[],
+  toleranceMs: number,
+): { event: CoachTimedEvent } | {
+  reason: "invalid_start_time" | "team_name_mismatch" | "start_time_outside_tolerance" | "ambiguous";
+} {
+  const start = Date.parse(odds.startTime);
+  if (!Number.isFinite(start)) return { reason: "invalid_start_time" };
+  const candidates = events.filter(event =>
+    event.sport === odds.sport &&
+    teamAlias(event.homeTeam) === teamAlias(odds.homeTeam) &&
+    teamAlias(event.awayTeam) === teamAlias(odds.awayTeam),
+  );
+  if (!candidates.length) return { reason: "team_name_mismatch" };
+  const timed = candidates.filter(event => Number.isFinite(Date.parse(event.startTime)));
+  if (!timed.length) return { reason: "invalid_start_time" };
+  const matches = new Map(timed
+    .filter(event => Math.abs(Date.parse(event.startTime) - start) <= toleranceMs)
+    .map(event => [event.eventId, event]));
+  if (matches.size > 1) return { reason: "ambiguous" };
+  const event = matches.values().next().value;
+  return event ? { event } : { reason: "start_time_outside_tolerance" };
+}
