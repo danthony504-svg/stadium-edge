@@ -26,3 +26,17 @@ FCS is excluded from this grounding repair. Coach currently requests `americanfo
 The shared ESPN daily fetch uses a 300-event limit. Archived comparisons verified group coverage for college basketball and checked the FBS default against group 80. Other scopes above are a configuration inventory. Their live completeness remains unverified. The women's college basketball fetcher also requests group 50 when called, but there is no women's college basketball Odds API key in the current Coach mapping.
 
 For the ordered grounding rollout, capture per-label failure reasons and per-sport totals first. Then cover exact-date and overnight team-pair disambiguation, continue scoring independently bound games, and record candidate and simulation counts. Compare a single post-release build with the historical 124/163 unbound result before enabling the daily alert. The alert destination needs confirmation.
+
+## Unbound reason contract
+
+Assign one reason per rejected event, in this order.
+
+1. `unsupported_sport` — the odds scope has no configured identity source.
+2. `scoreboard_unavailable` — fetching the required date window failed or left gaps that prevent deciding whether a match exists.
+3. `invalid_start_time` — the odds event has no valid start time, or the only otherwise matching candidates lack valid timestamps.
+4. `no_event_for_sport_and_date` — the required scoreboard days loaded successfully and contain no events for the sport.
+5. `team_name_mismatch` — scoreboard events exist but none match the normalized home and away teams.
+6. `start_time_outside_tolerance` — the teams match but every timed candidate falls outside the matching window.
+7. `ambiguous` — more than one distinct event ID matches the teams and falls inside the window. Exclude the odds event even if one candidate is closer.
+
+Count reasons by sport and report the most frequent unmatched matchup labels. Count by odds event identity to avoid duplicating a matchup for every book or market.
