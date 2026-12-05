@@ -294,6 +294,7 @@ export async function withCoachGameSimCache<T>(
  */
 export function fingerprintCoachGameSim(opts: {
   sport: string;
+  espnEventId?: string;
   homeTeamId?: string;
   awayTeamId?: string;
   homeTeam?: string;
@@ -325,6 +326,7 @@ export function fingerprintCoachGameSim(opts: {
     .join(";");
   return [
     String(opts.sport || "").toLowerCase(),
+    opts.espnEventId ?? "",
     opts.homeTeamId ?? "",
     opts.awayTeamId ?? "",
     opts.homeTeam ?? "",
