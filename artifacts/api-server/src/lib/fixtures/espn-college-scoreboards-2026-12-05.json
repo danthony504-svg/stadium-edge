@@ -1,0 +1,1185 @@
+{
+  "mbb": {
+    "default": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=20261205&limit=300",
+      "events": [
+        {
+          "id": "401909745",
+          "date": "2026-12-05T17:00Z",
+          "name": "Arizona Wildcats at St. John's Red Storm"
+        },
+        {
+          "id": "401918951",
+          "date": "2026-12-05T17:00Z",
+          "name": "Louisville Cardinals at Michigan Wolverines"
+        },
+        {
+          "id": "401909497",
+          "date": "2026-12-05T18:00Z",
+          "name": "Nebraska Cornhuskers at Creighton Bluejays"
+        },
+        {
+          "id": "401921812",
+          "date": "2026-12-05T19:00Z",
+          "name": "Hofstra Pride at LSU Tigers"
+        },
+        {
+          "id": "401925758",
+          "date": "2026-12-05T19:30Z",
+          "name": "Drake Bulldogs at Michigan State Spartans"
+        },
+        {
+          "id": "401909711",
+          "date": "2026-12-05T20:00Z",
+          "name": "Tarleton State Texans at Pittsburgh Panthers"
+        },
+        {
+          "id": "401920738",
+          "date": "2026-12-05T21:00Z",
+          "name": "Northwestern Wildcats at BYU Cougars"
+        },
+        {
+          "id": "401921880",
+          "date": "2026-12-05T21:00Z",
+          "name": "USC Trojans at Oregon Ducks"
+        },
+        {
+          "id": "401921724",
+          "date": "2026-12-05T22:00Z",
+          "name": "Stetson Hatters at Miami Hurricanes"
+        },
+        {
+          "id": "401925704",
+          "date": "2026-12-05T22:30Z",
+          "name": "Texas State Bobcats at Houston Cougars"
+        },
+        {
+          "id": "401926138",
+          "date": "2026-12-06T04:30Z",
+          "name": "Gonzaga Bulldogs at UCLA Bruins"
+        }
+      ]
+    },
+    "grouped": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=20261205&limit=300&groups=50",
+      "events": [
+        {
+          "id": "401909745",
+          "date": "2026-12-05T17:00Z",
+          "name": "Arizona Wildcats at St. John's Red Storm"
+        },
+        {
+          "id": "401918951",
+          "date": "2026-12-05T17:00Z",
+          "name": "Louisville Cardinals at Michigan Wolverines"
+        },
+        {
+          "id": "401909754",
+          "date": "2026-12-05T17:00Z",
+          "name": "Memphis Tigers at Baylor Bears"
+        },
+        {
+          "id": "401909700",
+          "date": "2026-12-05T17:00Z",
+          "name": "Dayton Flyers at Florida State Seminoles"
+        },
+        {
+          "id": "401909538",
+          "date": "2026-12-05T17:00Z",
+          "name": "Providence Friars at Rhode Island Rams"
+        },
+        {
+          "id": "401906809",
+          "date": "2026-12-05T17:00Z",
+          "name": "Arizona State Sun Devils at Oklahoma Sooners"
+        },
+        {
+          "id": "401911265",
+          "date": "2026-12-05T17:30Z",
+          "name": "Florida Atlantic Owls at St. Bonaventure Bonnies"
+        },
+        {
+          "id": "401909497",
+          "date": "2026-12-05T18:00Z",
+          "name": "Nebraska Cornhuskers at Creighton Bluejays"
+        },
+        {
+          "id": "401926797",
+          "date": "2026-12-05T18:00Z",
+          "name": "Christendom Crusaders at Liberty Flames"
+        },
+        {
+          "id": "401923308",
+          "date": "2026-12-05T18:00Z",
+          "name": "Stony Brook Seawolves at Maine Black Bears"
+        },
+        {
+          "id": "401921805",
+          "date": "2026-12-05T18:00Z",
+          "name": "App State Mountaineers at Kentucky Wildcats"
+        },
+        {
+          "id": "401921033",
+          "date": "2026-12-05T18:00Z",
+          "name": "Johnson C. Smith Golden Bulls at Georgia Southern Eagles"
+        },
+        {
+          "id": "401919852",
+          "date": "2026-12-05T18:00Z",
+          "name": "Holy Cross Crusaders at Stonehill Skyhawks"
+        },
+        {
+          "id": "401919213",
+          "date": "2026-12-05T18:00Z",
+          "name": "Youngstown State Penguins at Robert Morris Colonials"
+        },
+        {
+          "id": "401919210",
+          "date": "2026-12-05T18:00Z",
+          "name": "Northern Kentucky Norse at Detroit Mercy Titans"
+        },
+        {
+          "id": "401911821",
+          "date": "2026-12-05T18:00Z",
+          "name": "East Tennessee State Buccaneers at VMI Keydets"
+        },
+        {
+          "id": "401911820",
+          "date": "2026-12-05T18:00Z",
+          "name": "The Citadel Bulldogs at Western Carolina Catamounts"
+        },
+        {
+          "id": "401911397",
+          "date": "2026-12-05T18:00Z",
+          "name": "Queens University Royals at Gardner-Webb Runnin' Bulldogs"
+        },
+        {
+          "id": "401911041",
+          "date": "2026-12-05T18:00Z",
+          "name": "Eastern Michigan Eagles at Ball State Cardinals"
+        },
+        {
+          "id": "401921812",
+          "date": "2026-12-05T19:00Z",
+          "name": "Hofstra Pride at LSU Tigers"
+        },
+        {
+          "id": "401929278",
+          "date": "2026-12-05T19:00Z",
+          "name": "La Salle Explorers at Drexel Dragons"
+        },
+        {
+          "id": "401929041",
+          "date": "2026-12-05T19:00Z",
+          "name": "Omaha Mavericks at Lindenwood Lions"
+        },
+        {
+          "id": "401927370",
+          "date": "2026-12-05T19:00Z",
+          "name": "Western Kentucky Hilltoppers at Evansville Purple Aces"
+        },
+        {
+          "id": "401926759",
+          "date": "2026-12-05T19:00Z",
+          "name": "Monmouth Hawks at Lehigh Mountain Hawks"
+        },
+        {
+          "id": "401922286",
+          "date": "2026-12-05T19:00Z",
+          "name": "South Carolina Upstate Spartans at North Carolina Central Eagles"
+        },
+        {
+          "id": "401922255",
+          "date": "2026-12-05T19:00Z",
+          "name": "Pensacola Christian PENSACOLA CHRISTIAN at West Florida Argonauts"
+        },
+        {
+          "id": "401922226",
+          "date": "2026-12-05T19:00Z",
+          "name": "Florida Polytechnic Phoenix at North Florida Ospreys"
+        },
+        {
+          "id": "401921160",
+          "date": "2026-12-05T19:00Z",
+          "name": "North Carolina A&T Aggies at Maryland Eastern Shore Hawks"
+        },
+        {
+          "id": "401921109",
+          "date": "2026-12-05T19:00Z",
+          "name": "Eastern Illinois Panthers at Bellarmine Knights"
+        },
+        {
+          "id": "401921089",
+          "date": "2026-12-05T19:00Z",
+          "name": "UMBC Retrievers at Delaware State Hornets"
+        },
+        {
+          "id": "401920979",
+          "date": "2026-12-05T19:00Z",
+          "name": "Brescia Bearcats at Chattanooga Mocs"
+        },
+        {
+          "id": "401920967",
+          "date": "2026-12-05T19:00Z",
+          "name": "Presbyterian Blue Hose at Morehead State Eagles"
+        },
+        {
+          "id": "401920908",
+          "date": "2026-12-05T19:00Z",
+          "name": "Yale Bulldogs at Delaware Blue Hens"
+        },
+        {
+          "id": "401920851",
+          "date": "2026-12-05T19:00Z",
+          "name": "St. Thomas Tommies at Bucknell Bison"
+        },
+        {
+          "id": "401920820",
+          "date": "2026-12-05T19:00Z",
+          "name": "Incarnate Word Cardinals at SE Louisiana Lions"
+        },
+        {
+          "id": "401920777",
+          "date": "2026-12-05T19:00Z",
+          "name": "Cornell Big Red at Colgate Raiders"
+        },
+        {
+          "id": "401920744",
+          "date": "2026-12-05T19:00Z",
+          "name": "Norfolk State Spartans at Campbell Fighting Camels"
+        },
+        {
+          "id": "401919831",
+          "date": "2026-12-05T19:00Z",
+          "name": "Mercyhurst Lakers at Morgan State Bears"
+        },
+        {
+          "id": "401919811",
+          "date": "2026-12-05T19:00Z",
+          "name": "Long Island University Sharks at George Washington Revolutionaries"
+        },
+        {
+          "id": "401919739",
+          "date": "2026-12-05T19:00Z",
+          "name": "Illinois State Redbirds at Chicago State Cougars"
+        },
+        {
+          "id": "401919212",
+          "date": "2026-12-05T19:00Z",
+          "name": "Cleveland State Vikings at Purdue Fort Wayne Mastodons"
+        },
+        {
+          "id": "401919211",
+          "date": "2026-12-05T19:00Z",
+          "name": "Oakland Golden Grizzlies at IU Indianapolis Jaguars"
+        },
+        {
+          "id": "401919209",
+          "date": "2026-12-05T19:00Z",
+          "name": "Wright State Raiders at Green Bay Phoenix"
+        },
+        {
+          "id": "401919051",
+          "date": "2026-12-05T19:00Z",
+          "name": "TCU Horned Frogs at Notre Dame Fighting Irish"
+        },
+        {
+          "id": "401918981",
+          "date": "2026-12-05T19:00Z",
+          "name": "Radford Highlanders at East Carolina Pirates"
+        },
+        {
+          "id": "401917922",
+          "date": "2026-12-05T19:00Z",
+          "name": "Kansas Christian Falcons at Central Arkansas Bears"
+        },
+        {
+          "id": "401911944",
+          "date": "2026-12-05T19:00Z",
+          "name": "Georgia State Panthers at UL Monroe Warhawks"
+        },
+        {
+          "id": "401911822",
+          "date": "2026-12-05T19:00Z",
+          "name": "Furman Paladins at UNC Greensboro Spartans"
+        },
+        {
+          "id": "401911244",
+          "date": "2026-12-05T19:00Z",
+          "name": "Richmond Spiders at Old Dominion Monarchs"
+        },
+        {
+          "id": "401911040",
+          "date": "2026-12-05T19:00Z",
+          "name": "Western Michigan Broncos at Bowling Green Falcons"
+        },
+        {
+          "id": "401909529",
+          "date": "2026-12-05T19:00Z",
+          "name": "Wisconsin Badgers at Marquette Golden Eagles"
+        },
+        {
+          "id": "401924899",
+          "date": "2026-12-05T19:15Z",
+          "name": "New Mexico State Aggies at New Mexico Lobos"
+        },
+        {
+          "id": "401925758",
+          "date": "2026-12-05T19:30Z",
+          "name": "Drake Bulldogs at Michigan State Spartans"
+        },
+        {
+          "id": "401928362",
+          "date": "2026-12-05T19:30Z",
+          "name": "Southern Jaguars at Fresno State Bulldogs"
+        },
+        {
+          "id": "401909711",
+          "date": "2026-12-05T20:00Z",
+          "name": "Tarleton State Texans at Pittsburgh Panthers"
+        },
+        {
+          "id": "401929621",
+          "date": "2026-12-05T20:00Z",
+          "name": "UTSA Roadrunners at South Alabama Jaguars"
+        },
+        {
+          "id": "401925712",
+          "date": "2026-12-05T20:00Z",
+          "name": "Winthrop Eagles at Coastal Carolina Chanticleers"
+        },
+        {
+          "id": "401921760",
+          "date": "2026-12-05T20:00Z",
+          "name": "Washington Huskies at Utah Utes"
+        },
+        {
+          "id": "401920881",
+          "date": "2026-12-05T20:00Z",
+          "name": "Florida International Panthers at Jacksonville Dolphins"
+        },
+        {
+          "id": "401919208",
+          "date": "2026-12-05T20:00Z",
+          "name": "Milwaukee Panthers at Northern Illinois Huskies"
+        },
+        {
+          "id": "401911043",
+          "date": "2026-12-05T20:00Z",
+          "name": "Ohio Bobcats at Central Michigan Chippewas"
+        },
+        {
+          "id": "401917558",
+          "date": "2026-12-05T20:15Z",
+          "name": "Saint Mary's Gaels at Oklahoma State Cowboys"
+        },
+        {
+          "id": "401911282",
+          "date": "2026-12-05T20:30Z",
+          "name": "Alfred State Pioneers at Binghamton Bearcats"
+        },
+        {
+          "id": "401920738",
+          "date": "2026-12-05T21:00Z",
+          "name": "Northwestern Wildcats at BYU Cougars"
+        },
+        {
+          "id": "401921880",
+          "date": "2026-12-05T21:00Z",
+          "name": "USC Trojans at Oregon Ducks"
+        },
+        {
+          "id": "401929374",
+          "date": "2026-12-05T21:00Z",
+          "name": "Oral Roberts Golden Eagles at Arkansas Razorbacks"
+        },
+        {
+          "id": "401926147",
+          "date": "2026-12-05T21:00Z",
+          "name": "Denver Pioneers at SIU Edwardsville Cougars"
+        },
+        {
+          "id": "401925069",
+          "date": "2026-12-05T21:00Z",
+          "name": "Texas A&M-Corpus Christi Islanders at Nicholls Colonels"
+        },
+        {
+          "id": "401917560",
+          "date": "2026-12-05T21:00Z",
+          "name": "San Diego Toreros at Wyoming Cowboys"
+        },
+        {
+          "id": "401917382",
+          "date": "2026-12-05T21:00Z",
+          "name": "Sacramento State Hornets at Utah Valley Wolverines"
+        },
+        {
+          "id": "401913421",
+          "date": "2026-12-05T21:00Z",
+          "name": "Eastern Washington Eagles at Northern Colorado Bears"
+        },
+        {
+          "id": "401911823",
+          "date": "2026-12-05T21:00Z",
+          "name": "Wofford Terriers at Mercer Bears"
+        },
+        {
+          "id": "401911536",
+          "date": "2026-12-05T21:00Z",
+          "name": "North Dakota Fighting Hawks at UTEP Miners"
+        },
+        {
+          "id": "401924914",
+          "date": "2026-12-05T21:30Z",
+          "name": "UNLV Rebels at San Diego State Aztecs"
+        },
+        {
+          "id": "401923403",
+          "date": "2026-12-05T21:30Z",
+          "name": "New Hampshire Wildcats at Boston University Terriers"
+        },
+        {
+          "id": "401920384",
+          "date": "2026-12-05T21:30Z",
+          "name": "Virginia Tech Hokies at West Virginia Mountaineers"
+        },
+        {
+          "id": "401929279",
+          "date": "2026-12-05T21:45Z",
+          "name": "Temple Owls at Pennsylvania Quakers"
+        },
+        {
+          "id": "401921724",
+          "date": "2026-12-05T22:00Z",
+          "name": "Stetson Hatters at Miami Hurricanes"
+        },
+        {
+          "id": "401924956",
+          "date": "2026-12-05T22:00Z",
+          "name": "Houston Christian Huskies at McNeese Cowboys"
+        },
+        {
+          "id": "401920711",
+          "date": "2026-12-05T22:00Z",
+          "name": "Rhodes Lynx at Lipscomb Bisons"
+        },
+        {
+          "id": "401917385",
+          "date": "2026-12-05T22:00Z",
+          "name": "Cal State Northridge Matadors at Cal State Bakersfield Roadrunners"
+        },
+        {
+          "id": "401913422",
+          "date": "2026-12-05T22:00Z",
+          "name": "Idaho Vandals at Portland State Vikings"
+        },
+        {
+          "id": "401911824",
+          "date": "2026-12-05T22:00Z",
+          "name": "Samford Bulldogs at Tennessee Tech Golden Eagles"
+        },
+        {
+          "id": "401911042",
+          "date": "2026-12-05T22:00Z",
+          "name": "Miami (OH) RedHawks at Buffalo Bulls"
+        },
+        {
+          "id": "401919023",
+          "date": "2026-12-05T22:15Z",
+          "name": "UAB Blazers at Troy Trojans"
+        },
+        {
+          "id": "401925704",
+          "date": "2026-12-05T22:30Z",
+          "name": "Texas State Bobcats at Houston Cougars"
+        },
+        {
+          "id": "401917956",
+          "date": "2026-12-05T22:30Z",
+          "name": "Kennesaw State Owls at Austin Peay Governors"
+        },
+        {
+          "id": "401909508",
+          "date": "2026-12-05T22:30Z",
+          "name": "SMU Mustangs at DePaul Blue Demons"
+        },
+        {
+          "id": "401925051",
+          "date": "2026-12-05T23:00Z",
+          "name": "UT Rio Grande Valley Vaqueros at LSU New Orleans Privateers"
+        },
+        {
+          "id": "401911709",
+          "date": "2026-12-05T23:00Z",
+          "name": "Tennessee State Tigers at Florida A&M Rattlers"
+        },
+        {
+          "id": "401911039",
+          "date": "2026-12-05T23:00Z",
+          "name": "Kent State Golden Flashes at Toledo Rockets"
+        },
+        {
+          "id": "401922033",
+          "date": "2026-12-05T23:30Z",
+          "name": "Montana Grizzlies at Utah State Aggies"
+        },
+        {
+          "id": "401926865",
+          "date": "2026-12-06T00:00Z",
+          "name": "Valparaiso Beacons at UNC Wilmington Seahawks"
+        },
+        {
+          "id": "401925015",
+          "date": "2026-12-06T00:00Z",
+          "name": "Northwestern State Demons at Lamar Cardinals"
+        },
+        {
+          "id": "401921067",
+          "date": "2026-12-06T00:00Z",
+          "name": "South Dakota Coyotes at San Francisco Dons"
+        },
+        {
+          "id": "401921011",
+          "date": "2026-12-06T00:00Z",
+          "name": "Kansas City Roos at Duquesne Dukes"
+        },
+        {
+          "id": "401920861",
+          "date": "2026-12-06T00:00Z",
+          "name": "Bethune-Cookman Wildcats at Marshall Thundering Herd"
+        },
+        {
+          "id": "401919035",
+          "date": "2026-12-06T00:00Z",
+          "name": "Boise State Broncos at Wichita State Shockers"
+        },
+        {
+          "id": "401917970",
+          "date": "2026-12-06T00:00Z",
+          "name": "South Dakota State Jackrabbits at Abilene Christian Wildcats"
+        },
+        {
+          "id": "401917381",
+          "date": "2026-12-06T00:00Z",
+          "name": "Long Beach State Beach at Cal State Fullerton Titans"
+        },
+        {
+          "id": "401912234",
+          "date": "2026-12-06T00:00Z",
+          "name": "Army Black Knights at UAlbany Great Danes"
+        },
+        {
+          "id": "401911383",
+          "date": "2026-12-06T00:00Z",
+          "name": "Charleston Southern Buccaneers at South Carolina State Bulldogs"
+        },
+        {
+          "id": "401909557",
+          "date": "2026-12-06T00:00Z",
+          "name": "UMass Lowell River Hawks at Boston College Eagles"
+        },
+        {
+          "id": "401929280",
+          "date": "2026-12-06T00:30Z",
+          "name": "Saint Joseph's Hawks at Villanova Wildcats"
+        },
+        {
+          "id": "401920985",
+          "date": "2026-12-06T01:00Z",
+          "name": "East Texas A&M Lions at Stephen F. Austin Lumberjacks"
+        },
+        {
+          "id": "401920763",
+          "date": "2026-12-06T01:00Z",
+          "name": "Middle Tennessee Blue Raiders at Belmont Bruins"
+        },
+        {
+          "id": "401917559",
+          "date": "2026-12-06T01:00Z",
+          "name": "Florida Gulf Coast Eagles at Pepperdine Waves"
+        },
+        {
+          "id": "401913424",
+          "date": "2026-12-06T01:00Z",
+          "name": "Montana State Bobcats at Northern Arizona Lumberjacks"
+        },
+        {
+          "id": "401911350",
+          "date": "2026-12-06T01:00Z",
+          "name": "Santa Clara Broncos at Grand Canyon Lopes"
+        },
+        {
+          "id": "401909777",
+          "date": "2026-12-06T01:00Z",
+          "name": "Purdue Boilermakers at Iowa State Cyclones"
+        },
+        {
+          "id": "401909547",
+          "date": "2026-12-06T01:00Z",
+          "name": "Xavier Musketeers at Cincinnati Bearcats"
+        },
+        {
+          "id": "401929290",
+          "date": "2026-12-06T01:30Z",
+          "name": "Hampton Pirates at Howard Bison"
+        },
+        {
+          "id": "401929193",
+          "date": "2026-12-06T01:30Z",
+          "name": "Southern Miss Golden Eagles at Oregon State Beavers"
+        },
+        {
+          "id": "401913425",
+          "date": "2026-12-06T01:30Z",
+          "name": "Weber State Wildcats at Southern Utah Thunderbirds"
+        },
+        {
+          "id": "401917383",
+          "date": "2026-12-06T02:00Z",
+          "name": "California Baptist Lancers at UC Riverside Highlanders"
+        },
+        {
+          "id": "401917380",
+          "date": "2026-12-06T02:00Z",
+          "name": "Cal Poly Mustangs at UC Santa Barbara Gauchos"
+        },
+        {
+          "id": "401913423",
+          "date": "2026-12-06T02:00Z",
+          "name": "Idaho State Bengals at Utah Tech Trailblazers"
+        },
+        {
+          "id": "401911474",
+          "date": "2026-12-06T02:00Z",
+          "name": "Seattle U Redhawks at San José State Spartans"
+        },
+        {
+          "id": "401917384",
+          "date": "2026-12-06T03:00Z",
+          "name": "UC San Diego Tritons at UC Irvine Anteaters"
+        },
+        {
+          "id": "401909765",
+          "date": "2026-12-06T03:00Z",
+          "name": "Colorado State Rams at Colorado Buffaloes"
+        },
+        {
+          "id": "401926138",
+          "date": "2026-12-06T04:30Z",
+          "name": "Gonzaga Bulldogs at UCLA Bruins"
+        }
+      ]
+    }
+  },
+  "wbb": {
+    "default": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=20261205&limit=300",
+      "events": [
+        {
+          "id": "401921849",
+          "date": "2026-12-05T17:00Z",
+          "name": "Ohio State Buckeyes at Rutgers Scarlet Knights"
+        },
+        {
+          "id": "401927072",
+          "date": "2026-12-05T19:00Z",
+          "name": "Michigan Wolverines at Oklahoma Sooners"
+        },
+        {
+          "id": "401921851",
+          "date": "2026-12-05T20:00Z",
+          "name": "Illinois Fighting Illini at Wisconsin Badgers"
+        },
+        {
+          "id": "401911743",
+          "date": "2026-12-05T21:30Z",
+          "name": "UConn Huskies at Maryland Terrapins"
+        },
+        {
+          "id": "401921850",
+          "date": "2026-12-05T23:00Z",
+          "name": "USC Trojans at Washington Huskies"
+        },
+        {
+          "id": "401921848",
+          "date": "2026-12-05T23:00Z",
+          "name": "Nebraska Cornhuskers at Iowa Hawkeyes"
+        }
+      ]
+    },
+    "grouped": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=20261205&limit=300&groups=50",
+      "events": [
+        {
+          "id": "401915672",
+          "date": "2026-12-05T16:00Z",
+          "name": "Iona Gaels at Dartmouth Big Green"
+        },
+        {
+          "id": "401921849",
+          "date": "2026-12-05T17:00Z",
+          "name": "Ohio State Buckeyes at Rutgers Scarlet Knights"
+        },
+        {
+          "id": "401920318",
+          "date": "2026-12-05T17:00Z",
+          "name": "Incarnate Word Cardinals at SE Louisiana Lady Lions"
+        },
+        {
+          "id": "401926036",
+          "date": "2026-12-05T18:00Z",
+          "name": "Florida Atlantic Owls at Florida International Panthers"
+        },
+        {
+          "id": "401925996",
+          "date": "2026-12-05T18:00Z",
+          "name": "Massachusetts Minutewomen at Binghamton Bearcats"
+        },
+        {
+          "id": "401919518",
+          "date": "2026-12-05T18:00Z",
+          "name": "UNLV Lady Rebels at Boston University Terriers"
+        },
+        {
+          "id": "401911512",
+          "date": "2026-12-05T18:00Z",
+          "name": "Radford Highlanders at Ohio Bobcats"
+        },
+        {
+          "id": "401909690",
+          "date": "2026-12-05T18:00Z",
+          "name": "George Washington Revolutionaries at Brown Bears"
+        },
+        {
+          "id": "401927072",
+          "date": "2026-12-05T19:00Z",
+          "name": "Michigan Wolverines at Oklahoma Sooners"
+        },
+        {
+          "id": "401928577",
+          "date": "2026-12-05T19:00Z",
+          "name": "San José State Spartans at Utah State Aggies"
+        },
+        {
+          "id": "401927463",
+          "date": "2026-12-05T19:00Z",
+          "name": "North Alabama Lions at UT Martin Skyhawks"
+        },
+        {
+          "id": "401927099",
+          "date": "2026-12-05T19:00Z",
+          "name": "Samford Bulldogs at South Carolina Upstate Spartans"
+        },
+        {
+          "id": "401927041",
+          "date": "2026-12-05T19:00Z",
+          "name": "Western Carolina Catamounts at Presbyterian Blue Hose"
+        },
+        {
+          "id": "401926104",
+          "date": "2026-12-05T19:00Z",
+          "name": "Jacksonville Dolphins at Little Rock Trojans"
+        },
+        {
+          "id": "401922330",
+          "date": "2026-12-05T19:00Z",
+          "name": "Furman Paladins at Longwood Lancers"
+        },
+        {
+          "id": "401921847",
+          "date": "2026-12-05T19:00Z",
+          "name": "Indiana Hoosiers at Northwestern Wildcats"
+        },
+        {
+          "id": "401920443",
+          "date": "2026-12-05T19:00Z",
+          "name": "Texas A&M-Corpus Christi Islanders at Nicholls Colonels"
+        },
+        {
+          "id": "401920341",
+          "date": "2026-12-05T19:00Z",
+          "name": "North Carolina Central Eagles at High Point Panthers"
+        },
+        {
+          "id": "401920172",
+          "date": "2026-12-05T19:00Z",
+          "name": "Houston Christian Huskies at McNeese Cowgirls"
+        },
+        {
+          "id": "401918680",
+          "date": "2026-12-05T19:00Z",
+          "name": "Bucknell Bison at James Madison Dukes"
+        },
+        {
+          "id": "401913805",
+          "date": "2026-12-05T19:00Z",
+          "name": "UAlbany Great Danes at Siena Saints"
+        },
+        {
+          "id": "401913793",
+          "date": "2026-12-05T19:00Z",
+          "name": "NJIT Highlanders at Manhattan Jaspers"
+        },
+        {
+          "id": "401909677",
+          "date": "2026-12-05T19:00Z",
+          "name": "Wofford Terriers at Winthrop Eagles"
+        },
+        {
+          "id": "401921851",
+          "date": "2026-12-05T20:00Z",
+          "name": "Illinois Fighting Illini at Wisconsin Badgers"
+        },
+        {
+          "id": "401930315",
+          "date": "2026-12-05T20:00Z",
+          "name": "SIU Edwardsville Cougars at Murray State Racers"
+        },
+        {
+          "id": "401928264",
+          "date": "2026-12-05T20:00Z",
+          "name": "Southern Jaguars at Colorado State Rams"
+        },
+        {
+          "id": "401928023",
+          "date": "2026-12-05T20:00Z",
+          "name": "UTEP Miners at New Mexico State Aggies"
+        },
+        {
+          "id": "401927032",
+          "date": "2026-12-05T20:00Z",
+          "name": "Chattanooga Mocs at Charleston Southern Buccaneers"
+        },
+        {
+          "id": "401923419",
+          "date": "2026-12-05T20:00Z",
+          "name": "Mercer Bears at Mississippi Valley State Devilettes"
+        },
+        {
+          "id": "401921600",
+          "date": "2026-12-05T20:00Z",
+          "name": "Utah Valley Wolverines at Sacramento State Hornets"
+        },
+        {
+          "id": "401921237",
+          "date": "2026-12-05T20:00Z",
+          "name": "Arkansas-Pine Bluff Golden Lions at Saint Louis Billikens"
+        },
+        {
+          "id": "401920214",
+          "date": "2026-12-05T20:00Z",
+          "name": "UT Rio Grande Valley Vaqueros at LSU New Orleans Privateers"
+        },
+        {
+          "id": "401919671",
+          "date": "2026-12-05T20:00Z",
+          "name": "Western Illinois Leathernecks at Bradley Braves"
+        },
+        {
+          "id": "401919496",
+          "date": "2026-12-05T20:00Z",
+          "name": "Army Black Knights at Air Force Falcons"
+        },
+        {
+          "id": "401918776",
+          "date": "2026-12-05T20:00Z",
+          "name": "Oral Roberts Golden Eagles at Tulsa Golden Hurricane"
+        },
+        {
+          "id": "401918614",
+          "date": "2026-12-05T20:00Z",
+          "name": "Alabama State Lady Hornets at Troy Trojans"
+        },
+        {
+          "id": "401918534",
+          "date": "2026-12-05T20:00Z",
+          "name": "UIC Flames at Austin Peay Governors"
+        },
+        {
+          "id": "401911749",
+          "date": "2026-12-05T20:00Z",
+          "name": "Central Connecticut Blue Devils at Fordham Rams"
+        },
+        {
+          "id": "401925983",
+          "date": "2026-12-05T21:00Z",
+          "name": "UNC Asheville Bulldogs at South Carolina State Lady Bulldogs"
+        },
+        {
+          "id": "401919089",
+          "date": "2026-12-05T21:00Z",
+          "name": "Milwaukee Panthers at Robert Morris Colonials"
+        },
+        {
+          "id": "401917740",
+          "date": "2026-12-05T21:00Z",
+          "name": "North Texas Mean Green at Seattle U Redhawks"
+        },
+        {
+          "id": "401914338",
+          "date": "2026-12-05T21:00Z",
+          "name": "Southern Utah Thunderbirds at Weber State Wildcats"
+        },
+        {
+          "id": "401914336",
+          "date": "2026-12-05T21:00Z",
+          "name": "Utah Tech Trailblazers at Idaho State Bengals"
+        },
+        {
+          "id": "401913838",
+          "date": "2026-12-05T21:00Z",
+          "name": "Princeton Tigers at Rice Owls"
+        },
+        {
+          "id": "401913818",
+          "date": "2026-12-05T21:00Z",
+          "name": "UMass Lowell River Hawks at Stonehill Skyhawks"
+        },
+        {
+          "id": "401912511",
+          "date": "2026-12-05T21:00Z",
+          "name": "George Mason Patriots at Liberty Flames"
+        },
+        {
+          "id": "401911743",
+          "date": "2026-12-05T21:30Z",
+          "name": "UConn Huskies at Maryland Terrapins"
+        },
+        {
+          "id": "401916157",
+          "date": "2026-12-05T21:30Z",
+          "name": "BYU Cougars at Oregon State Beavers"
+        },
+        {
+          "id": "401911796",
+          "date": "2026-12-05T21:30Z",
+          "name": "Drake Bulldogs at Creighton Bluejays"
+        },
+        {
+          "id": "401921620",
+          "date": "2026-12-05T22:00Z",
+          "name": "UC Irvine Anteaters at UC San Diego Tritons"
+        },
+        {
+          "id": "401921582",
+          "date": "2026-12-05T22:00Z",
+          "name": "California Baptist Lancers at UC Riverside Highlanders"
+        },
+        {
+          "id": "401921525",
+          "date": "2026-12-05T22:00Z",
+          "name": "Cal State Fullerton Titans at Long Beach State Beach"
+        },
+        {
+          "id": "401921498",
+          "date": "2026-12-05T22:00Z",
+          "name": "Cal State Bakersfield Roadrunners at Cal State Northridge Matadors"
+        },
+        {
+          "id": "401921467",
+          "date": "2026-12-05T22:00Z",
+          "name": "UC Santa Barbara Gauchos at Cal Poly Mustangs"
+        },
+        {
+          "id": "401917742",
+          "date": "2026-12-05T22:00Z",
+          "name": "Grambling Lady Tigers at San Diego Toreros"
+        },
+        {
+          "id": "401914335",
+          "date": "2026-12-05T22:00Z",
+          "name": "Portland State Vikings at Idaho Vandals"
+        },
+        {
+          "id": "401914334",
+          "date": "2026-12-05T22:00Z",
+          "name": "Northern Colorado Bears at Eastern Washington Eagles"
+        },
+        {
+          "id": "401911771",
+          "date": "2026-12-05T22:00Z",
+          "name": "St. Bonaventure Bonnies at Marist Red Foxes"
+        },
+        {
+          "id": "401903561",
+          "date": "2026-12-05T22:00Z",
+          "name": "Portland Pilots at Washington State Cougars"
+        },
+        {
+          "id": "401919088",
+          "date": "2026-12-05T22:30Z",
+          "name": "Green Bay Phoenix at Youngstown State Penguins"
+        },
+        {
+          "id": "401917741",
+          "date": "2026-12-05T22:30Z",
+          "name": "Saint Mary's Gaels at Fresno State Bulldogs"
+        },
+        {
+          "id": "401921850",
+          "date": "2026-12-05T23:00Z",
+          "name": "USC Trojans at Washington Huskies"
+        },
+        {
+          "id": "401921848",
+          "date": "2026-12-05T23:00Z",
+          "name": "Nebraska Cornhuskers at Iowa Hawkeyes"
+        },
+        {
+          "id": "401914337",
+          "date": "2026-12-06T01:00Z",
+          "name": "Northern Arizona Lumberjacks at Montana State Bobcats"
+        },
+        {
+          "id": "401913062",
+          "date": "2026-12-06T03:30Z",
+          "name": "Arizona Wildcats at New Mexico Lobos"
+        }
+      ]
+    }
+  },
+  "fbs": {
+    "default": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?dates=20261205&limit=300",
+      "events": [
+        {
+          "id": "401858318",
+          "date": "2026-12-05T17:00Z",
+          "name": "Wake Forest Demon Deacons at Miami Hurricanes"
+        },
+        {
+          "id": "401869536",
+          "date": "2026-12-05T17:00Z",
+          "name": "Toledo Rockets at Buffalo Bulls"
+        },
+        {
+          "id": "401869545",
+          "date": "2026-12-05T21:00Z",
+          "name": "Texas Longhorns at Georgia Bulldogs"
+        },
+        {
+          "id": "401869534",
+          "date": "2026-12-06T01:00Z",
+          "name": "UCLA Bruins at Indiana Hoosiers"
+        },
+        {
+          "id": "401869532",
+          "date": "2026-12-06T01:00Z",
+          "name": "North Texas Mean Green at UTSA Roadrunners"
+        }
+      ]
+    },
+    "grouped": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?dates=20261205&limit=300&groups=80",
+      "events": [
+        {
+          "id": "401858318",
+          "date": "2026-12-05T17:00Z",
+          "name": "Wake Forest Demon Deacons at Miami Hurricanes"
+        },
+        {
+          "id": "401869536",
+          "date": "2026-12-05T17:00Z",
+          "name": "Toledo Rockets at Buffalo Bulls"
+        },
+        {
+          "id": "401869545",
+          "date": "2026-12-05T21:00Z",
+          "name": "Texas Longhorns at Georgia Bulldogs"
+        },
+        {
+          "id": "401869534",
+          "date": "2026-12-06T01:00Z",
+          "name": "UCLA Bruins at Indiana Hoosiers"
+        },
+        {
+          "id": "401869532",
+          "date": "2026-12-06T01:00Z",
+          "name": "North Texas Mean Green at UTSA Roadrunners"
+        }
+      ]
+    }
+  },
+  "fcs": {
+    "default": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?dates=20261205&limit=300",
+      "events": [
+        {
+          "id": "401858318",
+          "date": "2026-12-05T17:00Z",
+          "name": "Wake Forest Demon Deacons at Miami Hurricanes"
+        },
+        {
+          "id": "401869536",
+          "date": "2026-12-05T17:00Z",
+          "name": "Toledo Rockets at Buffalo Bulls"
+        },
+        {
+          "id": "401869545",
+          "date": "2026-12-05T21:00Z",
+          "name": "Texas Longhorns at Georgia Bulldogs"
+        },
+        {
+          "id": "401869534",
+          "date": "2026-12-06T01:00Z",
+          "name": "UCLA Bruins at Indiana Hoosiers"
+        },
+        {
+          "id": "401869532",
+          "date": "2026-12-06T01:00Z",
+          "name": "North Texas Mean Green at UTSA Roadrunners"
+        }
+      ]
+    },
+    "grouped": {
+      "url": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?dates=20261205&limit=300&groups=81",
+      "events": [
+        {
+          "id": "401934104",
+          "date": "2026-12-05T17:00Z",
+          "name": "North Dakota Fighting Hawks at Mercer Bears"
+        },
+        {
+          "id": "401934110",
+          "date": "2026-12-05T17:00Z",
+          "name": "Tennessee Tech Golden Eagles at Youngstown State Penguins"
+        },
+        {
+          "id": "401872642",
+          "date": "2026-12-05T19:00Z",
+          "name": "Alabama A&M Bulldogs at Prairie View A&M Panthers"
+        },
+        {
+          "id": "401934108",
+          "date": "2026-12-05T19:00Z",
+          "name": "Austin Peay Governors at Lamar Cardinals"
+        },
+        {
+          "id": "401934109",
+          "date": "2026-12-05T19:00Z",
+          "name": "Lehigh Mountain Hawks at Stephen F. Austin Lumberjacks"
+        },
+        {
+          "id": "401934105",
+          "date": "2026-12-05T20:00Z",
+          "name": "Harvard Crimson at Montana State Bobcats"
+        },
+        {
+          "id": "401934107",
+          "date": "2026-12-05T20:00Z",
+          "name": "Weber State Wildcats at South Dakota State Jackrabbits"
+        },
+        {
+          "id": "401934106",
+          "date": "2026-12-05T21:00Z",
+          "name": "Montana Grizzlies at Tarleton State Texans"
+        },
+        {
+          "id": "401934103",
+          "date": "2026-12-06T03:00Z",
+          "name": "Northern Arizona Lumberjacks at South Dakota Coyotes"
+        }
+      ]
+    }
+  }
+}
