@@ -1,3 +1,4 @@
+import type { CoachWorkPhases } from "./coach/coachWorkPhases.ts";
 import { runCoachBounded } from "./coachAbortable.ts";
 import type { CoachPropAudit } from "./coachPropAudit.ts";
 import { parseCoachAskMarketConstraint, filterPropPoolByAskMarkets } from "./coachAskMarketFilter.ts";
@@ -644,6 +645,7 @@ function toLocalHistory(
 }
 
 export type FootballPropsOnlyBuildOpts = {
+  workPhases?: CoachWorkPhases;
   propAudit?: CoachPropAudit;
   target: number;
   pool: PropPoolEntry[];
@@ -852,11 +854,12 @@ export async function buildFootballPropsOnlyTicket(
       parentSignal?.addEventListener("abort", abortBatch, { once: true });
       if (parentSignal?.aborted) abortBatch();
       try {
-        const serverRows = await runCoachBounded(
+        const simulate = () => runCoachBounded(
           signal => fetchPropSimulations(batch, scopedPool, {
             tier: "deep", teamIdsByGame: opts.teamIdMap as Map<string, PropSimTeamIds>,
           }, signal), 8_000, batchAbort.signal,
         );
+        const serverRows = await (opts.workPhases ? opts.workPhases.measureAsync("simulationMs", simulate) : simulate());
         if (!serverRows || batchAbort.signal.aborted) continue;
         const covered = postedPropCoverageForBatch(coverageCandidates, batch);
         for (const [k, v] of serverRows.hits) {
@@ -1185,6 +1188,7 @@ export async function buildFootballPropsOnlyTicket(
     },
   );
   const qualificationStarted = coachPerfNowMs();
+  const endScoring = opts.workPhases?.begin("scoringMs");
   const propScored: BoardScoredLeg[] = [];
   for (const pick of bestSides) {
     const row = propsOnlyPoolRowForPick(pick, scopedPool) as PropPoolEntry | undefined;
@@ -1218,6 +1222,8 @@ export async function buildFootballPropsOnlyTicket(
   }
   propScored.sort(comparePropsOnlyLegsByReliableEv);
 
+  endScoring?.();
+  const endOptimizer = opts.workPhases?.begin("optimizerMs");
   const stagedRaw = stageFootballPropsOnlyLegs(propScored, opts.target, oddsSlack, {
     allowRareCountFamilyStack: !!opts.allowRareCountFamilyStack,
     askText: opts.askText,
@@ -1229,6 +1235,7 @@ export async function buildFootballPropsOnlyTicket(
     sportScope.allowedSports.length > 0
       ? filterPicksByAllowedSports(stagedRaw, sportScope, opts.espnGames)
       : stagedRaw;
+  endOptimizer?.();
   const qualificationMs = coachPerfElapsedMs(qualificationStarted);
   const stageAudit = takePropsOnlyStageAudit();
   if (picks.length) opts.onPartialPicks?.(picks);

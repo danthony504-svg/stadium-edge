@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createCoachWorkPhases } from './coachWorkPhases.ts';
 import { buildCoachParlay } from './buildParlay.ts';
 import { coachTotalRequestBudgetMs } from './coachRequestDeadline.ts';
 
@@ -12,6 +13,7 @@ test('actual Coach build returns on its shared deadline when loading ignores can
   });
   const statuses: string[] = [];
   const budgets: number[] = [];
+  const workPhases = createCoachWorkPhases();
   const start = Date.now();
   const result = await buildCoachParlay({
     requestedLegs: 6, askText: '6 leg NFL moneylines only',
@@ -19,9 +21,12 @@ test('actual Coach build returns on its shared deadline when loading ignores can
     requestStartedAtMs: start - coachTotalRequestBudgetMs(6) + 300,
     onStatus: status => statuses.push(status),
     onTimingState: timing => budgets.push(timing.budgetMs),
+    workPhases,
   });
   assert.equal(result.timedOut, true);
   assert.deepEqual(budgets, [30_000]);
+  assert.ok((workPhases.snapshot().oddsFetchMs ?? 0) > 0);
+  assert.equal(typeof workPhases.snapshot().responseMs, "number");
   assert.deepEqual(result.picks, []);
   assert.match(result.note, /Stopped at time budget/);
   assert.match(result.note, /Moneylines not reached/);
