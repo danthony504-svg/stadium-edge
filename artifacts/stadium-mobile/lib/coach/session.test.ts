@@ -139,6 +139,6 @@ test("absolute terminal arm fires once then clears", async () => {
 });
 
 test("every supported leg count has an explicit deadline", () => {
-  const expected = [45, 45, 30, 30, 30, 30, 30, 110, 110, 120, 120, 120, 120, 120, 30];
+  const expected = [30, 30, 30, 30, 30, 30, 30, 110, 110, 120, 120, 120, 120, 120, 120];
   assert.deepEqual(expected.map((_, index) => coachAbsoluteBudgetMs(index + 1) / 1_000), expected);
 });

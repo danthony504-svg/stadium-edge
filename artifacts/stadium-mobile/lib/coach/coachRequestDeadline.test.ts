@@ -137,10 +137,10 @@ test("6-leg previously ~180s: load+full-scan no longer fits after fix contract",
 });
 
 
-test("15-leg requests use the same 30-second ceiling for load and delivery", () => {
-  assert.equal(coachAbsoluteBudgetMs(15), 30_000);
-  assert.equal(coachTotalRequestBudgetMs(15), 30_000);
-  assert.equal(coachPropLoadFailsafeMs(15), 30_000);
+test("15-leg requests use a 120-second ceiling for load and delivery", () => {
+  assert.equal(coachAbsoluteBudgetMs(15), 120_000);
+  assert.equal(coachTotalRequestBudgetMs(15), 120_000);
+  assert.equal(coachPropLoadFailsafeMs(15), 120_000);
 });
 
 test("five-leg cutoff preserves the completed and pending stages", () => {

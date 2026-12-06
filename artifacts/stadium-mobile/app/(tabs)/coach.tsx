@@ -57,6 +57,7 @@ import {
   armCoachAbsoluteTerminal,
   beginCoachSession,
   coachSessionIsTerminal,
+  coachAbsoluteBudgetMs,
   coachSessionMayAcceptLatePicks,
   coachSessionShouldKeepBusy,
   coachShortfallNote,
@@ -107,6 +108,7 @@ type CoachMessage = {
   picks?: ParsedPick[];
   building?: boolean;
   buildStatus?: string;
+  buildDeadlineAt?: number;
   /** Frozen wall time from this session’s start to delivery, shown on preview only. */
   buildDurationMs?: number;
   requestedLegs?: number;
@@ -587,6 +589,7 @@ export default function CoachScreen() {
         text: "",
         researchOnly: parlayBuild && researchTesterUnlocked,
         building: true,
+        buildDeadlineAt: parlayBuild ? sessionRef.current.startedAtMs + coachAbsoluteBudgetMs(requestedLegs) : undefined,
         buildStatus: hasOutgoingImages
           ? "Reading your ticket photo…"
           : liveAsk
@@ -1215,6 +1218,7 @@ export default function CoachScreen() {
                   <CoachBuildProgress
                     requestedLegs={item.requestedLegs ?? 0}
                     status={item.buildStatus || "Working…"}
+                    deadlineAt={item.buildDeadlineAt}
                   />
                 ) : null}
                 {item.requestedLegs && item.requestedLegs >= 3 && !item.building ? (
@@ -1237,7 +1241,9 @@ export default function CoachScreen() {
                           fontSize: 12,
                         }}
                       >
-                        {item.requestedLegs}-Leg parlay
+                        {(item.picks?.length ?? 0) < item.requestedLegs
+                          ? `${item.picks?.length ?? 0} of ${item.requestedLegs} legs${item.retryAsk ? ", timed out" : ""}`
+                          : `${item.requestedLegs}-leg parlay`}
                       </Text>
                     </View>
                   </View>

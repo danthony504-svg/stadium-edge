@@ -356,7 +356,7 @@ function playerHistoryFor(
   return undefined;
 }
 
-function propTrendScore(
+export function propTrendScore(
   ph: PlayerHistorySlice | undefined,
   marketKey: string,
   line: number | null | undefined,

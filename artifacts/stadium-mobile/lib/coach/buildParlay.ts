@@ -2,7 +2,7 @@ import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.t
 import { summarizeCoachGameLineDecisions } from "../coachGameLineProgress.ts";
 import { propBoardPauseMessage, type CoachPropBoardHealth } from "../coachPropBoardHealth.ts";
 import { recordCoachTimingBoard, type CoachTimingBoard } from "../coachTimingBoardStore.ts";
-import { capCoachMoneylineGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
+import { capCoachMoneylineGrade, capCoachPropGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
 import { confirmedSingleGameAsk } from "../coachConfirmedSingleGame.ts";
 import { createCandidateTracking, trackCandidateAudit } from "../coachCandidateTracking.ts";
 import { reportCoachCandidates } from "../coachCandidateReporter.ts";
@@ -295,10 +295,21 @@ export async function loadScanInputs(
 
   // "7 leg for today" / "tonight" / "tomorrow" — restrict the board BEFORE props
   // and game lines are discovered so recovery/top-up cannot reintroduce other days.
-  // Bare "7 leg" keeps the existing 48h bettable window (slateDay null).
-  const slateDay = slateDayFromThread(askText ?? "", priorUserTexts);
-  oddsGames = filterOddsGamesForSlateDay(oddsGames, slateDay);
-  espnGames = filterOddsForSlateDay(espnGames, slateDay);
+  // Generic asks prefer the local day and also include games in the next six hours.
+  const requestedSlateDay = slateDayFromThread(askText ?? "", priorUserTexts);
+  const slateDay = requestedSlateDay ?? "tonight";
+  // Honor explicit date requests. For a generic ask shortly before midnight,
+  // also admit the next six hours.
+  const now = Date.now();
+  const horizon = now + 6 * 60 * 60_000;
+  const startsSoon = (at?: string | null) => {
+    const start = Date.parse(at ?? "");
+    return start > now && start <= horizon;
+  };
+  oddsGames = oddsGames.filter(game => (!requestedSlateDay && startsSoon(game.commenceTime)) ||
+    filterOddsGamesForSlateDay([game], slateDay).length > 0);
+  espnGames = espnGames.filter(game => (!requestedSlateDay && startsSoon(game.startsAt)) ||
+    filterOddsForSlateDay([game], slateDay).length > 0);
 
   // Generic asks: prioritize leagues that actually have upcoming events + odds
   // (NHL/WNBA/tennis on a thin tonight slate — not empty NFL/NCAAF inject).
@@ -327,13 +338,14 @@ export async function loadScanInputs(
   const liveFeed = await liveFeedPromise;
   const rawPropPool = propPool;
   // Belt: drop any row whose kickoff slipped outside the requested local day.
-  propPool = filterOddsForSlateDay(propPool, slateDay);
+  propPool = propPool.filter(row => (!requestedSlateDay && startsSoon(row.startsAt)) ||
+    filterOddsForSlateDay([row], slateDay).length > 0);
   // Exclusions already removed games before prop fetch; belt-and-suspenders on
   // pool rows so a stale basePool cannot reintroduce an excluded matchup.
   propPool = filterPicksForCoachAskTeams(propPool, teamScope, excludedTeams);
 
   const liveOdds = filterPicksForCoachAskTeams(
-    filterOddsForSlateDay(liveFeed.odds ?? [], slateDay),
+    filterOddsForSlateDay(liveFeed.odds ?? [], requestedSlateDay),
     teamScope,
     excludedTeams,
   );
@@ -349,7 +361,7 @@ export async function loadScanInputs(
     prioritySports,
     teamScope,
     excludedTeams,
-    slateDay,
+    slateDay: requestedSlateDay,
     oddsGamesBeforeTeamFilter,
     boardAvailability,
   };
@@ -861,10 +873,10 @@ async function buildCoachParlayImpl(opts: {
   opts.onStatus?.(
     propPoolSize > 0
       ? propsOnly
-        ? `Scanning ${propPoolSize} posted props/alts for a ${target}-leg ticket…`
+        ? `Screening ${propPoolSize.toLocaleString()} posted prop sides for a ${target}-leg ticket…`
         : requirePropMix
-          ? `Scanning ${propPoolSize} posted props/alts with game lines (prop seats reserved)…`
-          : `Scanning ${propPoolSize} posted props/alts plus game lines for a ${target}-leg ticket…`
+          ? `Screening ${propPoolSize.toLocaleString()} posted prop sides with game lines (prop seats reserved)…`
+          : `Screening ${propPoolSize.toLocaleString()} posted prop sides plus game lines for a ${target}-leg ticket…`
       : propsOnly
         ? `No matching props posted for a ${target}-leg ticket…`
         : `Scanning posted game lines for a ${target}-leg ticket…`,
@@ -1349,6 +1361,7 @@ async function buildCoachParlayImpl(opts: {
     propAudit: opts.propAudit,
     target,
     stopWhenTargetQualified: target >= 15 || (target === 2 && isAutomaticFreeCoachAsk(opts.askText)),
+    onPropProgress: opts.onStatus,
     onCheckLine: opts.onCheckLine,
     onGameLineBoard: opts.onGameLineBoard,
     onGameLineEvaluated: opts.onGameLineEvaluated,
@@ -1919,7 +1932,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`);
     return false;
   })),
-  }).picks.map(capCoachMoneylineGrade);
+  }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));
   const requestStartedAtMs = opts.requestStartedAtMs ?? Date.now();
   const budgetMs = coachTotalRequestBudgetMs(terminalTarget);
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `greenfield-${requestStartedAtMs}` };

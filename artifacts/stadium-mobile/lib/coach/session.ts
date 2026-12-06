@@ -39,11 +39,9 @@ export function coachFinalizationReserveMs(): number {
 export function coachAbsoluteBudgetMs(requestedLegs: number): number {
   // Sized for football mix skill wave (≤72) overlapping game lines, plus
   // finalization reserve inside the same absolute window.
-  if (requestedLegs >= 15) return 30_000;
   if (requestedLegs >= 10) return 120_000;
   if (requestedLegs >= 8) return 110_000;
-  if (requestedLegs >= 3) return 30_000;
-  return 45_000;
+  return 30_000;
 }
 
 /** Absolute budget minus finalization reserve — last moment to start new sim work. */

@@ -64,7 +64,7 @@ import {
   coachPerfElapsedMs,
   coachPerfNowMs,
 } from "./coachPerfDiagnostics.ts";
-import { attachPickScores, type PlayerHistorySlice } from "./pickScoreContext.ts";
+import { attachPickScores, propTrendScore, type PlayerHistorySlice } from "./pickScoreContext.ts";
 import {
   opponentTeamIdForProp,
   ownTeamIdForProp,
@@ -810,6 +810,7 @@ export async function simPropPoolUntilQualified(
     calibration?: Map<string, CalibrationBucket>;
     workPhases?: CoachWorkPhases;
     onWave?: (scored: BoardScoredLeg[]) => FullBoardScanResult;
+    onPropProgress?: (status: string) => void;
     onPropBatch?: (size: number, timedOut: boolean, batch?: ParsedPick[]) => void;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
@@ -847,7 +848,46 @@ export async function simPropPoolUntilQualified(
   for (const quote of quoteCandidates.discarded) {
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
   }
-  const prescorePool = attachPickScores(quoteCandidates.selected.map(parsedPickFromPoolEntry), {
+  const evidenceReady = (pick: ParsedPick) => {
+    const pack = oppDefensePackForOpponent({
+      sport: pick.sport,
+      opponentTeamId: opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
+        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame }),
+      map: opts.oppRushDefense,
+    });
+    return !missingRequiredOpponentEvidence({ sport: pick.sport,
+      market: pick.propMarketKey ?? pick.market, pack });
+  };
+  const screened = quoteCandidates.selected
+    .filter(row => row.line != null && Number.isFinite(row.line) && Number.isFinite(row.odds) && Math.abs(row.odds) >= 100)
+    .map(row => {
+      const history = row.athleteId ? opts.playerHistory?.[`${row.player}#${row.athleteId}`] : undefined;
+      const form = propTrendScore(history, row.marketKey ?? row.marketLabel, row.line, row.side);
+      const minutes = history?.minutesTrend;
+      const minutesSignal = minutes?.l5 != null && minutes.season != null && minutes.season > 0
+        ? Math.max(-2, Math.min(2, (minutes.l5 / minutes.season - 1) * 4)) : 0;
+      // These signals only rank candidates. Qualification still uses exact 10k evidence.
+      const rank = (Number.isFinite(row.edge) ? row.edge! : 0) + (form ?? 0) + minutesSignal;
+      return { pick: parsedPickFromPoolEntry(row), rank };
+    })
+    .filter(({ pick }) => {
+      if (!isRealisticBoardPropCandidate(pick)) return false;
+      if (evidenceReady(pick)) return true;
+      opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
+      return false;
+    });
+  const limit = boardScanMaxPropsToSim(opts.target, screened.length);
+  const cheapRanked = screened.sort((a, b) => b.rank - a.rank).map(row => row.pick);
+  const { selected: shortlist } = footballSkill
+    ? selectFootballMixPropSimCandidates(cheapRanked, limit)
+    : selectBoardPropSimCandidates(cheapRanked, limit);
+  if (opts.propAudit) {
+    const kept = new Set(shortlist);
+    for (const pick of cheapRanked) {
+      if (!kept.has(pick)) opts.propAudit.observe(pick, "not_evaluated", "scan_distribution_budget");
+    }
+  }
+  const prescorePool = attachPickScores(shortlist, {
     realOdds: mergedOdds,
     propPool: pool,
     matchupHistory: opts.matchupHistory,
@@ -865,9 +905,7 @@ export async function simPropPoolUntilQualified(
     !!opts.exhaustPropBoard ||
     (prescorePool.length > 0 &&
       prescorePool.every((p) => isBatterHomeRunPick(p)));
-  const rankedAll = [...prescorePool]
-    .filter(isRealisticBoardPropCandidate)
-    .sort((a, b) => {
+  const rankedAll = [...prescorePool].sort((a, b) => {
       if (footballSkill) {
         const skill =
           footballSkillPropRank(b.propMarketKey ?? b.market) -
@@ -880,32 +918,20 @@ export async function simPropPoolUntilQualified(
         prescorePropRank(b, { hrBoard }) - prescorePropRank(a, { hrBoard })
       );
     });
-  // Spend the existing simulation budget on candidates whose required opponent
-  // evidence is present first. Missing evidence remains blocked by the same gate.
-  const evidenceReady = (pick: ParsedPick) => {
-    const pack = oppDefensePackForOpponent({
-      sport: pick.sport,
-      opponentTeamId: opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
-        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame }),
-      map: opts.oppRushDefense,
-    });
-    return !missingRequiredOpponentEvidence({ sport: pick.sport,
-      market: pick.propMarketKey ?? pick.market, pack });
-  };
-  const simReady = rankedAll.filter(evidenceReady);
-  for (const pick of rankedAll) {
-    if (!evidenceReady(pick)) opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
-  }
   const maxToSim = footballSkill
     ? boardScanMaxPropsToSimForMix(opts.target, rankedAll.length)
     : boardScanMaxPropsToSim(opts.target, rankedAll.length);
   // Football skill (mix OR props-only NFL): finishable yards/TD quota set.
   // Generic 500-row board path → phone PROP_ALL_NO_SIM_GRADE (0 grades).
-  const seeds = distinctPropSimSeeds(simReady);
+  const seeds = distinctPropSimSeeds(rankedAll);
   const { selected } = footballSkill
     ? selectFootballMixPropSimCandidates(seeds, maxToSim)
     : selectBoardPropSimCandidates(seeds, maxToSim);
   const rankedProps = spreadCoachPropSeeds(selected, seeds, maxToSim);
+  const progress = (attempted: number) => opts.onPropProgress?.(
+    `Screened ${pool.length.toLocaleString()} posted prop sides · ${attempted} of up to ${rankedProps.length} candidates sent to simulation`,
+  );
+  progress(0);
 
   const scoreOpts = {
     pool,
@@ -960,6 +986,7 @@ export async function simPropPoolUntilQualified(
       ...prioritizeUnscannedPropSeeds(rankedProps.slice(simIndex), rankedProps.slice(0, simIndex)));
     const batch = rankedProps.slice(simIndex, simIndex + batchSize);
     simIndex += batch.length;
+    progress(simIndex);
     const wave = await simPropBatch(batch, pool, opts.teamIdsByGame, signal, {
       enrichTimeoutMs, coverage: rankedAll, workPhases: opts.workPhases,
     });
@@ -1413,6 +1440,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   signal?: AbortSignal;
   onPartial?: (result: FullBoardScanResult) => void;
   stopWhenTargetQualified?: boolean;
+  onPropProgress?: (status: string) => void;
   onGameLineBoard?: (eligible: number, held: number, capped: number) => void;
   onGameLineEvaluated?: (pick: ParsedPick, reason: string) => void;
   onGameLinesChecked?: (count: number) => void;
@@ -1747,6 +1775,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         phaseStartedAtMs: propPhaseStartedAt,
         workPhases: opts.workPhases,
         onWave: (combined) => emitBoardScanPartial(combined),
+        onPropProgress: opts.onPropProgress,
         onPropBatch: (size, timedOut, batch) => {
           // Fail-safe: batch football counters must never abort the prop sim loop.
           safeCoachManifestInstrument("onPropBatch-manifest", () => {

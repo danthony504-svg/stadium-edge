@@ -85,6 +85,11 @@ export function formatCoachReliabilityAlert(event: {
   enrichmentMs?: number | null;
   propSimMs?: number | null;
   scanMs?: number | null;
+  oddsFetchMs?: number | null;
+  simulationMs?: number | null;
+  scoringMs?: number | null;
+  optimizerMs?: number | null;
+  responseMs?: number | null;
   gameSimMs?: number | null;
   qualificationMs?: number | null;
   finalizationMs?: number | null;
@@ -123,6 +128,11 @@ export function formatCoachReliabilityAlert(event: {
     event.enrichmentMs != null ? `enrichmentMs: ${event.enrichmentMs}` : null,
     event.propSimMs != null ? `propSimMs: ${event.propSimMs}` : null,
     event.scanMs != null ? `scanMs: ${event.scanMs}` : null,
+    event.oddsFetchMs != null ? `oddsFetchMs: ${event.oddsFetchMs}` : null,
+    event.simulationMs != null ? `simulationMs: ${event.simulationMs}` : null,
+    event.scoringMs != null ? `scoringMs: ${event.scoringMs}` : null,
+    event.optimizerMs != null ? `optimizerMs: ${event.optimizerMs}` : null,
+    event.responseMs != null ? `responseMs: ${event.responseMs}` : null,
     event.gameSimMs != null ? `gameSimMs: ${event.gameSimMs}` : null,
     event.qualificationMs != null ? `qualificationMs: ${event.qualificationMs}` : null,
     event.finalizationMs != null ? `finalizationMs: ${event.finalizationMs}` : null,
