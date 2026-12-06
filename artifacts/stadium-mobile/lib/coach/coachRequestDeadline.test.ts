@@ -17,7 +17,7 @@ import {
 } from "./coachRequestDeadline.ts";
 
 test("total request budget equals absolute (load inside same window)", () => {
-  assert.equal(coachTotalRequestBudgetMs(6), 90_000);
+  assert.equal(coachTotalRequestBudgetMs(6), 30_000);
   assert.equal(coachTotalRequestBudgetMs(6), coachAbsoluteBudgetMs(6));
   assert.equal(coachPropLoadFailsafeMs(6), coachAbsoluteBudgetMs(6));
   assert.ok(coachPropLoadFailsafeMs(6) < 105_000);
@@ -35,7 +35,7 @@ test("remaining budget shrinks monotonically; never resets", () => {
 test("slow load consumes total budget — scan remaining is reduced", () => {
   const started = 0;
   const budget = coachTotalRequestBudgetMs(6);
-  const loadMs = 70_000;
+  const loadMs = 10_000;
   const remainingAfterLoad = coachRemainingBudgetMs(started, budget, loadMs);
   assert.equal(remainingAfterLoad, 20_000);
   const scanBudget = coachPhaseBudgetMs({
@@ -129,10 +129,10 @@ test("finalizeCoachRequestTiming records totalMs", () => {
 
 test("6-leg previously ~180s: load+full-scan no longer fits after fix contract", () => {
   // Before: load ~90s + reset + scan 90s ≈ 180s.
-  // After: single 90s window — load 90s leaves 0 for scan.
+  // After: a single 30-second window.
   const budget = coachTotalRequestBudgetMs(6);
-  assert.equal(budget, 90_000);
-  assert.equal(coachRemainingBudgetMs(0, budget, 90_000), 0);
+  assert.equal(budget, 30_000);
+  assert.equal(coachRemainingBudgetMs(0, budget, 30_000), 0);
   assert.ok(90_000 + 90_000 > budget);
 });
 

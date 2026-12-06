@@ -1,3 +1,4 @@
+import type { CoachRequestTiming } from "@/lib/coach/coachRequestDeadline";
 /**
  * Greenfield AI Coach — thin chat + hard-terminal session.
  *
@@ -742,6 +743,7 @@ export default function CoachScreen() {
             .filter((m) => m.role === "user")
             .map((m) => m.text)
             .filter(Boolean);
+          const liveTiming: { current?: CoachRequestTiming } = {};
           const result = await buildCoachParlay({
             requestedLegs,
             askText: text,
@@ -750,6 +752,7 @@ export default function CoachScreen() {
             requestStartedAtMs: sessionRef.current.startedAtMs,
             reliabilityRequestId,
             researchTesterUnlocked,
+            onTimingState: timing => { liveTiming.current = timing; },
             onResolvedAsk: ask => {
               if (sendGenRef.current === sendGen && !coachSessionIsTerminal(sessionRef.current)) sessionAskTextRef.current = ask;
             },
@@ -791,6 +794,16 @@ export default function CoachScreen() {
                     requestedLegs,
                   })
                 ) {
+                  const timing = liveTiming.current;
+                  if (timing) {
+                    reliabilityPerfRef.current = {
+                      loadMs: timing.loadMs,
+                      enrichmentMs: timing.contextMs,
+                      scanMs: timing.scanMs,
+                      finalizationMs: timing.finalizationMs,
+                      lastCompletedPhase: timing.lastCompletedPhase,
+                    };
+                  }
                   clearPendingTicketPicks(pendingTicketPicksRef);
                   abort.abort();
                   finishSession(assistantId, {

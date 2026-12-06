@@ -26,16 +26,16 @@ const root = dirname(fileURLToPath(import.meta.url));
 test("F1: slow load reduces scan remaining; loadMs reported separately", () => {
   const budget = coachTotalRequestBudgetMs(6);
   const started = 0;
-  const loadMs = 55_000;
+  const loadMs = 12_000;
   const remaining = coachRemainingBudgetMs(started, budget, loadMs);
-  assert.equal(remaining, 35_000);
+  assert.equal(remaining, 18_000);
   assert.ok(remaining < budget);
   const timing = createCoachRequestTiming({ requestStartedAtMs: started, budgetMs: budget });
   markCoachPhase(timing, "load", loadMs);
-  markCoachPhase(timing, "scan", 30_000);
-  finalizeCoachRequestTiming(timing, loadMs + 30_000);
-  assert.equal(timing.loadMs, 55_000);
-  assert.equal(timing.scanMs, 30_000);
+  markCoachPhase(timing, "scan", 14_000);
+  finalizeCoachRequestTiming(timing, loadMs + 14_000);
+  assert.equal(timing.loadMs, 12_000);
+  assert.equal(timing.scanMs, 14_000);
   assert.ok((timing.totalMs ?? 0) <= budget + 1);
 });
 
@@ -105,11 +105,11 @@ test("late response after terminalization rejected", () => {
   );
 });
 
-test("6-leg total budget is 90s — cannot accumulate load+scan to ~180s", () => {
-  assert.equal(coachAbsoluteBudgetMs(6), 90_000);
-  assert.equal(coachPropLoadFailsafeMs(6), 90_000);
-  assert.equal(coachTotalRequestBudgetMs(6), 90_000);
-  // Before: loadFailsafe 105 + reset scan 90 ≈ 195. After: single 90.
+test("6-leg load and scan share a single 30-second deadline", () => {
+  assert.equal(coachAbsoluteBudgetMs(6), 30_000);
+  assert.equal(coachPropLoadFailsafeMs(6), 30_000);
+  assert.equal(coachTotalRequestBudgetMs(6), 30_000);
+  // Before: loadFailsafe 105 + reset scan 90 ≈ 195. After: single 30.
   assert.ok(105_000 + 90_000 > coachTotalRequestBudgetMs(6));
 });
 

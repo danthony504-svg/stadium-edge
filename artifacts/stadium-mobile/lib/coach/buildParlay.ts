@@ -1950,7 +1950,10 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         ...opts, signal, requestStartedAtMs, propAudit: audit, slateReuse, onCheckLine: recordCheckLine, onGameLineEvaluated: recordGameLine,
         onGameLineBoard: recordGameLineBoard,
         onGameLinesChecked: count => { if (!closed && boardCounts) boardCounts.checked += count; },
-        onTimingState: timing => { observedTiming = timing; },
+        onTimingState: timing => {
+          observedTiming = timing;
+          opts.onTimingState?.(timing);
+        },
         onPropBoardHealth: health => { propBoardStatus.health = health; },
         onBoardSnapshot: (board, complete) => {
           if (!closed) { capture.board = board; capture.state = complete ? "loaded" : "partial"; }

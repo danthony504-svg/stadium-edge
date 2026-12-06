@@ -11,14 +11,17 @@ test('actual Coach build returns on its shared deadline when loading ignores can
     return new Response('[]', { headers: { 'content-type': 'application/json' } });
   });
   const statuses: string[] = [];
+  const budgets: number[] = [];
   const start = Date.now();
   const result = await buildCoachParlay({
     requestedLegs: 6, askText: '6 leg NFL moneylines only',
     signal: new AbortController().signal,
     requestStartedAtMs: start - coachTotalRequestBudgetMs(6) + 300,
     onStatus: status => statuses.push(status),
+    onTimingState: timing => budgets.push(timing.budgetMs),
   });
   assert.equal(result.timedOut, true);
+  assert.deepEqual(budgets, [30_000]);
   assert.deepEqual(result.picks, []);
   assert.match(result.note, /Stopped at time budget/);
   assert.match(result.note, /Moneylines not reached/);
@@ -31,12 +34,12 @@ test('actual Coach build returns on its shared deadline when loading ignores can
   assert.equal(statuses.length, deliveredStatuses, 'late loader cannot change terminal status');
 });
 
-test('actual build starts no network work after the absolute deadline', async t => {
+test('six-leg build starts no network work 31 seconds after the original request', async t => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => { calls++; return new Response('[]'); });
   const result = await buildCoachParlay({
     requestedLegs: 6, askText: '6 leg NFL', signal: new AbortController().signal,
-    requestStartedAtMs: Date.now() - coachTotalRequestBudgetMs(6) - 1,
+    requestStartedAtMs: Date.now() - 31_000,
   });
   assert.equal(result.timedOut, true);
   assert.equal(calls, 0);

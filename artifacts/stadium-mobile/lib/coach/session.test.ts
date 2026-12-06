@@ -18,12 +18,13 @@ import {
   upgradeCoachSessionOutcome,
 } from "./session.ts";
 
-test("6-leg absolute budget is 90s (room for props + alts)", () => {
-  assert.equal(coachAbsoluteBudgetMs(6), 90_000);
+test("six- and seven-leg requests share the 30-second budget", () => {
+  assert.equal(coachAbsoluteBudgetMs(6), 30_000);
+  assert.equal(coachAbsoluteBudgetMs(7), 30_000);
 });
 
 test("prop load failsafe equals total request budget (PR-B monotonic clock)", () => {
-  assert.equal(coachPropLoadFailsafeMs(6), 90_000);
+  assert.equal(coachPropLoadFailsafeMs(6), 30_000);
   assert.equal(coachPropLoadFailsafeMs(6), coachAbsoluteBudgetMs(6));
   assert.equal(coachPropLoadFailsafeMs(8), coachAbsoluteBudgetMs(8));
 });
