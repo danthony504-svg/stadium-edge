@@ -16,13 +16,13 @@ test("skip scanner prop expand only when pool is already loaded", () => {
   assert.equal(shouldSkipScannerPropExpand(400), true);
 });
 
-test("five- and six-leg builds share a 30-second deadline", () => {
-  assert.equal(coachAbsoluteBudgetMs(5), 30_000);
-  assert.equal(coachAbsoluteBudgetMs(6), 30_000);
+test("five- and six-leg builds share a 90-second deadline", () => {
+  assert.equal(coachAbsoluteBudgetMs(5), 90_000);
+  assert.equal(coachAbsoluteBudgetMs(6), 90_000);
 });
 
 test("prop-board load failsafe equals total request budget (no +15s extension)", () => {
-  assert.equal(coachPropLoadFailsafeMs(6), 30_000);
+  assert.equal(coachPropLoadFailsafeMs(6), 90_000);
   assert.equal(coachPropLoadFailsafeMs(6), coachAbsoluteBudgetMs(6));
   assert.equal(coachPropLoadFailsafeMs(8), coachAbsoluteBudgetMs(8));
 });

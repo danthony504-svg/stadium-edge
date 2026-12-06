@@ -28,7 +28,7 @@ test("F1: slow load reduces scan remaining; loadMs reported separately", () => {
   const started = 0;
   const loadMs = 12_000;
   const remaining = coachRemainingBudgetMs(started, budget, loadMs);
-  assert.equal(remaining, 18_000);
+  assert.equal(remaining, 78_000);
   assert.ok(remaining < budget);
   const timing = createCoachRequestTiming({ requestStartedAtMs: started, budgetMs: budget });
   markCoachPhase(timing, "load", loadMs);
@@ -105,10 +105,10 @@ test("late response after terminalization rejected", () => {
   );
 });
 
-test("6-leg load and scan share a single 30-second deadline", () => {
-  assert.equal(coachAbsoluteBudgetMs(6), 30_000);
-  assert.equal(coachPropLoadFailsafeMs(6), 30_000);
-  assert.equal(coachTotalRequestBudgetMs(6), 30_000);
+test("6-leg load and scan share a single 90-second deadline", () => {
+  assert.equal(coachAbsoluteBudgetMs(6), 90_000);
+  assert.equal(coachPropLoadFailsafeMs(6), 90_000);
+  assert.equal(coachTotalRequestBudgetMs(6), 90_000);
   // Before: loadFailsafe 105 + reset scan 90 ≈ 195. After: single 30.
   assert.ok(105_000 + 90_000 > coachTotalRequestBudgetMs(6));
 });

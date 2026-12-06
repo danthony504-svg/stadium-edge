@@ -17,7 +17,7 @@ import {
 } from "./coachRequestDeadline.ts";
 
 test("total request budget equals absolute (load inside same window)", () => {
-  assert.equal(coachTotalRequestBudgetMs(6), 30_000);
+  assert.equal(coachTotalRequestBudgetMs(6), 90_000);
   assert.equal(coachTotalRequestBudgetMs(6), coachAbsoluteBudgetMs(6));
   assert.equal(coachPropLoadFailsafeMs(6), coachAbsoluteBudgetMs(6));
   assert.ok(coachPropLoadFailsafeMs(6) < 105_000);
@@ -37,12 +37,12 @@ test("slow load consumes total budget — scan remaining is reduced", () => {
   const budget = coachTotalRequestBudgetMs(6);
   const loadMs = 10_000;
   const remainingAfterLoad = coachRemainingBudgetMs(started, budget, loadMs);
-  assert.equal(remainingAfterLoad, 20_000);
+  assert.equal(remainingAfterLoad, 80_000);
   const scanBudget = coachPhaseBudgetMs({
     remainingMs: remainingAfterLoad,
     phase: "scan",
   });
-  assert.ok(scanBudget <= 20_000);
+  assert.ok(scanBudget <= 80_000);
   assert.ok(scanBudget < budget);
 });
 
@@ -129,10 +129,10 @@ test("finalizeCoachRequestTiming records totalMs", () => {
 
 test("6-leg previously ~180s: load+full-scan no longer fits after fix contract", () => {
   // Before: load ~90s + reset + scan 90s ≈ 180s.
-  // After: a single 30-second window.
+  // After: a single 90-second window.
   const budget = coachTotalRequestBudgetMs(6);
-  assert.equal(budget, 30_000);
-  assert.equal(coachRemainingBudgetMs(0, budget, 30_000), 0);
+  assert.equal(budget, 90_000);
+  assert.equal(coachRemainingBudgetMs(0, budget, 90_000), 0);
   assert.ok(90_000 + 90_000 > budget);
 });
 
@@ -145,13 +145,13 @@ test("15-leg requests use a 120-second ceiling for load and delivery", () => {
 
 test("five-leg cutoff preserves the completed and pending stages", () => {
   const budgetMs = coachTotalRequestBudgetMs(5);
-  assert.equal(budgetMs, 30_000);
+  assert.equal(budgetMs, 90_000);
   const timing = createCoachRequestTiming({ requestStartedAtMs: 0, budgetMs });
   markCoachPhase(timing, "load", 12_000);
   markCoachPending(timing, "context");
   timing.timedOut = true;
-  finalizeCoachRequestTiming(timing, 30_000);
+  finalizeCoachRequestTiming(timing, 90_000);
   assert.equal(timing.lastCompletedPhase, "load");
   assert.equal(timing.pendingOperation, "context");
-  assert.equal(timing.totalMs, 30_000);
+  assert.equal(timing.totalMs, 90_000);
 });

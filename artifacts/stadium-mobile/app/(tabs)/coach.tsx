@@ -961,7 +961,7 @@ export default function CoachScreen() {
                       ? ""
                       : sanitizeCoachUserNote(result.note),
                 requestedLegs: requestedLegs || undefined,
-                retryAsk: result.timedOut && picks.length < requestedLegs ? ask : undefined,
+                retryAsk: result.timedOut && picks.length < requestedLegs ? text : undefined,
               });
               unlockComposer();
               return;
@@ -1004,7 +1004,7 @@ export default function CoachScreen() {
             text: sanitizeCoachUserNote(result.note),
             heldLines: result.heldLines,
             deliveryStatus: result.deliveryStatus,
-            retryAsk: result.timedOut && picks.length < requestedLegs ? ask : undefined,
+            retryAsk: result.timedOut && picks.length < requestedLegs ? text : undefined,
             requestedLegs,
           });
           return;

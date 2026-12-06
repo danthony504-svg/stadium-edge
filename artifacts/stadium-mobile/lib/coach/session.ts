@@ -41,7 +41,7 @@ export function coachAbsoluteBudgetMs(requestedLegs: number): number {
   // finalization reserve inside the same absolute window.
   if (requestedLegs >= 10) return 120_000;
   if (requestedLegs >= 8) return 110_000;
-  return 30_000;
+  return requestedLegs >= 4 ? 90_000 : 30_000;
 }
 
 /** Absolute budget minus finalization reserve — last moment to start new sim work. */

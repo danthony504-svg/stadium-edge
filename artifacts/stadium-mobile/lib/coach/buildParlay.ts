@@ -318,7 +318,6 @@ export async function loadScanInputs(
     sportsPresentOnSlate(oddsGames),
   );
 
-  onPartialBoard?.({ espnGames, oddsGames, sports, prioritySports, slateDay });
   if (openingPass) {
     const slate = pickOpeningCoachGames(oddsGames, espnGames);
     oddsGames = slate.oddsGames;
@@ -326,6 +325,8 @@ export async function loadScanInputs(
   } else {
     onStatus?.("Loading player props and alt lines across the board…");
   }
+  const realOdds = realOddsFromOddsGames(oddsGames);
+  onPartialBoard?.({ espnGames, oddsGames, realOdds, sports, prioritySports, slateDay });
   const constraint = parseCoachAskMarketConstraint(askText, priorUserTexts);
   const gameLinesOnly = constraint.gameLinesOnly && !constraint.propsOnly;
   const propOddsGames = propBoardGamesForScope(oddsGames, {
@@ -355,7 +356,7 @@ export async function loadScanInputs(
     oddsGames,
     propPool,
     rawPropPool,
-    realOdds: realOddsFromOddsGames(oddsGames),
+    realOdds,
     liveOdds,
     sports,
     prioritySports,
@@ -380,6 +381,8 @@ async function buildCoachParlayImpl(opts: {
   signal: AbortSignal;
   onStatus?: (status: string) => void;
   onPartialPicks?: (picks: ParsedPick[], deliveryStatus?: string) => void;
+  onCutoffCandidates?: (picks: ParsedPick[]) => void;
+  onPropScanProgress?: (progress: import("../boardMarketScanner.ts").CoachPropScanProgress) => void;
   /**
    * Fires after prop/alt board + context load. UI must NOT reset the absolute
    * clock here — the monotonic deadline already includes load time.
@@ -1362,6 +1365,7 @@ async function buildCoachParlayImpl(opts: {
     target,
     stopWhenTargetQualified: target >= 15 || (target === 2 && isAutomaticFreeCoachAsk(opts.askText)),
     onPropProgress: opts.onStatus,
+    onPropScanProgress: opts.onPropScanProgress,
     onCheckLine: opts.onCheckLine,
     onGameLineBoard: opts.onGameLineBoard,
     onGameLineEvaluated: opts.onGameLineEvaluated,
@@ -1419,6 +1423,12 @@ async function buildCoachParlayImpl(opts: {
       // Late async after terminalization must not overwrite a timed-out request.
       if (deliveryTerminalized) return;
       latest = partial;
+      if (partial.qualifiedCandidates?.length) {
+        opts.onCutoffCandidates?.(filterPicksForCoachAskTeams(
+          filterPicksByAllowedSports(partial.qualifiedCandidates, askSportScope, inputs.espnGames),
+          inputs.teamScope, inputs.excludedTeams,
+        ));
+      }
       // Scope filter before any UI buffer — foreign legs must never paint mid-scan.
       const scopedPartialPicks = pendingPropPreview(filterPicksForCoachAskTeams(
         partial.picks ?? [],
@@ -1865,16 +1875,26 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     if (!lines.has(game)) lines.set(game, `${pick.game} · ${pick.pick}`);
   };
   const propBoardStatus: { health?: CoachPropBoardHealth } = {};
-  const deliveryStatus = () => {
-    const progress = gameLineProgress();
+  let propScanProgress: import("../boardMarketScanner.ts").CoachPropScanProgress | undefined;
+  const cutoffPhase = (timing?: CoachRequestTiming) => {
+    if (timing?.timeoutReason === "load_deadline" || timing?.pendingOperation === "load" || !timing?.loadMs) {
+      return capture.state === "partial" ? "loading player props and alt lines" : "loading odds and schedule";
+    }
+    if (timing.pendingOperation === "context" || timing.timeoutReason === "context_deadline") return "preparing matchup context";
+    if (timing.pendingOperation === "props_only") return "evaluating player props";
+    if (timing.pendingOperation === "finalization" || timing.timeoutReason === "finalization_deadline") return "assembling the ticket";
+    return propScanProgress?.phase ?? "evaluating game lines";
+  };
+  const deliveryStatus = (returned = lastQualified.length, timing?: CoachRequestTiming, timedOut = false) => {
+    const loaded = (capture.board?.realOdds?.length ?? 0) + (capture.board?.propPool?.length ?? 0);
+    const screened = (boardCounts?.checked ?? 0) + (propScanProgress?.screened ?? 0);
     return [
       propBoardPauseMessage(propBoardStatus.health),
-      progress.unscoredAtCutoff == null
-        ? `${progress.scored} game sides scored. Unchecked count unavailable.`
-        : `${progress.scored} game sides scored · ${progress.unscoredAtCutoff} eligible sides unchecked.`,
+      `${loaded.toLocaleString()} lines loaded · ${screened.toLocaleString()} lines screened · ${propScanProgress?.simulated ?? 0} prop candidates simulated · ${returned} legs qualified for this ticket`,
+      timedOut ? `Phase at cutoff: ${cutoffPhase(timing)}.` : "",
     ].filter(Boolean).join("\n");
   };
-  const withDeliveryNotes = (note: string, returned: number, timedOut = false) => {
+  const withDeliveryNotes = (note: string, returned: number, timedOut = false, timing?: CoachRequestTiming) => {
     const heldCount = heldSpreads.size + heldTotals.size;
     const propPause = propBoardPauseMessage(propBoardStatus.health);
     const unboundExample = returned < terminalTarget && unboundGames.size
@@ -1884,9 +1904,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     if (returned === 0 && timedOut) {
       const progress = gameLineProgress();
       return [
-        (progress.unscoredAtCutoff ?? 0) > 0
-          ? "Stopped at time budget. Partial scan. No legs qualified before cutoff."
-          : "Stopped at time budget. No legs qualified before cutoff.",
+        progress.scored > 0 || (propScanProgress?.simulated ?? 0) > 0
+          ? "Stopped at time budget. No evaluated legs qualified before cutoff."
+          : "Stopped at time budget before any legs could be evaluated.",
         [
           progress.held ? `${progress.held} spread and total sides held.` : "",
           progress.capped ? `${progress.capped} alternate or period sides skipped by the per-game cap.` : "",
@@ -1894,7 +1914,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
           progress.rejected ? `First rejection for ${progress.rejected} of ${progress.evaluated} evaluated sides: ${progress.firstRejections.join(", ")}.` : "",
         ].filter(Boolean).join(" "),
         unboundExample,
-        propPause ? "Try again after player props return." : "Try again with a sport or market specified.",
+        propPause || `Time ran out while ${cutoffPhase(timing)}. Retry this ticket to use the same request.`,
       ].join("\n");
     }
     return [
@@ -1933,6 +1953,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     return false;
   })),
   }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));
+  const limitPartialMix = (picks: ParsedPick[]) => !satisfiesExplicitGamePropMix(opts.askText, picks)
+    ? picks.slice(0, terminalTarget - 1)
+    : picks;
   const requestStartedAtMs = opts.requestStartedAtMs ?? Date.now();
   const budgetMs = coachTotalRequestBudgetMs(terminalTarget);
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `greenfield-${requestStartedAtMs}` };
@@ -1948,6 +1971,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     }, capture.board, capture.state);
   };
   let lastQualified: ParsedPick[] = [];
+  let lastCutoffCandidates: ParsedPick[] = [];
   let propPoolSize = 0;
   try {
     const result = await runCoachBounded(async signal => {
@@ -1974,7 +1998,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         });
         if (opening) {
           rememberParlayBuild(opening.picks);
-          return { ...opening, deliveryStatus: deliveryStatus() };
+          return { ...opening, deliveryStatus: deliveryStatus(opening.picks.length) };
         }
       }
       gameLineDecisions.clear();
@@ -1989,6 +2013,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
           opts.onTimingState?.(timing);
         },
         onPropBoardHealth: health => { propBoardStatus.health = health; },
+        onPropScanProgress: progress => { if (!closed) propScanProgress = progress; },
+        onCutoffCandidates: candidates => {
+          if (closed || signal.aborted) return;
+          const partial = limitPartialMix(safePicks(candidates));
+          if (partial.length >= lastCutoffCandidates.length) lastCutoffCandidates = partial;
+        },
         onUnboundGames: names => {
           if (!closed) for (const name of names) unboundGames.add(name);
         },
@@ -2005,17 +2035,21 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         onReadyToScan: info => { if (!closed) { propPoolSize = info.propPoolSize; opts.onReadyToScan?.(info); } },
         onPartialPicks: picks => {
           if (closed || signal.aborted) return;
-          const scoped = safePicks(picks);
-          if (scoped.length >= lastQualified.length && satisfiesExplicitGamePropMix(opts.askText, scoped)) lastQualified = scoped;
-          opts.onPartialPicks?.(lastQualified, deliveryStatus());
+          const scoped = limitPartialMix(safePicks(picks));
+          if (scoped.length >= lastQualified.length) lastQualified = scoped;
+          if (satisfiesExplicitGamePropMix(opts.askText, scoped)) {
+            opts.onPartialPicks?.(scoped, deliveryStatus());
+          }
         },
       });
     }, coachRemainingBudgetMs(requestStartedAtMs, budgetMs), opts.signal);
     const scopedPicks = safePicks(result.picks);
     const mixUnavailable = scopedPicks.length > 0 && !satisfiesExplicitGamePropMix(opts.askText, scopedPicks);
-    const buffered = result.timedOut ? safePicks(lastQualified) : [];
-    const picks = buffered.length > scopedPicks.length && satisfiesExplicitGamePropMix(opts.askText, buffered)
-      ? buffered : mixUnavailable ? [] : scopedPicks;
+    const buffered = result.timedOut ? safePicks(lastQualified.length >= lastCutoffCandidates.length
+      ? lastQualified : lastCutoffCandidates) : [];
+    const picks = result.timedOut
+      ? limitPartialMix(buffered.length > scopedPicks.length ? buffered : scopedPicks)
+      : (mixUnavailable ? [] : scopedPicks);
     reportCandidateTerminal(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed");
     audit.finish(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed", report => { void persistCoachPropAudit(report); });
     const note = result.timedOut && picks.length < terminalTarget
@@ -2025,9 +2059,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     const response = {
       ...result,
       picks,
-      deliveryStatus: deliveryStatus(),
+      deliveryStatus: deliveryStatus(picks.length, result.timing, result.timedOut),
       heldLines: { spreads: [...heldSpreads.values()], totals: [...heldTotals.values()] },
-      note: withDeliveryNotes(researchUnlocked ? appendResearchDisclaimer(note) : note, picks.length, result.timedOut),
+      note: withDeliveryNotes(researchUnlocked ? appendResearchDisclaimer(note) : note, picks.length, result.timedOut, result.timing),
     };
     endResponse?.();
     logTiming(result.timing, picks.length, result.perf);
@@ -2035,7 +2069,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   } catch (e) {
     closed = true;
     if (e instanceof CoachWorkTimeout) {
-      const picks = safePicks(lastQualified);
+      const picks = safePicks(lastQualified.length >= lastCutoffCandidates.length ? lastQualified : lastCutoffCandidates);
       const timing = observedTiming ?? createCoachRequestTiming({ requestStartedAtMs, budgetMs });
       timing.timedOut = true;
       timing.timeoutReason = "absolute_budget";
@@ -2046,9 +2080,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       const endResponse = opts.workPhases?.begin("responseMs");
       const response = {
         picks,
-        deliveryStatus: deliveryStatus(),
+        deliveryStatus: deliveryStatus(picks.length, timing, true),
         heldLines: { spreads: [...heldSpreads.values()], totals: [...heldTotals.values()] },
-        note: withDeliveryNotes(researchUnlocked ? appendResearchDisclaimer(timeoutNote) : timeoutNote, picks.length, true),
+        note: withDeliveryNotes(researchUnlocked ? appendResearchDisclaimer(timeoutNote) : timeoutNote, picks.length, true, timing),
         scan: null,
         timedOut: true,
         propPoolSize,
@@ -2064,6 +2098,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         picks, timedOut: true, deliveryCommitted: false,
         ...opts.workPhases?.snapshot(),
         durationMs: timing.totalMs, timeoutReason: "absolute_budget",
+        loadMs: timing.loadMs, enrichmentMs: timing.contextMs, scanMs: timing.scanMs,
+        finalizationMs: timing.finalizationMs, pendingOperation: timing.pendingOperation,
+        lastCompletedPhase: timing.lastCompletedPhase,
         rootCause: "absolute_budget", realOddsAvailable: picks.length ? true : null,
       });
       return response;

@@ -21,6 +21,7 @@ import {
   FOOTBALL_DST_PROP_SIM_CAP,
   isFootballDstPropMarket,
 } from "./footballDstProps.ts";
+import { boardScanMaxPropsToSim } from "./boardScanScope.ts";
 import type { BoardScoredLeg } from "./ticketStaging.ts";
 
 const qualScore = {
@@ -421,4 +422,21 @@ test("selectFootballMixPropSimCandidates hard-caps D/ST in other bucket", () => 
   const { selected } = selectFootballMixPropSimCandidates(ranked, 48);
   const dst = selected.filter((p) => isFootballDstPropMarket(p.propMarketKey));
   assert.ok(dst.length <= FOOTBALL_DST_PROP_SIM_CAP);
+});
+
+test("screening recall reports full-board misses on a synthetic ranked slate", (t) => {
+  // Independent fixture ranks put four highly scored candidates past the early
+  // screen. This exercises shortlist recall, not simulator accuracy.
+  const ranksByFinalScore = [0, 1, 2, 3, 4, 120, 5, 6, 7, 170, 8, 9, 10, 190, 235];
+  const ranked = Array.from({ length: 240 }, (_, index) =>
+    propLeg(`Player ${index}`, 1.5, 130, false, 240 - index).pick);
+  const fullBoardTop = ranksByFinalScore.map(rank => ranked[rank]!);
+  for (const [legs, expectedMissed] of [[6, 1], [10, 1], [15, 1]] as const) {
+    const limit = boardScanMaxPropsToSim(legs, ranked.length);
+    const { selected } = selectBoardPropSimCandidates(ranked, limit);
+    const kept = new Set(selected);
+    const missed = fullBoardTop.slice(0, legs).filter(pick => !kept.has(pick));
+    t.diagnostic(`${legs} legs: ${missed.length} of the full-board top ${legs} missed (shortlist ${limit})`);
+    assert.equal(missed.length, expectedMissed);
+  }
 });

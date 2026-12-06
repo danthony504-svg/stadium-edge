@@ -32,8 +32,8 @@ const buildSrc = readFileSync(
   "utf8",
 );
 
-test("5-leg absolute budget is 30s", () => {
-  assert.equal(coachAbsoluteBudgetMs(5), 30_000);
+test("5-leg absolute budget is 90s", () => {
+  assert.equal(coachAbsoluteBudgetMs(5), 90_000);
 });
 
 test("coach.tsx early-terminals when partials reach a complete revalidated ticket", () => {

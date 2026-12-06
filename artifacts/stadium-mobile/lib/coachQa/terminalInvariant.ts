@@ -74,7 +74,7 @@ export function runAbsoluteTerminalHangGuardSuite(): QaCaseResult[] {
     const b5 = coachAbsoluteBudgetMs(5);
     const b6 = coachAbsoluteBudgetMs(6);
     const live = coachTerminalLiveDeadlineMs(5);
-    const ok = b5 === 30_000 && b6 === 30_000 && live < 180_000;
+    const ok = b5 === 90_000 && b6 === 90_000 && live < 180_000;
     out.push({
       id: "term-budget-finite",
       suite: "terminal_state",
@@ -86,7 +86,7 @@ export function runAbsoluteTerminalHangGuardSuite(): QaCaseResult[] {
             category: "crash_timeout",
             title: "Absolute budget not finite / unexpected",
             promptOrSequence: "5 leg",
-            expected: "5→30000, 6→30000, live deadline < 180s",
+            expected: "5→90000, 6→90000, live deadline < 180s",
             actual: `b5=${b5} b6=${b6} live=${live}`,
             stage: "session_budget",
             likelyFile: "lib/coach/session.ts",

@@ -789,6 +789,12 @@ function prescorePropRank(pick: ParsedPick, opts?: { hrBoard?: boolean }): numbe
   );
 }
 
+export type CoachPropScanProgress = {
+  phase: "screening props" | "simulating props" | "scoring props";
+  screened: number;
+  simulated: number;
+};
+
 /** Fast-rank every prop, then expand MC in batches until enough qualify or pool is exhausted. */
 export async function simPropPoolUntilQualified(
   pool: PropPoolEntry[],
@@ -811,6 +817,7 @@ export async function simPropPoolUntilQualified(
     workPhases?: CoachWorkPhases;
     onWave?: (scored: BoardScoredLeg[]) => FullBoardScanResult;
     onPropProgress?: (status: string) => void;
+    onPropScanProgress?: (progress: CoachPropScanProgress) => void;
     onPropBatch?: (size: number, timedOut: boolean, batch?: ParsedPick[]) => void;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
@@ -844,6 +851,7 @@ export async function simPropPoolUntilQualified(
     requirePropMix: footballSkill || opts.requirePropMix,
   });
 
+  opts.onPropScanProgress?.({ phase: "screening props", screened: 0, simulated: 0 });
   const quoteCandidates = bestPostedPropQuoteCandidates(pool);
   for (const quote of quoteCandidates.discarded) {
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
@@ -887,6 +895,7 @@ export async function simPropPoolUntilQualified(
       if (!kept.has(pick)) opts.propAudit.observe(pick, "not_evaluated", "scan_distribution_budget");
     }
   }
+  opts.onPropScanProgress?.({ phase: "screening props", screened: pool.length, simulated: 0 });
   const prescorePool = attachPickScores(shortlist, {
     realOdds: mergedOdds,
     propPool: pool,
@@ -966,6 +975,7 @@ export async function simPropPoolUntilQualified(
   const phaseStartedAt = Date.now();
 
   let simIndex = 0;
+  let simulated = 0;
   let batchSize = footballSkill
     ? boardPropSimMixBatchSize(opts.target)
     : boardPropSimInitialBatchSize(opts.target);
@@ -987,9 +997,11 @@ export async function simPropPoolUntilQualified(
     const batch = rankedProps.slice(simIndex, simIndex + batchSize);
     simIndex += batch.length;
     progress(simIndex);
+    opts.onPropScanProgress?.({ phase: "simulating props", screened: pool.length, simulated });
     const wave = await simPropBatch(batch, pool, opts.teamIdsByGame, signal, {
       enrichTimeoutMs, coverage: rankedAll, workPhases: opts.workPhases,
     });
+    opts.onPropScanProgress?.({ phase: "scoring props", screened: pool.length, simulated });
     const endScore = opts.workPhases?.begin("scoringMs");
     for (const [k, v] of wave.hits) propHits.set(k, v);
     for (const [k, v] of Object.entries(wave.playerHistory)) {
@@ -1006,6 +1018,7 @@ export async function simPropPoolUntilQualified(
       }
       const evidence = wave.hits.get(key);
       const simHit = evidence?.hitProbability ?? null;
+      if (simHit != null) simulated++;
       opts.propAudit?.observe(pick, "simulation", simHit == null ? "simulation_unavailable" : "simulation_completed", {
         nullReason: evidence?.nullReason ?? (wave.timedOut ? "batch_timeout" : simHit == null ? "no_simulation_response" : null),
       });
@@ -1014,6 +1027,7 @@ export async function simPropPoolUntilQualified(
       }
     }
 
+    opts.onPropScanProgress?.({ phase: "scoring props", screened: pool.length, simulated });
     appendPropScoredLegs(rankedAll, propHits, propScored, seenFp, scoreOpts);
     endScore?.();
     const assembled = opts.onWave?.(combinedScored());
@@ -1441,6 +1455,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   onPartial?: (result: FullBoardScanResult) => void;
   stopWhenTargetQualified?: boolean;
   onPropProgress?: (status: string) => void;
+  onPropScanProgress?: (progress: CoachPropScanProgress) => void;
   onGameLineBoard?: (eligible: number, held: number, capped: number) => void;
   onGameLineEvaluated?: (pick: ParsedPick, reason: string) => void;
   onGameLinesChecked?: (count: number) => void;
@@ -1776,6 +1791,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         workPhases: opts.workPhases,
         onWave: (combined) => emitBoardScanPartial(combined),
         onPropProgress: opts.onPropProgress,
+        onPropScanProgress: opts.onPropScanProgress,
         onPropBatch: (size, timedOut, batch) => {
           // Fail-safe: batch football counters must never abort the prop sim loop.
           safeCoachManifestInstrument("onPropBatch-manifest", () => {
