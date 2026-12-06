@@ -1,3 +1,5 @@
+import { createCoachWorkPhases, type CoachWorkPhases } from "@/lib/coach/coachWorkPhases";
+import type { CoachRequestTiming } from "@/lib/coach/coachRequestDeadline";
 /**
  * Greenfield AI Coach — thin chat + hard-terminal session.
  *
@@ -55,6 +57,7 @@ import {
   armCoachAbsoluteTerminal,
   beginCoachSession,
   coachSessionIsTerminal,
+  coachAbsoluteBudgetMs,
   coachSessionMayAcceptLatePicks,
   coachSessionShouldKeepBusy,
   coachShortfallNote,
@@ -95,6 +98,7 @@ type Role = "user" | "assistant";
 type CoachResponseKind = "nleg_ticket" | "recommendation" | "qa";
 
 type CoachMessage = {
+  retryAsk?: string;
   deliveryStatus?: string;
   researchOnly?: boolean;
   heldLines?: { spreads: string[]; totals: string[] };
@@ -104,6 +108,7 @@ type CoachMessage = {
   picks?: ParsedPick[];
   building?: boolean;
   buildStatus?: string;
+  buildDeadlineAt?: number;
   /** Frozen wall time from this session’s start to delivery, shown on preview only. */
   buildDurationMs?: number;
   requestedLegs?: number;
@@ -159,6 +164,7 @@ export default function CoachScreen() {
   /** Shared greenfield request id for build + delivery-commit / cancel telemetry. */
   const reliabilityRequestIdRef = useRef<string | null>(null);
   const reliabilityStartedAtRef = useRef(0);
+  const reliabilityWorkPhasesRef = useRef<CoachWorkPhases | null>(null);
   /** Last build timing/perf for delivery-commit reliability POST (observe-only). */
   const reliabilityPerfRef = useRef<{
     loadMs?: number | null;
@@ -338,8 +344,10 @@ export default function CoachScreen() {
         propsPending?: boolean;
         heldLines?: CoachMessage["heldLines"];
         deliveryStatus?: string;
+        retryAsk?: string;
       },
     ) => {
+      const endResponse = reliabilityWorkPhasesRef.current?.begin("responseMs");
       const picks = dedupePicksByMarketLadder(opts.picks);
       const outcome = resolveCoachOutcome({
         pickCount: picks.length,
@@ -350,45 +358,6 @@ export default function CoachScreen() {
       terminalShownPickCountRef.current = picks.length;
       if (picks.length > 0 && outcome !== "failed") {
         rememberParlayBuild(picks);
-      }
-      // Observe-only: success only after a complete qualified ticket is latched.
-      // Cancel/stop never counts as fulfilled. Underfill/timeout stay on buildParlay.
-      const relId = reliabilityRequestIdRef.current;
-      if (relId && opts.requestedLegs >= 3) {
-        const ask = sessionAskTextRef.current;
-        const durationMs =
-          reliabilityStartedAtRef.current > 0
-            ? Date.now() - reliabilityStartedAtRef.current
-            : null;
-        const perf = reliabilityPerfRef.current;
-        if (opts.failed) {
-          reportCoachScanReliability({
-            requestId: relId,
-            sportCategory: classifySportCategoryFromAsk(ask),
-            requestedLegCount: opts.requestedLegs,
-            returnedLegCount: picks.length,
-            durationMs,
-            picks,
-            // Stop → cancellation record; thrown build → exception/error.
-            cancelled: !opts.exception,
-            eventType: opts.exception ? "coach_exception" : undefined,
-            failureReason: opts.exception ? "exception" : undefined,
-            rootCause: opts.exception ? "build_exception" : "user_cancelled",
-            deliveryCommitted: false,
-            ...(perf ?? {}),
-          });
-        } else if (outcome === "shown" && picks.length >= opts.requestedLegs) {
-          reportCoachScanReliability({
-            requestId: relId,
-            sportCategory: classifySportCategoryFromAsk(ask),
-            requestedLegCount: opts.requestedLegs,
-            returnedLegCount: picks.length,
-            durationMs,
-            picks,
-            deliveryCommitted: true,
-            ...(perf ?? {}),
-          });
-        }
       }
       // Prefer the build note when present — it carries prop-pool context.
       // Only synthesize a generic shortfall when the build returned no text.
@@ -417,6 +386,7 @@ export default function CoachScreen() {
             : undefined,
         text: storedText,
         deliveryStatus: opts.deliveryStatus,
+        retryAsk: opts.retryAsk,
         heldLines: storedPicks.length && !coachPremiumUnlocked && !isFreeTwoLegCoachPreview(opts.requestedLegs)
           ? undefined : opts.heldLines,
         requestedLegs: opts.requestedLegs || undefined,
@@ -424,6 +394,48 @@ export default function CoachScreen() {
         responseKind:
           opts.requestedLegs >= 3 ? "nleg_ticket" : "recommendation",
       });
+      endResponse?.();
+      // Observe-only: success only after a complete qualified ticket is latched.
+      // Cancel/stop never counts as fulfilled. Underfill/timeout stay on buildParlay.
+      const relId = reliabilityRequestIdRef.current;
+      if (relId && opts.requestedLegs >= 3) {
+        const ask = sessionAskTextRef.current;
+        const durationMs =
+          reliabilityStartedAtRef.current > 0
+            ? Date.now() - reliabilityStartedAtRef.current
+            : null;
+        const perf = reliabilityPerfRef.current;
+        if (opts.failed) {
+          reportCoachScanReliability({
+            requestId: relId,
+            sportCategory: classifySportCategoryFromAsk(ask),
+            requestedLegCount: opts.requestedLegs,
+            returnedLegCount: picks.length,
+            durationMs,
+            picks,
+            // Stop → cancellation record; thrown build → exception/error.
+            cancelled: !opts.exception,
+            eventType: opts.exception ? "coach_exception" : undefined,
+            failureReason: opts.exception ? "exception" : undefined,
+            rootCause: opts.exception ? "build_exception" : "user_cancelled",
+            deliveryCommitted: false,
+            ...(perf ?? {}),
+            ...reliabilityWorkPhasesRef.current?.snapshot(),
+          });
+        } else if (outcome === "shown" && picks.length >= opts.requestedLegs) {
+          reportCoachScanReliability({
+            requestId: relId,
+            sportCategory: classifySportCategoryFromAsk(ask),
+            requestedLegCount: opts.requestedLegs,
+            returnedLegCount: picks.length,
+            durationMs,
+            picks,
+            deliveryCommitted: true,
+            ...(perf ?? {}),
+            ...reliabilityWorkPhasesRef.current?.snapshot(),
+          });
+        }
+      }
       unlockComposer();
     },
     [patchAssistant, unlockComposer, coachPremiumUnlocked],
@@ -499,6 +511,7 @@ export default function CoachScreen() {
       const previewUris = images.length ? images.map((im) => im.uri) : undefined;
 
       const sendGen = ++sendGenRef.current;
+      reliabilityWorkPhasesRef.current = null;
       const liveAsk = wantsLiveCoachAsk(text);
       const requestedLegs = resolveBuildLegTarget(text);
       // Live Coach asks never enter pregame buildParlay — even when they look like N-pick counts.
@@ -576,6 +589,7 @@ export default function CoachScreen() {
         text: "",
         researchOnly: parlayBuild && researchTesterUnlocked,
         building: true,
+        buildDeadlineAt: parlayBuild ? sessionRef.current.startedAtMs + coachAbsoluteBudgetMs(requestedLegs) : undefined,
         buildStatus: hasOutgoingImages
           ? "Reading your ticket photo…"
           : liveAsk
@@ -742,14 +756,19 @@ export default function CoachScreen() {
             .filter((m) => m.role === "user")
             .map((m) => m.text)
             .filter(Boolean);
+          const workPhases = createCoachWorkPhases();
+          reliabilityWorkPhasesRef.current = workPhases;
+          const liveTiming: { current?: CoachRequestTiming } = {};
           const result = await buildCoachParlay({
             requestedLegs,
             askText: text,
             priorUserTexts,
             signal: abort.signal,
             requestStartedAtMs: sessionRef.current.startedAtMs,
+            workPhases,
             reliabilityRequestId,
             researchTesterUnlocked,
+            onTimingState: timing => { liveTiming.current = timing; },
             onResolvedAsk: ask => {
               if (sendGenRef.current === sendGen && !coachSessionIsTerminal(sessionRef.current)) sessionAskTextRef.current = ask;
             },
@@ -791,6 +810,16 @@ export default function CoachScreen() {
                     requestedLegs,
                   })
                 ) {
+                  const timing = liveTiming.current;
+                  if (timing) {
+                    reliabilityPerfRef.current = {
+                      loadMs: timing.loadMs,
+                      enrichmentMs: timing.contextMs,
+                      scanMs: timing.scanMs,
+                      finalizationMs: timing.finalizationMs,
+                      lastCompletedPhase: timing.lastCompletedPhase,
+                    };
+                  }
                   clearPendingTicketPicks(pendingTicketPicksRef);
                   abort.abort();
                   finishSession(assistantId, {
@@ -882,6 +911,7 @@ export default function CoachScreen() {
                         : null,
                     picks,
                     deliveryCommitted: true,
+                    ...workPhases.snapshot(),
                     ...(stashed ?? {
                       loadMs: result.timing?.loadMs,
                       enrichmentMs: result.timing?.contextMs,
@@ -931,6 +961,7 @@ export default function CoachScreen() {
                       ? ""
                       : sanitizeCoachUserNote(result.note),
                 requestedLegs: requestedLegs || undefined,
+                retryAsk: result.timedOut && picks.length < requestedLegs ? ask : undefined,
               });
               unlockComposer();
               return;
@@ -973,6 +1004,7 @@ export default function CoachScreen() {
             text: sanitizeCoachUserNote(result.note),
             heldLines: result.heldLines,
             deliveryStatus: result.deliveryStatus,
+            retryAsk: result.timedOut && picks.length < requestedLegs ? ask : undefined,
             requestedLegs,
           });
           return;
@@ -1186,6 +1218,7 @@ export default function CoachScreen() {
                   <CoachBuildProgress
                     requestedLegs={item.requestedLegs ?? 0}
                     status={item.buildStatus || "Working…"}
+                    deadlineAt={item.buildDeadlineAt}
                   />
                 ) : null}
                 {item.requestedLegs && item.requestedLegs >= 3 && !item.building ? (
@@ -1208,7 +1241,9 @@ export default function CoachScreen() {
                           fontSize: 12,
                         }}
                       >
-                        {item.requestedLegs}-Leg parlay
+                        {(item.picks?.length ?? 0) < item.requestedLegs
+                          ? `${item.picks?.length ?? 0} of ${item.requestedLegs} legs${item.retryAsk ? ", timed out" : ""}`
+                          : `${item.requestedLegs}-leg parlay`}
                       </Text>
                     </View>
                   </View>
@@ -1285,6 +1320,13 @@ export default function CoachScreen() {
                   <Text style={{ marginHorizontal: 16, color: colors.mutedForeground, fontFamily: FONT.body }}>
                     {item.deliveryStatus}
                   </Text>
+                ) : null}
+                {item.retryAsk && showComposer && !busy && !attachedImages.length ? (
+                  <Pressable accessibilityRole="button" onPress={() => void send(item.retryAsk ?? "")}>
+                    <Text style={{ marginHorizontal: 16, paddingVertical: 8, color: colors.primary, fontFamily: FONT.medium }}>
+                      Retry this ticket
+                    </Text>
+                  </Pressable>
                 ) : null}
                 {item.heldLines && (item.heldLines.spreads.length + item.heldLines.totals.length > 0) ? (
                   <View style={{ paddingHorizontal: 16 }}>

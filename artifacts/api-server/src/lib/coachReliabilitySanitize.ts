@@ -131,6 +131,11 @@ export type CoachReliabilityMeta = {
   qualificationMs?: number | null;
   scanMs?: number | null;
   finalizationMs?: number | null;
+  oddsFetchMs?: number | null;
+  simulationMs?: number | null;
+  scoringMs?: number | null;
+  optimizerMs?: number | null;
+  responseMs?: number | null;
   totalMs?: number | null;
   lastCompletedPhase?: string | null;
   pendingOperation?: string | null;
@@ -185,6 +190,11 @@ export function parseCoachPerfFields(
     qualificationMs: optionalMs(b.qualificationMs),
     scanMs: optionalMs(b.scanMs),
     finalizationMs: optionalMs(b.finalizationMs),
+    oddsFetchMs: optionalMs(b.oddsFetchMs),
+    simulationMs: optionalMs(b.simulationMs),
+    scoringMs: optionalMs(b.scoringMs),
+    optimizerMs: optionalMs(b.optimizerMs),
+    responseMs: optionalMs(b.responseMs),
     totalMs: optionalMs(b.totalMs) ?? optionalMs(b.durationMs),
     lastCompletedPhase:
       typeof b.lastCompletedPhase === "string"
@@ -530,6 +540,11 @@ export function serializeCoachMeta(meta: CoachReliabilityMeta): string {
     qualificationMs: optionalMs(meta.qualificationMs),
     scanMs: optionalMs(meta.scanMs),
     finalizationMs: optionalMs(meta.finalizationMs),
+    oddsFetchMs: optionalMs(meta.oddsFetchMs),
+    simulationMs: optionalMs(meta.simulationMs),
+    scoringMs: optionalMs(meta.scoringMs),
+    optimizerMs: optionalMs(meta.optimizerMs),
+    responseMs: optionalMs(meta.responseMs),
     totalMs: optionalMs(meta.totalMs),
     lastCompletedPhase: meta.lastCompletedPhase
       ? sanitizeReliabilityText(meta.lastCompletedPhase, 40)

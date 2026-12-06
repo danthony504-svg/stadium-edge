@@ -18,12 +18,13 @@ import {
   upgradeCoachSessionOutcome,
 } from "./session.ts";
 
-test("6-leg absolute budget is 90s (room for props + alts)", () => {
-  assert.equal(coachAbsoluteBudgetMs(6), 90_000);
+test("six- and seven-leg requests share the 30-second budget", () => {
+  assert.equal(coachAbsoluteBudgetMs(6), 30_000);
+  assert.equal(coachAbsoluteBudgetMs(7), 30_000);
 });
 
 test("prop load failsafe equals total request budget (PR-B monotonic clock)", () => {
-  assert.equal(coachPropLoadFailsafeMs(6), 90_000);
+  assert.equal(coachPropLoadFailsafeMs(6), 30_000);
   assert.equal(coachPropLoadFailsafeMs(6), coachAbsoluteBudgetMs(6));
   assert.equal(coachPropLoadFailsafeMs(8), coachAbsoluteBudgetMs(8));
 });
@@ -135,4 +136,9 @@ test("absolute terminal arm fires once then clears", async () => {
   assert.equal(fired, 1);
   assert.equal(session.absoluteTimer, null);
   assert.equal(coachSessionShouldKeepBusy(session), false);
+});
+
+test("every supported leg count has an explicit deadline", () => {
+  const expected = [30, 30, 30, 30, 30, 30, 30, 110, 110, 120, 120, 120, 120, 120, 120];
+  assert.deepEqual(expected.map((_, index) => coachAbsoluteBudgetMs(index + 1) / 1_000), expected);
 });

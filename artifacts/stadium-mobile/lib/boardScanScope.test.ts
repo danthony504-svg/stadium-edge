@@ -5,6 +5,7 @@ import {
   boardScanFootballMixOverlapGameBudgetMs,
   boardScanGamePhaseBudgetMs,
   boardScanMaxPropsToSimForMix,
+  boardScanMaxPropsToSim,
   boardScanPropPhaseDeadlineMs,
   boardScanPropSimBatchTimeoutMs,
   shouldOverlapFootballMixSims,
@@ -42,4 +43,11 @@ test("HR exhaust boards get a longer prop-phase deadline", () => {
   assert.equal(boardScanPropPhaseDeadlineMs(3), 40_000);
   assert.equal(boardScanPropPhaseDeadlineMs(3, { exhaustPropBoard: true }), 55_000);
   assert.equal(boardScanPropPhaseDeadlineMs(6, { exhaustPropBoard: true }), 75_000);
+});
+
+test("generic tickets shortlist a bounded share of a 16,912-side board", () => {
+  assert.equal(boardScanMaxPropsToSim(6, 16_912), 100);
+  assert.equal(boardScanMaxPropsToSim(10, 16_912), 150);
+  assert.equal(boardScanMaxPropsToSim(15, 16_912), 200);
+  assert.equal(boardScanMaxPropsToSim(6, 35), 35);
 });

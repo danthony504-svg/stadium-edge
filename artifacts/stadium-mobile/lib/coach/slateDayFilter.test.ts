@@ -260,11 +260,11 @@ test("8) explicit market lock retains date restriction (5 touchdowns today)", ()
 test("buildCoachParlay wires slate-day filter before props + game lines", () => {
   const src = readFileSync(join(root, "lib/coach/buildParlay.ts"), "utf8");
   assert.match(src, /slateDayFromThread\(askText/);
-  assert.match(src, /filterOddsGamesForSlateDay\(oddsGames,\s*slateDay\)/);
-  assert.match(src, /filterOddsForSlateDay\(espnGames,\s*slateDay\)/);
+  assert.match(src, /filterOddsGamesForSlateDay\(\[game\],\s*slateDay\)/);
+  assert.match(src, /filterOddsForSlateDay\(\[game\],\s*slateDay\)/);
   assert.match(src, /fetchFullBoardPropPool\(propOddsGames,\s*espnGames/);
   // Prop pool + live odds also day-scoped; final belt after recovery/staging.
-  assert.match(src, /propPool = filterOddsForSlateDay\(propPool,\s*slateDay\)/);
+  assert.match(src, /filterOddsForSlateDay\(\[row\],\s*slateDay\)/);
   assert.match(src, /filterOddsForSlateDay\(liveFeed\.odds/);
   assert.match(src, /filterPicksForSlateDay\(picks,\s*inputs\.slateDay\)/);
   // priorUserTexts must reach loadScanInputs for thread date precedence.

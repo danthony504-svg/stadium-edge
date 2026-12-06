@@ -62,6 +62,11 @@ export type CoachReliabilityReportInput = {
   loadMs?: number | null;
   scanMs?: number | null;
   finalizationMs?: number | null;
+  oddsFetchMs?: number | null;
+  simulationMs?: number | null;
+  scoringMs?: number | null;
+  optimizerMs?: number | null;
+  responseMs?: number | null;
   totalMs?: number | null;
   lastCompletedPhase?: string | null;
   pendingOperation?: string | null;
@@ -135,6 +140,10 @@ function timingFields(input: CoachReliabilityReportInput): Record<string, unknow
     deepSimCompleted: input.deepSimCompleted,
     qualifiedCount: input.qualifiedCount,
   });
+  for (const key of ["oddsFetchMs", "simulationMs", "scoringMs", "optimizerMs", "responseMs"] as const) {
+    const value = input[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) out[key] = Math.round(value);
+  }
   if (input.rootCauseGrade) out.rootCauseGrade = input.rootCauseGrade;
   return out;
 }

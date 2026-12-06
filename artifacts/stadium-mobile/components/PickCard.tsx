@@ -935,6 +935,11 @@ export function PickCard({
       {!premiumLocked && (pick.sportsbook || lockPickDetails) ? (
         <Text style={{ color: colors.foreground, fontSize: 12 }}>Line source · {pick.sportsbook ?? "Unavailable"}</Text>
       ) : null}
+      {!hideReadout && pick.coachPropGradeCaution ? (
+        <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+          Grade guard · {pick.coachPropGradeCaution}
+        </Text>
+      ) : null}
       {hideReadout ? null : checkSpread && !premiumLocked ? (
         <Text style={{ color: colors.foreground, fontSize: 14 }}>Check line · Spread calibration pending</Text>
       ) : pick.scores ||

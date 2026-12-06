@@ -21,7 +21,7 @@ export function coachBuildBreakdown(input: Record<string, unknown>) {
     rejectionAttribution: 'unavailable_without_per_candidate_gate_events',
     terminalStatus: typeof input.terminalStatus === 'string' ? input.terminalStatus : null,
     totalMs: count('totalMs'),
-    timings: Object.fromEntries(['loadMs', 'enrichmentMs', 'propSimMs', 'gameSimMs', 'qualificationMs', 'finalizationMs'].map(key => [key, count(key)])),
+    timings: Object.fromEntries(['loadMs', 'enrichmentMs', 'propSimMs', 'gameSimMs', 'qualificationMs', 'finalizationMs', 'oddsFetchMs', 'simulationMs', 'scoringMs', 'optimizerMs', 'responseMs'].map(key => [key, count(key)])),
     evidenceSource: 'client_reported',
   };
 }

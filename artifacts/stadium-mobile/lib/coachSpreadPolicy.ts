@@ -66,3 +66,32 @@ export function coachLineHoldReason(pick: LinePick): "check_line" | "moneyline_e
   if (coachMoneylineEdgeOutlier(pick)) return "moneyline_edge_outlier";
   return collegeCoachLegHasEvidence(pick) ? null : "college_evidence_missing";
 }
+
+/** Cap the displayed Coach prop grade when evidence or the price margin is thin. */
+export function capCoachPropGrade(pick: ParsedPick): ParsedPick {
+  if (!pick.isProp) return pick;
+  const final = pick.finalAiScore;
+  const holistic = final?.propHolistic;
+  const missing = holistic?.missingCount ?? 0;
+  const edge = final?.edgePct ?? pick.scores?.edgePct;
+  const thinFavorite = pick.odds <= -200 && (edge == null || !Number.isFinite(edge) || edge <= 10);
+  if (!missing && !thinFavorite) return pick;
+
+  const gradeCap = missing >= 2 ? "C+" : "B-";
+  const aboveCap = (grade: string | null | undefined) =>
+    /^(?:A[+-]?|B\+|B)$/.test(grade ?? "") || (gradeCap === "C+" && grade === "B-");
+  const cap = <T extends { grade: string | null }>(score: T): T =>
+    aboveCap(score.grade) ? { ...score, grade: gradeCap } : score;
+  const reasons = [
+    missing ? `${missing} grading signal${missing === 1 ? "" : "s"} missing` : "",
+    thinFavorite ? "short price with limited edge" : "",
+  ].filter(Boolean).join(" · ");
+  return {
+    ...pick,
+    // Build output is consumed by both the grade box and the scoring breakdown.
+    finalAiScore: final ? { ...cap(final), rubric: cap(final.rubric),
+      propHolistic: holistic ? cap(holistic) : holistic } : final,
+    scores: pick.scores ? cap(pick.scores) : pick.scores,
+    coachPropGradeCaution: reasons,
+  };
+}

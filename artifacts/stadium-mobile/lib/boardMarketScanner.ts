@@ -1,3 +1,4 @@
+import type { CoachWorkPhases } from "./coach/coachWorkPhases.ts";
 import { coachCanStartRemainingGameLines, coachGameLinePasses, coachGameSideCounts } from "./coachGameLineOrder.ts";
 import { evaluateCoachQualification } from "./coach/qualifyCoachCandidate.ts";
 import { capCoachMoneylineGrade, coachLineHoldReason } from "./coachSpreadPolicy.ts";
@@ -63,7 +64,7 @@ import {
   coachPerfElapsedMs,
   coachPerfNowMs,
 } from "./coachPerfDiagnostics.ts";
-import { attachPickScores, type PlayerHistorySlice } from "./pickScoreContext.ts";
+import { attachPickScores, propTrendScore, type PlayerHistorySlice } from "./pickScoreContext.ts";
 import {
   opponentTeamIdForProp,
   ownTeamIdForProp,
@@ -440,7 +441,7 @@ export async function simPropBatch(
   pool: PropPoolEntry[],
   teamIdsByGame?: Map<string, GameTeamIds>,
   signal?: AbortSignal,
-  batchOpts?: { enrichTimeoutMs?: number; coverage?: ParsedPick[] },
+  batchOpts?: { enrichTimeoutMs?: number; coverage?: ParsedPick[]; workPhases?: CoachWorkPhases },
 ): Promise<{
   hits: Map<string, { hitProbability: number | null; nullReason?: string | null }>;
   timedOut: boolean;
@@ -451,11 +452,12 @@ export async function simPropBatch(
   let timedOut = false;
   let sharedHistories: Record<string, import("./api.ts").PropSimPlayerHistoryPayload> = {};
   try {
-    const simResult = await runCoachBounded(
+    const simulate = () => runCoachBounded(
       childSignal => fetchPropSimulations(batch, pool,
         { tier: "deep", teamIdsByGame: teamIdsByGame as Map<string, PropSimTeamIds> | undefined }, childSignal),
       PROP_SIM_BATCH_TIMEOUT_MS, signal,
     );
+    const simResult = await (batchOpts?.workPhases ? batchOpts.workPhases.measureAsync("simulationMs", simulate) : simulate());
     const postedCoverage = postedPropCoverageForBatch(batchOpts?.coverage ?? batch, batch);
     for (const [k, v] of simResult.hits) {
       const batchPick = postedCoverage.get(k);
@@ -806,7 +808,9 @@ export async function simPropPoolUntilQualified(
     espnGames?: EspnGame[];
     perfByFamily?: Map<string, MarketPerf>;
     calibration?: Map<string, CalibrationBucket>;
+    workPhases?: CoachWorkPhases;
     onWave?: (scored: BoardScoredLeg[]) => FullBoardScanResult;
+    onPropProgress?: (status: string) => void;
     onPropBatch?: (size: number, timedOut: boolean, batch?: ParsedPick[]) => void;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
@@ -844,7 +848,46 @@ export async function simPropPoolUntilQualified(
   for (const quote of quoteCandidates.discarded) {
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
   }
-  const prescorePool = attachPickScores(quoteCandidates.selected.map(parsedPickFromPoolEntry), {
+  const evidenceReady = (pick: ParsedPick) => {
+    const pack = oppDefensePackForOpponent({
+      sport: pick.sport,
+      opponentTeamId: opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
+        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame }),
+      map: opts.oppRushDefense,
+    });
+    return !missingRequiredOpponentEvidence({ sport: pick.sport,
+      market: pick.propMarketKey ?? pick.market, pack });
+  };
+  const screened = quoteCandidates.selected
+    .filter(row => row.line != null && Number.isFinite(row.line) && Number.isFinite(row.odds) && Math.abs(row.odds) >= 100)
+    .map(row => {
+      const history = row.athleteId ? opts.playerHistory?.[`${row.player}#${row.athleteId}`] : undefined;
+      const form = propTrendScore(history, row.marketKey ?? row.marketLabel, row.line, row.side);
+      const minutes = history?.minutesTrend;
+      const minutesSignal = minutes?.l5 != null && minutes.season != null && minutes.season > 0
+        ? Math.max(-2, Math.min(2, (minutes.l5 / minutes.season - 1) * 4)) : 0;
+      // These signals only rank candidates. Qualification still uses exact 10k evidence.
+      const rank = (Number.isFinite(row.edge) ? row.edge! : 0) + (form ?? 0) + minutesSignal;
+      return { pick: parsedPickFromPoolEntry(row), rank };
+    })
+    .filter(({ pick }) => {
+      if (!isRealisticBoardPropCandidate(pick)) return false;
+      if (evidenceReady(pick)) return true;
+      opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
+      return false;
+    });
+  const limit = boardScanMaxPropsToSim(opts.target, screened.length);
+  const cheapRanked = screened.sort((a, b) => b.rank - a.rank).map(row => row.pick);
+  const { selected: shortlist } = footballSkill
+    ? selectFootballMixPropSimCandidates(cheapRanked, limit)
+    : selectBoardPropSimCandidates(cheapRanked, limit);
+  if (opts.propAudit) {
+    const kept = new Set(shortlist);
+    for (const pick of cheapRanked) {
+      if (!kept.has(pick)) opts.propAudit.observe(pick, "not_evaluated", "scan_distribution_budget");
+    }
+  }
+  const prescorePool = attachPickScores(shortlist, {
     realOdds: mergedOdds,
     propPool: pool,
     matchupHistory: opts.matchupHistory,
@@ -862,9 +905,7 @@ export async function simPropPoolUntilQualified(
     !!opts.exhaustPropBoard ||
     (prescorePool.length > 0 &&
       prescorePool.every((p) => isBatterHomeRunPick(p)));
-  const rankedAll = [...prescorePool]
-    .filter(isRealisticBoardPropCandidate)
-    .sort((a, b) => {
+  const rankedAll = [...prescorePool].sort((a, b) => {
       if (footballSkill) {
         const skill =
           footballSkillPropRank(b.propMarketKey ?? b.market) -
@@ -877,32 +918,20 @@ export async function simPropPoolUntilQualified(
         prescorePropRank(b, { hrBoard }) - prescorePropRank(a, { hrBoard })
       );
     });
-  // Spend the existing simulation budget on candidates whose required opponent
-  // evidence is present first. Missing evidence remains blocked by the same gate.
-  const evidenceReady = (pick: ParsedPick) => {
-    const pack = oppDefensePackForOpponent({
-      sport: pick.sport,
-      opponentTeamId: opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
-        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame }),
-      map: opts.oppRushDefense,
-    });
-    return !missingRequiredOpponentEvidence({ sport: pick.sport,
-      market: pick.propMarketKey ?? pick.market, pack });
-  };
-  const simReady = rankedAll.filter(evidenceReady);
-  for (const pick of rankedAll) {
-    if (!evidenceReady(pick)) opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
-  }
   const maxToSim = footballSkill
     ? boardScanMaxPropsToSimForMix(opts.target, rankedAll.length)
     : boardScanMaxPropsToSim(opts.target, rankedAll.length);
   // Football skill (mix OR props-only NFL): finishable yards/TD quota set.
   // Generic 500-row board path → phone PROP_ALL_NO_SIM_GRADE (0 grades).
-  const seeds = distinctPropSimSeeds(simReady);
+  const seeds = distinctPropSimSeeds(rankedAll);
   const { selected } = footballSkill
     ? selectFootballMixPropSimCandidates(seeds, maxToSim)
     : selectBoardPropSimCandidates(seeds, maxToSim);
   const rankedProps = spreadCoachPropSeeds(selected, seeds, maxToSim);
+  const progress = (attempted: number) => opts.onPropProgress?.(
+    `Screened ${pool.length.toLocaleString()} posted prop sides · ${attempted} of up to ${rankedProps.length} candidates sent to simulation`,
+  );
+  progress(0);
 
   const scoreOpts = {
     pool,
@@ -957,9 +986,11 @@ export async function simPropPoolUntilQualified(
       ...prioritizeUnscannedPropSeeds(rankedProps.slice(simIndex), rankedProps.slice(0, simIndex)));
     const batch = rankedProps.slice(simIndex, simIndex + batchSize);
     simIndex += batch.length;
+    progress(simIndex);
     const wave = await simPropBatch(batch, pool, opts.teamIdsByGame, signal, {
-      enrichTimeoutMs, coverage: rankedAll,
+      enrichTimeoutMs, coverage: rankedAll, workPhases: opts.workPhases,
     });
+    const endScore = opts.workPhases?.begin("scoringMs");
     for (const [k, v] of wave.hits) propHits.set(k, v);
     for (const [k, v] of Object.entries(wave.playerHistory)) {
       scoreOpts.playerHistory[k] = v;
@@ -984,6 +1015,7 @@ export async function simPropPoolUntilQualified(
     }
 
     appendPropScoredLegs(rankedAll, propHits, propScored, seenFp, scoreOpts);
+    endScore?.();
     const assembled = opts.onWave?.(combinedScored());
 
     if (
@@ -1382,6 +1414,8 @@ export function buildScanResult(
 }
 
 async function buildTopLegsFromFullBoardScanImpl(opts: {
+  workPhases?: CoachWorkPhases;
+  onUnboundGames?: (names: readonly string[]) => void;
   propAudit?: CoachPropAudit;
   target: number;
   oddsGames: OddsGame[];
@@ -1406,6 +1440,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   signal?: AbortSignal;
   onPartial?: (result: FullBoardScanResult) => void;
   stopWhenTargetQualified?: boolean;
+  onPropProgress?: (status: string) => void;
   onGameLineBoard?: (eligible: number, held: number, capped: number) => void;
   onGameLineEvaluated?: (pick: ParsedPick, reason: string) => void;
   onGameLinesChecked?: (count: number) => void;
@@ -1471,6 +1506,8 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     >,
     oddsGames,
   );
+
+  if (oddsBind.unresolved.length) opts.onUnboundGames?.(oddsBind.unresolved);
 
   let evalLinesByGame = new Map<string, RealOddsEntry[]>();
   for (const og of oddsGames) {
@@ -1578,6 +1615,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   // or onPartial stays empty until the final boardExhausted result.
   const emitBoardScanPartial = (legs: BoardScoredLeg[] = scored) => {
     manifestRecorder.recomputeQualificationFromScored(legs);
+    const endOptimizer = opts.workPhases?.begin("optimizerMs");
     const partial = buildScanResult(legs, {
       propAudit: opts.propAudit,
       target: opts.target,
@@ -1599,6 +1637,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
       excludedTeams,
       teamScope: opts.teamScope,
     });
+    endOptimizer?.();
     const longTicketReady = opts.stopWhenTargetQualified && opts.target >= 15 &&
       !partial.awaitingPropSlots &&
       partial.picks.every(p => !coachLineHoldReason(p) && evaluateCoachQualification(p).status === "qualified") &&
@@ -1634,6 +1673,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
       }
       // Fuzzy bind — sims may be keyed under ESPN labels while eval uses odds labels.
       const sim = lookupGameSim(game, gameSimulations);
+      const endScore = opts.workPhases?.begin("scoringMs");
       const evaluated = evaluateGameLines({
         lines,
         gameSim: sim,
@@ -1676,6 +1716,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
           if (!sim) gameLegsDroppedNoSim += 1;
         }
       }
+      endScore?.();
       // Yield between games (not mid-game) so RNG/call order inside one game
       // stays identical; no simulation is skipped because of the yield.
       if (gi + 1 < games.length) {
@@ -1732,7 +1773,9 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         requirePropMix: opts.requirePropMix,
         exhaustPropBoard: opts.exhaustPropBoard,
         phaseStartedAtMs: propPhaseStartedAt,
+        workPhases: opts.workPhases,
         onWave: (combined) => emitBoardScanPartial(combined),
+        onPropProgress: opts.onPropProgress,
         onPropBatch: (size, timedOut, batch) => {
           // Fail-safe: batch football counters must never abort the prop sim loop.
           safeCoachManifestInstrument("onPropBatch-manifest", () => {
@@ -1850,11 +1893,12 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
       }
       const batch = gameEntries.slice(i, i + SLATE_SIM_BATCH_REBUILD);
       try {
-        const batchResult = await fetchSlateGameSimulationsWithStatus(
+        const simulate = () => fetchSlateGameSimulationsWithStatus(
           new Map(batch),
           opts.teamIdMap,
           opts.signal,
         );
+        const batchResult = await (opts.workPhases ? opts.workPhases.measureAsync("simulationMs", simulate) : simulate());
         for (const [label, sim] of batchResult.sims) gameSimulations.set(label, sim);
         gameSimsFetchNull += batchResult.fetchNull.length;
         slateUnresolved += batchResult.unresolved.length;
@@ -1993,6 +2037,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     propSimEvaluated: propSimEvaluatedAcc,
     ...(gameSimMs != null ? { gameSimMs } : {}),
   };
+  const endOptimizer = opts.workPhases?.begin("optimizerMs");
   const result = buildScanResult(collapsed, {
     propAudit: opts.propAudit,
     target: opts.target,
@@ -2016,6 +2061,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     excludedTeams,
     teamScope: opts.teamScope,
   });
+  endOptimizer?.();
   simulateSession?.markFinalizationEnd();
   const overlapMetrics = simulateSession ? endCoachSimulateSession() : null;
   if (overlapMetrics) {

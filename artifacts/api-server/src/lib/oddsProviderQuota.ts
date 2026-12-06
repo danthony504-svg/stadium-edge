@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { reserveDailyOddsCredits } from "./store.js";
+import { paceOddsProvider } from "./oddsProviderPacing.js";
 import { logger } from "./logger.js";
 
 export const ODDS_QUOTA_EXHAUSTED = "ODDS_PROVIDER_QUOTA_EXHAUSTED";
@@ -43,6 +44,11 @@ export async function sendOddsCreditAlert(text: string): Promise<boolean> {
 
 export async function oddsProviderFetch(url: string, caller: OddsCaller = "unattributed", init?: RequestInit): Promise<Response> {
   const endpoint = new URL(url);
+  return paceOddsProvider(() => fetchMeteredOdds(url, endpoint, caller, init));
+}
+
+async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, init?: RequestInit) {
+  init?.signal?.throwIfAborted();
   const day = new Date().toISOString().slice(0, 10);
   const suppliedKey = endpoint.searchParams.get("apiKey");
   const isTestKey = Boolean(process.env.ODDS_TEST_API_KEY) &&
@@ -66,7 +72,9 @@ export async function oddsProviderFetch(url: string, caller: OddsCaller = "unatt
     }
   }
   const keyTier = isTestKey ? "test" : "production";
-  const response = await fetch(url, init).catch((error: unknown) => {
+  const timeout = AbortSignal.timeout(12_000);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  const response = await fetch(url, { ...init, signal }).catch((error: unknown) => {
     logger.warn({ caller, keyTier, endpoint: endpoint.pathname, status: null, remaining: null, cost: null }, "odds provider request failed");
     throw error;
   });

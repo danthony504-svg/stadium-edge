@@ -22,7 +22,7 @@ import {
 test("6-leg ask resolves to board-scan build target", () => {
   assert.equal(isParlayBuildAsk("Build me a 6-leg parlay"), true);
   assert.equal(resolveBuildLegTarget("Build me a 6-leg parlay"), 6);
-  assert.equal(coachAbsoluteBudgetMs(6), 90_000);
+  assert.equal(coachAbsoluteBudgetMs(6), 30_000);
 });
 
 test("84% limbo: absolute budget latch unlocks even with zero cards", async () => {

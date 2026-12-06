@@ -1,7 +1,8 @@
+import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.ts";
 import { summarizeCoachGameLineDecisions } from "../coachGameLineProgress.ts";
 import { propBoardPauseMessage, type CoachPropBoardHealth } from "../coachPropBoardHealth.ts";
 import { recordCoachTimingBoard, type CoachTimingBoard } from "../coachTimingBoardStore.ts";
-import { capCoachMoneylineGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
+import { capCoachMoneylineGrade, capCoachPropGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
 import { confirmedSingleGameAsk } from "../coachConfirmedSingleGame.ts";
 import { createCandidateTracking, trackCandidateAudit } from "../coachCandidateTracking.ts";
 import { reportCoachCandidates } from "../coachCandidateReporter.ts";
@@ -230,6 +231,7 @@ export async function loadScanInputs(
   slateReuse?: CoachSlateReuse,
   onPartialBoard?: (board: CoachTimingBoard) => void,
   onPropBoardHealth?: (health: CoachPropBoardHealth) => void,
+  workPhases?: CoachWorkPhases,
 ): Promise<{
   espnGames: EspnGame[];
   oddsGames: OddsGame[];
@@ -261,7 +263,8 @@ export async function loadScanInputs(
       : "Loading tonight's board…",
   );
   // Live enrichment must not serialize the start of the full prop-board load.
-  const liveFeedPromise = openingPass ? Promise.resolve({ odds: [] as RealOddsEntry[] }) : getLiveOdds(sports, signal).catch(() => ({ games: [], odds: [] as RealOddsEntry[] }));
+  const measureOdds = <T,>(work: () => Promise<T>) => workPhases ? workPhases.measureAsync("oddsFetchMs", work) : work();
+  const liveFeedPromise = openingPass ? Promise.resolve({ odds: [] as RealOddsEntry[] }) : measureOdds(() => getLiveOdds(sports, signal)).catch(() => ({ games: [], odds: [] as RealOddsEntry[] }));
   let failedOddsSports = 0;
   const [espnGamesRaw, receivedOdds] = slateReuse?.snapshot
     ? [slateReuse.snapshot.espnGames, slateReuse.snapshot.odds]
@@ -269,10 +272,10 @@ export async function loadScanInputs(
     Promise.all(sports.map((s) => getGames(s, signal).catch(() => [] as EspnGame[]))).then((rows) =>
       rows.flat(),
     ),
-    Promise.all(sports.map((s) => getCoachOdds(s, signal).catch(() => {
+    measureOdds(() => Promise.all(sports.map((s) => getCoachOdds(s, signal).catch(() => {
       failedOddsSports++;
       return [] as OddsGame[];
-    }))).then(rows => rows.flat()),
+    }))).then(rows => rows.flat())),
   ]);
   if (openingPass && slateReuse && !signal.aborted && failedOddsSports === 0 && espnGamesRaw.length > 0) {
     slateReuse.snapshot = { espnGames: espnGamesRaw, odds: receivedOdds };
@@ -292,10 +295,21 @@ export async function loadScanInputs(
 
   // "7 leg for today" / "tonight" / "tomorrow" — restrict the board BEFORE props
   // and game lines are discovered so recovery/top-up cannot reintroduce other days.
-  // Bare "7 leg" keeps the existing 48h bettable window (slateDay null).
-  const slateDay = slateDayFromThread(askText ?? "", priorUserTexts);
-  oddsGames = filterOddsGamesForSlateDay(oddsGames, slateDay);
-  espnGames = filterOddsForSlateDay(espnGames, slateDay);
+  // Generic asks prefer the local day and also include games in the next six hours.
+  const requestedSlateDay = slateDayFromThread(askText ?? "", priorUserTexts);
+  const slateDay = requestedSlateDay ?? "tonight";
+  // Honor explicit date requests. For a generic ask shortly before midnight,
+  // also admit the next six hours.
+  const now = Date.now();
+  const horizon = now + 6 * 60 * 60_000;
+  const startsSoon = (at?: string | null) => {
+    const start = Date.parse(at ?? "");
+    return start > now && start <= horizon;
+  };
+  oddsGames = oddsGames.filter(game => (!requestedSlateDay && startsSoon(game.commenceTime)) ||
+    filterOddsGamesForSlateDay([game], slateDay).length > 0);
+  espnGames = espnGames.filter(game => (!requestedSlateDay && startsSoon(game.startsAt)) ||
+    filterOddsForSlateDay([game], slateDay).length > 0);
 
   // Generic asks: prioritize leagues that actually have upcoming events + odds
   // (NHL/WNBA/tennis on a thin tonight slate — not empty NFL/NCAAF inject).
@@ -318,19 +332,20 @@ export async function loadScanInputs(
     gameLinesOnly,
     allowNcaafPlayerProps: askAllowsNcaafPlayerProps(askText),
   });
-  let propPool = await fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys).catch(
+  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys)).catch(
     () => [] as PropPoolEntry[],
   );
   const liveFeed = await liveFeedPromise;
   const rawPropPool = propPool;
   // Belt: drop any row whose kickoff slipped outside the requested local day.
-  propPool = filterOddsForSlateDay(propPool, slateDay);
+  propPool = propPool.filter(row => (!requestedSlateDay && startsSoon(row.startsAt)) ||
+    filterOddsForSlateDay([row], slateDay).length > 0);
   // Exclusions already removed games before prop fetch; belt-and-suspenders on
   // pool rows so a stale basePool cannot reintroduce an excluded matchup.
   propPool = filterPicksForCoachAskTeams(propPool, teamScope, excludedTeams);
 
   const liveOdds = filterPicksForCoachAskTeams(
-    filterOddsForSlateDay(liveFeed.odds ?? [], slateDay),
+    filterOddsForSlateDay(liveFeed.odds ?? [], requestedSlateDay),
     teamScope,
     excludedTeams,
   );
@@ -346,7 +361,7 @@ export async function loadScanInputs(
     prioritySports,
     teamScope,
     excludedTeams,
-    slateDay,
+    slateDay: requestedSlateDay,
     oddsGamesBeforeTeamFilter,
     boardAvailability,
   };
@@ -372,6 +387,8 @@ async function buildCoachParlayImpl(opts: {
   onPropBoardHealth?: (health: CoachPropBoardHealth) => void;
   onBoardSnapshot?: (board: CoachTimingBoard, complete: boolean) => void;
   onTimingState?: (timing: CoachRequestTiming) => void;
+  onUnboundGames?: (names: readonly string[]) => void;
+  workPhases?: CoachWorkPhases;
   onGameLineBoard?: (eligible: number, held: number, capped: number) => void;
   onGameLineEvaluated?: (pick: ParsedPick, reason: string) => void;
   onGameLinesChecked?: (count: number) => void;
@@ -415,6 +432,7 @@ async function buildCoachParlayImpl(opts: {
     finalizeCoachRequestTiming(timing);
     const rc = coachTimeoutRootCause(timing);
     return {
+      ...opts.workPhases?.snapshot(),
       loadMs: timing.loadMs,
       // enrichmentMs = context Promise.all wall (not a sum of parallel legs).
       enrichmentMs: timing.contextMs,
@@ -508,6 +526,7 @@ async function buildCoachParlayImpl(opts: {
       opts.slateReuse,
       board => opts.onBoardSnapshot?.(board, false),
       opts.onPropBoardHealth,
+      opts.workPhases,
     );
     opts.onBoardSnapshot?.(inputs, !loadArm.signal.aborted);
   } finally {
@@ -854,10 +873,10 @@ async function buildCoachParlayImpl(opts: {
   opts.onStatus?.(
     propPoolSize > 0
       ? propsOnly
-        ? `Scanning ${propPoolSize} posted props/alts for a ${target}-leg ticket…`
+        ? `Screening ${propPoolSize.toLocaleString()} posted prop sides for a ${target}-leg ticket…`
         : requirePropMix
-          ? `Scanning ${propPoolSize} posted props/alts with game lines (prop seats reserved)…`
-          : `Scanning ${propPoolSize} posted props/alts plus game lines for a ${target}-leg ticket…`
+          ? `Screening ${propPoolSize.toLocaleString()} posted prop sides with game lines (prop seats reserved)…`
+          : `Screening ${propPoolSize.toLocaleString()} posted prop sides plus game lines for a ${target}-leg ticket…`
       : propsOnly
         ? `No matching props posted for a ${target}-leg ticket…`
         : `Scanning posted game lines for a ${target}-leg ticket…`,
@@ -896,6 +915,7 @@ async function buildCoachParlayImpl(opts: {
       remainingMs: coachRemainingBudgetMs(requestStartedAtMs, budgetMs),
     });
     const built = await buildFootballPropsOnlyTicket({
+      workPhases: opts.workPhases,
       propAudit: opts.propAudit,
       target,
       pool: activePropPool,
@@ -997,6 +1017,7 @@ async function buildCoachParlayImpl(opts: {
           : `Locked markets missed the quality bar — scoring yards / receptions / sacks alts…`,
       );
       const recovered = await buildFootballPropsOnlyTicket({
+      workPhases: opts.workPhases,
       propAudit: opts.propAudit,
         target,
         pool: recoveryPool.length ? recoveryPool : activePropPool,
@@ -1062,6 +1083,7 @@ async function buildCoachParlayImpl(opts: {
       } else if (!opts.signal.aborted && !coachPastRequestDeadline(requestStartedAtMs, budgetMs) && built.propLegsScored > 0 && picks.length === 0) {
         // Retry preferred (already allowlisted) pool with recovery slack.
         const softPreferred = await buildFootballPropsOnlyTicket({
+      workPhases: opts.workPhases,
       propAudit: opts.propAudit,
           target,
           pool: activePropPool,
@@ -1334,9 +1356,12 @@ async function buildCoachParlayImpl(opts: {
     remainingMs: scanRemaining,
   });
   const scanPromise = tryReachFullBoardScan({
+    workPhases: opts.workPhases,
+    onUnboundGames: opts.onUnboundGames,
     propAudit: opts.propAudit,
     target,
     stopWhenTargetQualified: target >= 15 || (target === 2 && isAutomaticFreeCoachAsk(opts.askText)),
+    onPropProgress: opts.onStatus,
     onCheckLine: opts.onCheckLine,
     onGameLineBoard: opts.onGameLineBoard,
     onGameLineEvaluated: opts.onGameLineEvaluated,
@@ -1540,6 +1565,7 @@ async function buildCoachParlayImpl(opts: {
   // Finalization starts — mark so late scan completions cannot re-open limbo.
   markCoachPending(timing, "finalization");
   const finalizationStarted = Date.now();
+  const endOptimizer = opts.workPhases?.begin("optimizerMs");
   if (timed.timedOut) deliveryTerminalized = true;
   // Observe-only: copy sequential game-sim wall from scanner (not overlapping prop work).
   if (scan?.failureDiagnostics?.gameSimMs != null) {
@@ -1748,6 +1774,7 @@ async function buildCoachParlayImpl(opts: {
     finalLegCount: picks.length,
   });
 
+  endOptimizer?.();
   markCoachPhase(timing, "finalization", Date.now() - finalizationStarted);
   deliveryTerminalized = true;
   perf.qualifiedCount = picks.length;
@@ -1792,7 +1819,7 @@ function appendResearchDisclaimer(note: string | null | undefined): string {
 
 /** Preparation never extends the foreground deadline or competes with its queue. */
 export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayImpl>[0]): Promise<CoachParlayBuildResult> {
-  opts = { ...opts, askText: resolveCoachFollowupAsk(opts.askText, opts.priorUserTexts) };
+  opts = { ...opts, workPhases: opts.workPhases ?? createCoachWorkPhases(), askText: resolveCoachFollowupAsk(opts.askText, opts.priorUserTexts) };
   const researchUnlocked = opts.researchTesterUnlocked === true;
   return runWithResearchTesterUnlockAsync(researchUnlocked, async () => {
   const release = coachContextWarmer.beginForeground();
@@ -1814,6 +1841,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const heldSpreads = new Map<string, string>();
   const heldTotals = new Map<string, string>();
   const capsHit = new Set<string>();
+  const unboundGames = new Set<string>();
   const gameLineDecisions = new Map<string, string>();
   let moneylinesReached = false;
   let boardCounts: { eligible: number; held: number; capped: number; checked: number } | undefined;
@@ -1849,6 +1877,10 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const withDeliveryNotes = (note: string, returned: number, timedOut = false) => {
     const heldCount = heldSpreads.size + heldTotals.size;
     const propPause = propBoardPauseMessage(propBoardStatus.health);
+    const unboundExample = returned < terminalTarget && unboundGames.size
+      ? `Could not match ${unboundGames.size} games to ESPN. ${[...unboundGames].slice(0, 3).join(", ")}${unboundGames.size > 3 ? ", and others" : ""}.`
+      : "";
+
     if (returned === 0 && timedOut) {
       const progress = gameLineProgress();
       return [
@@ -1861,11 +1893,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
           `Moneylines ${moneylinesReached ? "reached" : "not reached"}.`,
           progress.rejected ? `First rejection for ${progress.rejected} of ${progress.evaluated} evaluated sides: ${progress.firstRejections.join(", ")}.` : "",
         ].filter(Boolean).join(" "),
+        unboundExample,
         propPause ? "Try again after player props return." : "Try again with a sport or market specified.",
       ].join("\n");
     }
     return [
       note,
+      unboundExample,
       propPause && returned === 0 ? "Try again after player props return." : "",
       returned < terminalTarget && heldCount > 0
         ? "Spreads or totals were held out pending calibration, reducing the pool for this ticket."
@@ -1898,7 +1932,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`);
     return false;
   })),
-  }).picks.map(capCoachMoneylineGrade);
+  }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));
   const requestStartedAtMs = opts.requestStartedAtMs ?? Date.now();
   const budgetMs = coachTotalRequestBudgetMs(terminalTarget);
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `greenfield-${requestStartedAtMs}` };
@@ -1908,7 +1942,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     { board: null, state: "not_loaded" };
   const logTiming = (timing: CoachRequestTiming | undefined, returnedLegs: number, perf?: CoachParlayBuildResult["perf"]) => {
     void recordCoachTimingBoard(opts.reliabilityRequestId!, {
-      ...timing, gameLineProgress: gameLineProgress(), scoredGameLines: gameLineProgress().scored, moneylinesReached, gameSimMs: perf?.gameSimMs, propSimMs: perf?.propSimMs,
+      ...timing, ...opts.workPhases?.snapshot(), gameLineProgress: gameLineProgress(), scoredGameLines: gameLineProgress().scored, moneylinesReached, gameSimMs: perf?.gameSimMs, propSimMs: perf?.propSimMs,
       propBoard: propBoardStatus.health,
       requestedLegs: terminalTarget, returnedLegs, updateId: resolveCoachClientUpdateId(),
     }, capture.board, capture.state);
@@ -1950,8 +1984,14 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         ...opts, signal, requestStartedAtMs, propAudit: audit, slateReuse, onCheckLine: recordCheckLine, onGameLineEvaluated: recordGameLine,
         onGameLineBoard: recordGameLineBoard,
         onGameLinesChecked: count => { if (!closed && boardCounts) boardCounts.checked += count; },
-        onTimingState: timing => { observedTiming = timing; },
+        onTimingState: timing => {
+          observedTiming = timing;
+          opts.onTimingState?.(timing);
+        },
         onPropBoardHealth: health => { propBoardStatus.health = health; },
+        onUnboundGames: names => {
+          if (!closed) for (const name of names) unboundGames.add(name);
+        },
         onBoardSnapshot: (board, complete) => {
           if (!closed) { capture.board = board; capture.state = complete ? "loaded" : "partial"; }
         },
@@ -1976,19 +2016,22 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     const buffered = result.timedOut ? safePicks(lastQualified) : [];
     const picks = buffered.length > scopedPicks.length && satisfiesExplicitGamePropMix(opts.askText, buffered)
       ? buffered : mixUnavailable ? [] : scopedPicks;
-    if (terminalTarget >= 15 || result.timedOut) logTiming(result.timing, picks.length, result.perf);
     reportCandidateTerminal(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed");
     audit.finish(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed", report => { void persistCoachPropAudit(report); });
     const note = result.timedOut && picks.length < terminalTarget
       ? coachTimeBudgetNote(picks.length, terminalTarget)
       : mixUnavailable ? `${result.timedOut ? "Scoring reached its time limit before the scan finished. " : ""}The requested game-line/player-prop mix did not produce qualifying picks from both categories. No mixed ticket was built.` : picks.length < result.picks.length ? `Returned ${picks.length} of ${Math.max(1, Math.min(opts.requestedLegs || 6, 15))} requested picks. Some candidates did not pass final delivery checks, so I left them out.` : result.note;
-    return {
+    const endResponse = opts.workPhases?.begin("responseMs");
+    const response = {
       ...result,
       picks,
       deliveryStatus: deliveryStatus(),
       heldLines: { spreads: [...heldSpreads.values()], totals: [...heldTotals.values()] },
       note: withDeliveryNotes(researchUnlocked ? appendResearchDisclaimer(note) : note, picks.length, result.timedOut),
     };
+    endResponse?.();
+    logTiming(result.timing, picks.length, result.perf);
+    return response;
   } catch (e) {
     closed = true;
     if (e instanceof CoachWorkTimeout) {
@@ -1997,19 +2040,11 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       timing.timedOut = true;
       timing.timeoutReason = "absolute_budget";
       finalizeCoachRequestTiming(timing);
-      logTiming(timing, picks.length);
       reportCandidateTerminal(picks, "timed_out");
       audit.finish(picks, "timed_out", report => { void persistCoachPropAudit(report); });
-      reportCoachScanReliability({
-        requestId: opts.reliabilityRequestId || `greenfield-${requestStartedAtMs}`,
-        sportCategory: classifySportCategoryFromAsk(opts.askText ?? ""),
-        requestedLegCount: terminalTarget, returnedLegCount: picks.length,
-        picks, timedOut: true, deliveryCommitted: false,
-        durationMs: timing.totalMs, timeoutReason: "absolute_budget",
-        rootCause: "absolute_budget", realOddsAvailable: picks.length ? true : null,
-      });
       const timeoutNote = picks.length < terminalTarget ? coachTimeBudgetNote(picks.length, terminalTarget) : "";
-      return {
+      const endResponse = opts.workPhases?.begin("responseMs");
+      const response = {
         picks,
         deliveryStatus: deliveryStatus(),
         heldLines: { spreads: [...heldSpreads.values()], totals: [...heldTotals.values()] },
@@ -2020,6 +2055,18 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         timing,
         reliabilityRequestId: opts.reliabilityRequestId,
       };
+      endResponse?.();
+      logTiming(timing, picks.length);
+      reportCoachScanReliability({
+        requestId: opts.reliabilityRequestId || `greenfield-${requestStartedAtMs}`,
+        sportCategory: classifySportCategoryFromAsk(opts.askText ?? ""),
+        requestedLegCount: terminalTarget, returnedLegCount: picks.length,
+        picks, timedOut: true, deliveryCommitted: false,
+        ...opts.workPhases?.snapshot(),
+        durationMs: timing.totalMs, timeoutReason: "absolute_budget",
+        rootCause: "absolute_budget", realOddsAvailable: picks.length ? true : null,
+      });
+      return response;
     }
     reportCandidateTerminal([], opts.signal.aborted ? "cancelled" : "error");
     audit.finish([], opts.signal.aborted ? "cancelled" : "error", report => { void persistCoachPropAudit(report); });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { capCoachMoneylineGrade, coachLineHoldReason, coachTimeBudgetNote } from "./coachSpreadPolicy.ts";
+import { capCoachMoneylineGrade, capCoachPropGrade, coachLineHoldReason, coachTimeBudgetNote } from "./coachSpreadPolicy.ts";
 import { applyDeliveryGroundingGate } from "./coachDeliveryGrounding.ts";
 import { capGradeForConfidence } from "./finalAiScore.ts";
 
@@ -84,4 +84,19 @@ test("uncalibrated moneyline scores are capped at B without raising a lower grad
   assert.equal(capCoachMoneylineGrade(pick).finalAiScore?.grade, "B");
   const lower = { market: "Moneyline", finalAiScore: { grade: "C+" } } as Parameters<typeof capCoachMoneylineGrade>[0];
   assert.equal(capCoachMoneylineGrade(lower).finalAiScore?.grade, "C+");
+});
+
+test("the -215 alternate with 9.5 points of edge and one missing signal gets B-", () => {
+  const before = {
+    pick: "Over 3.5", game: "Away @ Home", market: "Points", isProp: true, odds: -215,
+    finalAiScore: {
+      grade: "B", edgePct: 9.5, simHit: 0.78, rubric: { grade: "B" },
+      propHolistic: { grade: "B", missingCount: 1 },
+    },
+  } as Parameters<typeof capCoachPropGrade>[0];
+  const after = capCoachPropGrade(before);
+  assert.equal(after.finalAiScore?.grade, "B-");
+  assert.equal(after.finalAiScore?.propHolistic?.grade, "B-");
+  assert.equal(after.finalAiScore?.simHit, 0.78);
+  assert.match(after.coachPropGradeCaution ?? "", /1 grading signal missing.*short price/);
 });

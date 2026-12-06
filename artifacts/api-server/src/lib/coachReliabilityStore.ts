@@ -62,6 +62,11 @@ export type RecordCoachEventInput = {
   qualificationMs?: number | null;
   scanMs?: number | null;
   finalizationMs?: number | null;
+  oddsFetchMs?: number | null;
+  simulationMs?: number | null;
+  scoringMs?: number | null;
+  optimizerMs?: number | null;
+  responseMs?: number | null;
   totalMs?: number | null;
   lastCompletedPhase?: string | null;
   pendingOperation?: string | null;
@@ -132,6 +137,11 @@ function buildMeta(input: RecordCoachEventInput): CoachReliabilityMeta {
     qualificationMs:
       typeof input.qualificationMs === "number" ? input.qualificationMs : null,
     scanMs: typeof input.scanMs === "number" ? input.scanMs : null,
+    oddsFetchMs: typeof input.oddsFetchMs === "number" ? input.oddsFetchMs : null,
+    simulationMs: typeof input.simulationMs === "number" ? input.simulationMs : null,
+    scoringMs: typeof input.scoringMs === "number" ? input.scoringMs : null,
+    optimizerMs: typeof input.optimizerMs === "number" ? input.optimizerMs : null,
+    responseMs: typeof input.responseMs === "number" ? input.responseMs : null,
     finalizationMs:
       typeof input.finalizationMs === "number" ? input.finalizationMs : null,
     totalMs: typeof input.totalMs === "number" ? input.totalMs : null,
@@ -209,6 +219,11 @@ async function sendCoachAlertIfAllowed(opts: {
       enrichmentMs: opts.meta.enrichmentMs,
       propSimMs: opts.meta.propSimMs,
       scanMs: opts.meta.scanMs,
+      oddsFetchMs: opts.meta.oddsFetchMs,
+      simulationMs: opts.meta.simulationMs,
+      scoringMs: opts.meta.scoringMs,
+      optimizerMs: opts.meta.optimizerMs,
+      responseMs: opts.meta.responseMs,
       gameSimMs: opts.meta.gameSimMs,
       qualificationMs: opts.meta.qualificationMs,
       finalizationMs: opts.meta.finalizationMs,

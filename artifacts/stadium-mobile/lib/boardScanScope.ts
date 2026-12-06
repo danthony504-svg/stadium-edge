@@ -2,16 +2,9 @@
 // candidates and strand Coach on "finishing your ticket" forever.
 // Does not change qualification thresholds — only how many rows reach deep sim.
 
-export const BOARD_PROP_SIM_CAP_MIN = 500;
-export const BOARD_PROP_SIM_CAP_MAX = 1000;
-
-/** Max prop rows to deep-simulate after prescore ranking (quality gates unchanged). */
+/** Maximum shortlisted quote sides eligible for full simulation. */
 export function boardScanMaxPropsToSim(targetLegs: number, poolSize: number): number {
-  const deepAsk = targetLegs >= 15;
-  const floor = deepAsk ? 700 : BOARD_PROP_SIM_CAP_MIN;
-  const scaled = Math.max(targetLegs * (deepAsk ? 45 : 35), floor);
-  const cap = Math.min(scaled, BOARD_PROP_SIM_CAP_MAX);
-  return Math.min(poolSize, cap);
+  return Math.min(poolSize, Math.max(100, Math.min(200, targetLegs * 15)));
 }
 
 /** Per-batch deep prop-sim wall timeout (ms).
