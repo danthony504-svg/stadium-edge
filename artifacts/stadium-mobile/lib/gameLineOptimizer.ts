@@ -217,6 +217,7 @@ function candidatesForPick(
 function entryToPick(entry: RealOddsEntry, template?: ParsedPick): ParsedPick {
   return {
     game: entry.game,
+    eventId: entry.eventId ?? template?.eventId,
     market: entry.market,
     pick: entry.pick,
     odds: entry.odds,
@@ -673,9 +674,10 @@ export function buildGameLineOptimizerNote(
     if (bucket && seenBuckets.has(bucket)) continue;
     if (bucket) seenBuckets.add(bucket);
 
-    const evalLines = evalLinesForGame(pick.game, opts.evalLinesByGame);
-    const sim = lookupGameSim(pick.game, simByGame) ?? simForGame(pick.game, simByGame);
-    let match = resolveOddsRowForNote(pick, evalLines, opts.realOdds);
+    const eventKey = pick.eventId ? `${pick.sport}:${pick.eventId}` : null;
+    const evalLines = eventKey ? opts.evalLinesByGame.get(eventKey) ?? [] : evalLinesForGame(pick.game, opts.evalLinesByGame);
+    const sim = eventKey ? simByGame.get(eventKey) : lookupGameSim(pick.game, simByGame) ?? simForGame(pick.game, simByGame);
+    let match = resolveOddsRowForNote(pick, evalLines, eventKey ? [] : opts.realOdds);
     if (!match && pick.odds != null) {
       match = {
         sport: pick.sport ?? "mlb",
@@ -748,24 +750,25 @@ export function backfillGameLinesFromEvalScores(
 
   const lineMap = new Map<string, RealOddsEntry>();
   for (const lines of evalLinesByGame.values()) {
-    for (const e of lines) lineMap.set(oddsEntryKey(e), e);
+    for (const e of lines) lineMap.set(JSON.stringify([e.eventId, oddsEntryKey(e)]), e);
   }
 
   const ranked: EvaluatedGameLine[] = [];
   const byGame = new Map<string, RealOddsEntry[]>();
   for (const e of lineMap.values()) {
-    const arr = byGame.get(e.game) ?? [];
+    const key = e.eventId ? `${e.sport}:${e.eventId}` : e.game;
+    const arr = byGame.get(key) ?? [];
     arr.push(e);
-    byGame.set(e.game, arr);
+    byGame.set(key, arr);
   }
   for (const [game, lines] of byGame) {
-    const sim = simForGame(game, simByGame);
+    const sim = lines[0]?.eventId ? simByGame.get(game) : simForGame(game, simByGame);
     const evalLines = sim ? filterEvalLinesForProjectedMargin(lines, sim) : lines;
     ranked.push(
       ...evaluateGameLines({
         lines: evalLines,
         gameSim: sim,
-        realOdds: mergeOddsEntries(opts.realOdds, evalLines),
+        realOdds: lines[0]?.eventId ? evalLines : mergeOddsEntries(opts.realOdds, evalLines),
         matchupHistory: opts.matchupHistory,
         matchupInjuries: opts.matchupInjuries,
       }),

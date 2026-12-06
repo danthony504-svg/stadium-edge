@@ -269,7 +269,10 @@ export async function fetchSlateGameSimulationsWithStatus(
       return;
     }
     const sport = lines[0]?.sport;
-    const ids = resolveTeamIds(gameLabel, sport, teamIdsByGame);
+    const eventLine = lines[0]!;
+    const ids = eventLine.eventId
+      ? teamIdsByGame.get(gameLabel) ?? nameOnlyIdsFromGameLabel(eventLine.game, sport)
+      : resolveTeamIds(gameLabel, sport, teamIdsByGame);
     if (!ids) {
       unresolved.push(gameLabel);
       statuses.push({
@@ -316,6 +319,8 @@ export async function fetchSlateGameSimulationsWithStatus(
         coverQueries.some(q => q.period != null && q.period !== "fg");
       const simOpts = {
         sport: ids.sport || sport || "mlb",
+        eventId: eventLine.espnEventId,
+        startsAt: eventLine.espnStartsAt ?? eventLine.startsAt,
         homeTeamId: ids.homeTeamId || undefined,
         awayTeamId: ids.awayTeamId || undefined,
         homeTeam: ids.homeTeam,
@@ -328,6 +333,8 @@ export async function fetchSlateGameSimulationsWithStatus(
       // against the same statistical draw when material sim inputs match.
       const simFp = fingerprintCoachGameSim({
         sport: String(simOpts.sport),
+        eventId: simOpts.eventId ?? eventLine.eventId ?? undefined,
+        startsAt: simOpts.startsAt,
         homeTeamId: simOpts.homeTeamId,
         awayTeamId: simOpts.awayTeamId,
         homeTeam: simOpts.homeTeam,

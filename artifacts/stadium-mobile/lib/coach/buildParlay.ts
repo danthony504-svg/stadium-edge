@@ -1223,9 +1223,14 @@ async function buildCoachParlayImpl(opts: {
     // Delivery grounding — remove proven player/team/game mismatches; refill
     // only from qualified leftovers. Unknown identity stays on the ticket.
     // Props-only has no leftover pool → strip + honest shortfall (no refill).
+    const rejectedAtDelivery = new Set<string>();
     const deliveryGrounding = applyDeliveryGroundingGate({
       picks,
       qualifiedCandidates: [],
+      onRejected: (pick, reason) => {
+        rejectedAtDelivery.add(reason);
+        opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
+      },
       target,
       legsPerGameCap: terminalSeatCaps?.maxGameEventLines ?? legsPerGameCap,
       maxPropsPerGameCap: terminalSeatCaps?.maxProps,
@@ -1272,9 +1277,15 @@ async function buildCoachParlayImpl(opts: {
                 : undefined,
           })
         : "";
+    const deliveryReasons = [
+      rejectedAtDelivery.has("same_game_prop_cap") ? "the per-game prop limit was reached" : null,
+      rejectedAtDelivery.has("same_player_exposure") ? "some candidates repeated a player" : null,
+      rejectedAtDelivery.has("duplicate_market_ladder") ? "some candidates were alternate lines for the same selection" : null,
+      rejectedAtDelivery.has("player_game_grounding") ? "some candidates could not be verified against the matchup" : null,
+    ].filter(Boolean);
     const body =
       picks.length < built.picks.length
-        ? `Returned ${picks.length} of ${target} requested player props after final player, event and exposure checks. Some qualified candidates could not be seated together; no filler was added.`
+        ? `Returned ${picks.length} of ${target} requested player props. ${deliveryReasons.length ? `Final checks found ${deliveryReasons.join(", and ")}.` : "Some candidates did not pass final delivery checks."}`
         : failDiagTerminalBody ||
       recoveredNote ||
       built.note.trim() ||
@@ -2102,9 +2113,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       : (mixUnavailable ? [] : scopedPicks);
     reportCandidateTerminal(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed");
     audit.finish(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed", report => { void persistCoachPropAudit(report); });
+    const deliveryReason = expiredQuotes
+      ? "Some candidates had stale odds or lacked a verified quote timestamp."
+      : "Some candidates did not pass final delivery checks.";
     const note = result.timedOut && picks.length < terminalTarget
       ? coachTimeBudgetNote(picks.length, terminalTarget)
-      : mixUnavailable ? `${result.timedOut ? "Scoring reached its time limit before the scan finished. " : ""}The requested game-line/player-prop mix did not produce qualifying picks from both categories. No mixed ticket was built.` : picks.length < result.picks.length ? `Returned ${picks.length} of ${Math.max(1, Math.min(opts.requestedLegs || 6, 15))} requested picks. Some candidates did not pass final delivery checks, so I left them out.` : result.note;
+      : mixUnavailable ? `${result.timedOut ? "Scoring reached its time limit before the scan finished. " : ""}The requested game-line/player-prop mix did not produce qualifying picks from both categories. No mixed ticket was built.` : picks.length < result.picks.length ? `Returned ${picks.length} of ${Math.max(1, Math.min(opts.requestedLegs || 6, 15))} requested picks. ${deliveryReason}` : result.note;
     const endResponse = opts.workPhases?.begin("responseMs");
     const response = {
       ...result,

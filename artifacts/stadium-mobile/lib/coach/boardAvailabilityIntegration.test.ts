@@ -1,3 +1,4 @@
+import { clearCoachContextCache } from "../coachContextCache.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCoachParlay, loadScanInputs } from "./buildParlay.ts";
@@ -106,5 +107,51 @@ for (const failed of [false, true]) {
       assert.match(result.note, failed ? /could not be loaded/ : /already started/);
       assert.equal(simulations, 0);
     } finally { globalThis.fetch = previous; }
+  });
+}
+
+for (const reverse of [false, true]) {
+  test(`full NBA builder sends both same-team meetings to simulation (${reverse ? "reversed" : "forward"})`, async () => {
+    const previous = globalThis.fetch;
+    const now = Date.now();
+    const homeTeam = "Houston Rockets";
+    const awayTeam = "Phoenix Suns";
+    const events = [1, 3].map((hours, index) => ({
+      id: String(990100 + index + (reverse ? 10 : 0)), sport: "nba", homeTeam, awayTeam,
+      name: `${awayTeam} at ${homeTeam}`, shortName: "PHX @ HOU",
+      homeTeamId: "10", awayTeamId: "21", state: "pre", status: "pre",
+      startsAt: new Date(now + hours * 3600000).toISOString(),
+    }));
+    if (reverse) events.reverse();
+    clearCoachContextCache();
+    const calls: Array<{ eventId?: string; startsAt?: string }> = [];
+    globalThis.fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/sports/games")) return Response.json(events);
+      if (path.endsWith("/sports/odds")) return Response.json(events.map((event) => ({
+        ...event, id: `odds-${event.id}`, commenceTime: event.startsAt,
+        markets: [{ key: "h2h", outcomes: [homeTeam, awayTeam].map(name => ({
+          name, price: -110, sourceUpdatedAt: new Date(now).toISOString(),
+        })) }],
+      })));
+      if (path.endsWith("/sports/live-odds")) return Response.json({ games: [], odds: [] });
+      if (path.endsWith("/sports/props")) return Response.json({ props: [] });
+      if (path.endsWith("/sports/simulate/game-outcome")) {
+        const { eventId, startsAt } = JSON.parse(String(init?.body));
+        calls.push({ eventId, startsAt });
+        return Response.json(null);
+      }
+      return Response.json([]);
+    };
+    try {
+      const result = await buildCoachParlay({
+        requestedLegs: 2, askText: "2 leg NBA game lines only", signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(result.timedOut, false);
+      assert.deepEqual(calls.sort((a, b) => String(a.eventId).localeCompare(String(b.eventId))),
+        events.map(({ id, startsAt }) => ({ eventId: id, startsAt })).sort((a, b) => a.eventId.localeCompare(b.eventId)));
+    } finally {
+      globalThis.fetch = previous;
+    }
   });
 }

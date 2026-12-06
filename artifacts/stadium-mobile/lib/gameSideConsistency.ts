@@ -91,15 +91,15 @@ function leanSideForGame(
 
 /** Group ML/spread legs by matchup — pick and sim labels may differ by nickname. */
 function groupMlSpreadLegsByGame(picks: ParsedPick[]): Map<string, ParsedPick[]> {
-  const groups: { game: string; legs: ParsedPick[] }[] = [];
+  const byGame = new Map<string, ParsedPick[]>();
   for (const p of picks) {
     if (!isMlOrSpreadPick(p)) continue;
-    const existing = groups.find((g) => gameLabelsMatch(g.game, p.game));
-    if (existing) existing.legs.push(p);
-    else groups.push({ game: p.game, legs: [p] });
+    const key = p.eventId ? `${p.sport}:${p.eventId}`
+      : [...byGame].find(([label, legs]) => !legs[0]?.eventId && gameLabelsMatch(label, p.game))?.[0] ?? p.game;
+    const group = byGame.get(key) ?? [];
+    group.push(p);
+    byGame.set(key, group);
   }
-  const byGame = new Map<string, ParsedPick[]>();
-  for (const { game, legs } of groups) byGame.set(game, legs);
   return byGame;
 }
 
@@ -145,17 +145,18 @@ export function enforceConsistentGameSides(
 ): GameSideConsistencyResult {
   const byGame = groupMlSpreadLegsByGame(picks);
 
-  const dropKeys = new Set<string>();
+  const dropKeys = new Set<ParsedPick>();
   let dropped = 0;
 
-  for (const [game, legs] of byGame) {
+  for (const [key, legs] of byGame) {
+    const game = legs[0]!.game;
     const { away, home } = splitLabel(game);
     const sides = new Set(
       legs.map((l) => pickTeamSide(l, away, home)).filter((s): s is "home" | "away" => !!s),
     );
     if (sides.size <= 1) continue;
 
-    const sim = lookupGameSim(game, opts.simByGame);
+    const sim = legs[0]?.eventId ? opts.simByGame?.get(key) : lookupGameSim(game, opts.simByGame);
     let keep: "home" | "away" | null = simFavoredTeamSide(sim);
     if (!keep) keep = leanSideForGame(game, away, home, opts.matchupHistory);
     if (!keep) {
@@ -167,16 +168,14 @@ export function enforceConsistentGameSides(
     for (const leg of legs) {
       const side = pickTeamSide(leg, away, home);
       if (side && side !== keep) {
-        const k = `${leg.game}|${leg.market}|${leg.pick}`.toLowerCase();
-        dropKeys.add(k);
+        dropKeys.add(leg);
       }
     }
   }
 
   const kept: ParsedPick[] = [];
   for (const p of picks) {
-    const k = `${p.game}|${p.market}|${p.pick}`.toLowerCase();
-    if (dropKeys.has(k)) {
+    if (dropKeys.has(p)) {
       dropped += 1;
       continue;
     }
