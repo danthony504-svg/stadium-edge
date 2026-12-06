@@ -15,6 +15,7 @@ const seedMarkets: ReadonlyArray<readonly [string, string]> = [
   ["soccer_uefa_champs_league", "h2h,spreads,totals"],
   ["mma_mixed_martial_arts", "h2h,totals"],
 ];
+const fallbackMarkets = new Set(seedMarkets.map(([key]) => key));
 let startup: Promise<void> | undefined;
 const fill = createSingleFlight();
 
@@ -63,7 +64,7 @@ export async function recoverBulkOdds<T>(key: string, markets: string, allowProv
   if (cached !== undefined) return cached;
   logger.warn({ sportKey: key }, "bulk odds cache miss");
   reportOddsOperationalAlert("bulk-odds-cache-miss", `Stadium Edge bulk odds cache miss (${key}).`);
-  if (!allowProvider) throw new Error("Bulk odds missing");
+  if (!allowProvider || !fallbackMarkets.has(key)) throw new Error("Bulk odds missing");
   return fill(bulkOddsCacheKey(key), async () => {
     const ready = await cacheGet<T[]>(bulkOddsCacheKey(key));
     if (ready !== undefined) return ready;

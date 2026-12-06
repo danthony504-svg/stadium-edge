@@ -102,7 +102,10 @@ Give scheduled refreshes a separate 45,000-credit daily reservation ceiling
 as interim coverage for the heavy-day planning estimate. Bulk cache misses
 may recover with one call per route request, two across routes per minute,
 a 2.5-second provider deadline, and a separate 60-credit daily ceiling.
-The process shares in-flight requests for the same cache key. Configure Redis
-before using multiple API instances to share limits and cache entries.
+Fallback calls are limited to the seeded leagues. The process shares in-flight
+requests for the same cache key. The single-instance memory store isolates
+bulk odds (128 entries, 12 MiB serialized) and event odds (384 entries,
+24 MiB serialized) from context-cache eviction. Configure Redis before using
+multiple API instances to share limits and cache entries.
 Cache misses and budget blocks use the existing odds-credit alert destination
 with a 15-minute cooldown per alert kind.

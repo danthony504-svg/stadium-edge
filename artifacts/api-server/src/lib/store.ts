@@ -57,6 +57,33 @@ export function redisEnabled(): boolean {
 type CacheEntry = { value: unknown; expiresAt: number };
 const CACHE_MAX = 200;
 const memCache = new Map<string, CacheEntry>();
+type OddsMemoryCache = {
+  entries: Map<string, CacheEntry & { size: number }>;
+  bytes: number;
+  maxBytes: number;
+  maxEntries: number;
+};
+const bulkOddsMemory: OddsMemoryCache = {
+  entries: new Map(), bytes: 0, maxBytes: 12 * 1024 * 1024, maxEntries: 128,
+};
+const eventOddsMemory: OddsMemoryCache = {
+  entries: new Map(), bytes: 0, maxBytes: 24 * 1024 * 1024, maxEntries: 384,
+};
+const retainedOddsPrefix = "coach:odds-retained:";
+
+function oddsMemoryCache(key: string): OddsMemoryCache | undefined {
+  const source = key.startsWith(retainedOddsPrefix) ? key.slice(retainedOddsPrefix.length) : key;
+  if (/^odds:[^:]+:us:v4$/.test(source)) return bulkOddsMemory;
+  if (/^(odds:[^:]+:us:alt:|props(?:-[^:]+)?:production:)/.test(source)) return eventOddsMemory;
+  return undefined;
+}
+
+function removeOddsMemoryEntry(cache: OddsMemoryCache, key: string): void {
+  const entry = cache.entries.get(key);
+  if (!entry) return;
+  cache.bytes -= entry.size;
+  cache.entries.delete(key);
+}
 
 export async function cacheGet<T>(key: string): Promise<T | undefined> {
   const r = getRedis();
@@ -74,13 +101,22 @@ export async function cacheGet<T>(key: string): Promise<T | undefined> {
     }
   }
   const now = Date.now();
-  const hit = memCache.get(key);
+  const oddsCache = oddsMemoryCache(key);
+  const entries = oddsCache?.entries ?? memCache;
+  const hit = entries.get(key);
   if (hit && hit.expiresAt > now) {
     // refresh LRU ordering
-    memCache.delete(key);
-    memCache.set(key, hit);
+    if (oddsCache) {
+      const entry = oddsCache.entries.get(key)!;
+      oddsCache.entries.delete(key);
+      oddsCache.entries.set(key, entry);
+    } else {
+      memCache.delete(key);
+      memCache.set(key, hit);
+    }
     return hit.value as T;
   }
+  if (oddsCache) removeOddsMemoryEntry(oddsCache, key);
   return undefined;
 }
 
@@ -103,7 +139,21 @@ export async function cacheSet<T>(
       // fall through to the in-memory path (degraded, per-instance)
     }
   }
-  if (memCache.size >= CACHE_MAX) {
+  const oddsCache = oddsMemoryCache(key);
+  if (oddsCache) {
+    const size = Buffer.byteLength(JSON.stringify(value));
+    if (size > oddsCache.maxBytes) return;
+    removeOddsMemoryEntry(oddsCache, key);
+    while (oddsCache.bytes + size > oddsCache.maxBytes || oddsCache.entries.size >= oddsCache.maxEntries) {
+      const oldest = oddsCache.entries.keys().next().value;
+      if (oldest === undefined) break;
+      removeOddsMemoryEntry(oddsCache, oldest);
+    }
+    oddsCache.bytes += size;
+    oddsCache.entries.set(key, { value, expiresAt: Date.now() + ttlMs, size });
+    return;
+  }
+  if (!memCache.has(key) && memCache.size >= CACHE_MAX) {
     const oldest = memCache.keys().next().value;
     if (oldest !== undefined) memCache.delete(oldest);
   }

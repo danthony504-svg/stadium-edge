@@ -3,8 +3,24 @@ import { once } from "node:events";
 import test from "node:test";
 import express from "express";
 import oddsRouter from "../src/routes/odds.js";
-import { cacheSet } from "../src/lib/store.js";
+import { cacheGet, cacheSet } from "../src/lib/store.js";
 import { logger } from "../src/lib/logger.js";
+
+test("context and per-event odds churn cannot evict the seeded bulk board", async () => {
+  const key = "odds:fixture_bulk:us:v4";
+  const retained = `coach:odds-retained:${key}`;
+  const board = [{ id: "seeded" }];
+  await cacheSet(key, board, 60_000);
+  await cacheSet(retained, board, 60_000);
+  for (let i = 0; i < 410; i++) {
+    await cacheSet(`fixture-context:${i}`, { i }, 60_000);
+    await cacheSet(`props:production:basketball_nba:${i}`, { i }, 60_000);
+  }
+  assert.deepEqual(await cacheGet(key), board);
+  assert.deepEqual(await cacheGet(retained), board);
+  assert.equal(await cacheGet("fixture-context:0"), undefined);
+  assert.equal(await cacheGet("props:production:basketball_nba:0"), undefined);
+});
 
 test("old and traced Coach requests read the same shared odds without reaching the provider", async t => {
   const priorKey = process.env.ODDS_API_KEY;

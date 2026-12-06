@@ -117,7 +117,8 @@ async (req, res): Promise<void> => {
               return await readCoachOddsCache<RawOddsGame[]>(cacheKey);
             } catch {
               try {
-                return await recoverBulkOdds<RawOddsGame>(key, bulkMarkets, keyIndex === 0);
+                const providerIndex = sportId === "soccer" ? oddsKeys.indexOf("soccer_uefa_champs_league") : 0;
+                return await recoverBulkOdds<RawOddsGame>(key, bulkMarkets, keyIndex === providerIndex);
               } catch (err) {
                 if (!coachCacheOnly) throw err;
                 return await readCoachOddsCache<RawOddsGame[]>(cacheKey, undefined, true);
