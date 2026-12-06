@@ -2,8 +2,8 @@ import { pool } from "@workspace/db";
 import { logger } from "./logger.js";
 
 const prefix = "ops:odds-daily:";
-type Counter = "cacheMisses" | "budgetBlocks" | "groundingFailures";
-const counters: Counter[] = ["cacheMisses", "budgetBlocks", "groundingFailures"];
+type Counter = "cacheLookups" | "cacheMisses" | "budgetBlocks" | "groundingFailures";
+const counters: Counter[] = ["cacheLookups", "cacheMisses", "budgetBlocks", "groundingFailures"];
 const utcDay = (date: Date) => date.toISOString().slice(0, 10);
 
 export function countOddsOperationalEvent(counter: Counter, now = new Date()): void {
