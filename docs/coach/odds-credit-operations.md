@@ -91,3 +91,18 @@ Before publishing the recovery OTA, verify ESPN-event-keyed precompute,
 old and new app/backend compatibility, a full-builder rematch, and the
 rendered card on an installed iPhone. The recovery budgets are 90 seconds
 for 4–7 legs, 110 seconds for 8–9, and 120 seconds for 10–15.
+
+### Cold odds recovery
+
+Enable `ODDS_CACHE_BOOTSTRAP=1` on the production API to seed bulk odds once
+per startup, with seven single-region requests and at most 20 reserved credits
+per UTC day. This seed covers bulk game lines for NBA, NFL, NHL, NCAAB, NCAAF,
+Champions League and UFC. It does not request props or alternate markets.
+Give scheduled refreshes a separate 45,000-credit daily reservation ceiling
+as interim coverage for the heavy-day planning estimate. Bulk cache misses
+may recover with one call per route request, two across routes per minute,
+a 2.5-second provider deadline, and a separate 60-credit daily ceiling.
+The process shares in-flight requests for the same cache key. Configure Redis
+before using multiple API instances to share limits and cache entries.
+Cache misses and budget blocks use the existing odds-credit alert destination
+with a 15-minute cooldown per alert kind.

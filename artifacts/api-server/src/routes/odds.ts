@@ -1,6 +1,7 @@
 import { oddsRequestTelemetry, withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
 import { readCoachOddsCache, rememberCoachOddsSource, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
 import { oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
+import { bulkOddsCacheKey, fetchBulkOdds, recoverBulkOdds } from "../lib/oddsColdStart.js";
 import { Router, type IRouter } from "express";
 import { GetOddsQueryParams, GetOddsResponse } from "@workspace/api-zod";
 import { ODDS_SPORT_KEYS, resolveOddsKeys, cachedJson, rateLimit } from "../lib/sports";
@@ -106,22 +107,23 @@ async (req, res): Promise<void> => {
     // out the others, so a per-key failure resolves to [] rather than throwing.
     let unavailableCacheKeys = 0;
     const perKey = await Promise.all(
-      oddsKeys.map(async (key) => {
-        const cacheKey = `odds:${key}:${regions}:v4`;
+      oddsKeys.map(async (key, keyIndex) => {
+        const cacheKey = bulkOddsCacheKey(key);
         const ttlMs = 5 * 60_000;
-        const load = async (signal?: AbortSignal) => {
-          const url = `https://api.the-odds-api.com/v4/sports/${key}/odds/?apiKey=${apiKey}&regions=${regions}&markets=${bulkMarkets}&oddsFormat=american`;
-          const r = await oddsProviderFetch(url, signal ? "scheduled_refresh" : caller, { signal });
-          if (!r.ok) throw new Error(`Odds bulk upstream ${r.status}`);
-          return (await r.json()) as RawOddsGame[];
-        };
+        const load = () => fetchBulkOdds<RawOddsGame>(key, bulkMarkets, caller);
         try {
-          if (coachCacheOnly) {
-            return await readCoachOddsCache<RawOddsGame[]>(cacheKey, {
-              load, ttlMs, maxCredits: bulkMarkets.split(",").length,
-            }, true);
+          if (coachCacheOnly || browseCacheOnly) {
+            try {
+              return await readCoachOddsCache<RawOddsGame[]>(cacheKey);
+            } catch {
+              try {
+                return await recoverBulkOdds<RawOddsGame>(key, bulkMarkets, keyIndex === 0);
+              } catch (err) {
+                if (!coachCacheOnly) throw err;
+                return await readCoachOddsCache<RawOddsGame[]>(cacheKey, undefined, true);
+              }
+            }
           }
-          if (browseCacheOnly) return await readCoachOddsCache<RawOddsGame[]>(cacheKey);
           return await cachedJson(cacheKey, ttlMs, () =>
             rememberOddsCacheFill(cacheKey, ttlMs, () => rememberCoachOddsSource(cacheKey, load)));
         } catch {

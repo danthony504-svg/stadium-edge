@@ -46,6 +46,41 @@ test("old and traced Coach requests read the same shared odds without reaching t
   assert.equal(unexpectedFetches, 0);
 });
 
+test("cold legacy Coach and Browse share one bounded bulk request and return posted odds", async t => {
+  const priorKey = process.env.ODDS_API_KEY;
+  process.env.ODDS_API_KEY = "fixture-key";
+  t.after(() => { if (priorKey === undefined) delete process.env.ODDS_API_KEY; else process.env.ODDS_API_KEY = priorKey; });
+  const send = globalThis.fetch;
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async input => {
+    const url = new URL(String(input));
+    calls.push(url.pathname);
+    assert.equal(url.searchParams.get("regions"), "us");
+    assert.equal(url.searchParams.get("markets"), "h2h,spreads,totals");
+    return Response.json([{
+      id: "cold-fixture", sport_key: "icehockey_nhl", home_team: "Home", away_team: "Away",
+      commence_time: new Date(Date.now() + 60_000).toISOString(),
+      bookmakers: [{ key: "book", markets: [{ key: "h2h", outcomes: [{ name: "Home", price: -112 }] }] }],
+    }], { headers: { "x-requests-last": "3" } });
+  });
+  const app = express().use((req, _res, next) => { req.log = logger; next(); }).use(oddsRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const path = `http://127.0.0.1:${address.port}/sports/odds?sport=nhl`;
+  const client = { headers: { "X-Forwarded-For": "192.0.2.15" } };
+  app.set("trust proxy", "loopback");
+  const [legacy, browse] = await Promise.all([send(`${path}&coach=1`, client), send(path, client)]);
+  assert.equal(legacy.status, 200);
+  assert.equal(browse.status, 200);
+  assert.equal((await legacy.json())[0].id, "cold-fixture");
+  assert.equal((await browse.json())[0].id, "cold-fixture");
+  assert.equal((await send(path, client)).status, 200);
+  assert.deepEqual(calls, ["/v4/sports/icehockey_nhl/odds/"]);
+});
+
 test("Browse lists make no provider calls; an open game fetches just its own alternate markets", async t => {
   const priorKey = process.env.ODDS_API_KEY;
   process.env.ODDS_API_KEY = "fixture-key";

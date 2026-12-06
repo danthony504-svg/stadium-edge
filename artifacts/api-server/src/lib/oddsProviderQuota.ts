@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { reserveDailyOddsCredits } from "./store.js";
+import { rateLimitHit, reserveDailyOddsCredits } from "./store.js";
 import { oddsRequestTelemetry } from "./oddsRequestTelemetry.js";
 import { paceOddsProvider, type PaceTiming } from "./oddsProviderPacing.js";
 import { logger } from "./logger.js";
@@ -19,7 +19,7 @@ export class OddsQuotaExhausted extends Error {
 }
 
 export type OddsCaller = "scheduled_refresh" | "coach_build" | "first_basket_collection" |
-  "admin_test" | "live_probe" | "app_browse" | "unattributed";
+  "admin_test" | "live_probe" | "app_browse" | "unattributed" | "odds_cache_bootstrap" | "odds_cache_fallback";
 
 let notifiedPeriod = "";
 const notifiedThresholds = new Set<number>();
@@ -43,6 +43,13 @@ export async function sendOddsCreditAlert(text: string): Promise<boolean> {
   } catch { return false; }
 }
 
+export function reportOddsOperationalAlert(kind: string, message: string): void {
+  void (async () => {
+    if (await rateLimitHit(`odds-ops-alert:${kind}`, 15 * 60_000, 1)) return;
+    if (!await sendOddsCreditAlert(message)) logger.warn({ kind }, "odds operational alert delivery unavailable");
+  })().catch(() => logger.warn({ kind }, "odds operational alert failed"));
+}
+
 export async function oddsProviderFetch(url: string, caller: OddsCaller = "unattributed", init?: RequestInit): Promise<Response> {
   const endpoint = new URL(url);
   const trace = oddsRequestTelemetry();
@@ -59,17 +66,19 @@ async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, 
       (caller !== "live_probe" && caller !== "admin_test"))) {
     return Response.json({ error_code: "ODDS_TEST_KEY_ISOLATION" }, { status: 503 });
   }
+  const fixedCap = caller === "odds_cache_bootstrap" ? 20 : caller === "odds_cache_fallback" ? 60 : undefined;
   const budget = process.env[`ODDS_DAILY_BUDGET_${caller.toUpperCase()}`];
   const key = createHash("sha256").update(endpoint.searchParams.get("apiKey") ?? "").digest("hex");
   const paused = pausedKeys.get(key);
   if (paused && Date.parse(paused) > Date.now()) throw new OddsQuotaExhausted(paused);
-  if (isTestKey || (budget != null && /^\d+$/.test(budget))) {
+  if (isTestKey || fixedCap != null || (budget != null && /^\d+$/.test(budget))) {
     const markets = endpoint.searchParams.get("markets")?.split(",").length ?? 0;
     const regions = endpoint.searchParams.get("regions")?.split(",").length ?? 1;
     const reserved = markets * regions;
-    const cap = budget != null && /^\d+$/.test(budget) ? Number(budget) : 25;
+    const cap = fixedCap ?? (budget != null && /^\d+$/.test(budget) ? Number(budget) : 25);
     if (!await reserveDailyOddsCredits(isTestKey ? "test_key" : caller, reserved, isTestKey ? Math.min(25, cap) : cap, isTestKey)) {
-      logger.warn({ caller, day, reserved }, "odds provider daily budget reached");
+      logger.warn({ ...trace, caller, day, reserved, cap }, "odds provider daily budget reached");
+      if (!isTestKey) reportOddsOperationalAlert(`budget-${caller}`, `Stadium Edge odds daily budget blocked ${caller} (cap ${cap} reserved credits, UTC day ${day}).`);
       return Response.json({ error_code: "LOCAL_DAILY_CREDIT_BUDGET" }, { status: 403 });
     }
   }

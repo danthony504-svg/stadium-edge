@@ -13,6 +13,7 @@ import {
 } from "./lib/ncaabResearchScheduler.js";
 import { logger } from "./lib/logger";
 import { getCronHealth } from "./lib/notifyJobs";
+import { startOddsCacheSeed } from "./lib/oddsColdStart.js";
 
 // On boot, surface the state of the Scheduled Deployment that drives every
 // time-based feature (push triggers + abandoned-Coach-build sweeper). If a
@@ -92,6 +93,7 @@ const server = app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  startOddsCacheSeed();
   void logCronHealthOnBoot();
   queueNcaafResearchValidation();
   queueNcaabResearchValidation();
