@@ -1431,7 +1431,7 @@ function GameDetailBody() {
 
   const oddsQ = useQuery({
     queryKey: ["game-detail-odds", sport],
-    queryFn: ({ signal }) => getOdds(sport, signal),
+    queryFn: ({ signal }) => getOdds(sport, signal, "game"),
     initialData: () => queryClient.getQueryData(["odds", sport]),
     staleTime: 60_000,
     enabled: !!sport,

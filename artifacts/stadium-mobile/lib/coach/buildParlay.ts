@@ -232,6 +232,7 @@ export async function loadScanInputs(
   onPartialBoard?: (board: CoachTimingBoard) => void,
   onPropBoardHealth?: (health: CoachPropBoardHealth) => void,
   workPhases?: CoachWorkPhases,
+  requestId?: string,
 ): Promise<{
   espnGames: EspnGame[];
   oddsGames: OddsGame[];
@@ -272,7 +273,7 @@ export async function loadScanInputs(
     Promise.all(sports.map((s) => getGames(s, signal).catch(() => [] as EspnGame[]))).then((rows) =>
       rows.flat(),
     ),
-    measureOdds(() => Promise.all(sports.map((s) => getCoachOdds(s, signal).catch(() => {
+    measureOdds(() => Promise.all(sports.map((s) => getCoachOdds(s, signal, requestId).catch(() => {
       failedOddsSports++;
       return [] as OddsGame[];
     }))).then(rows => rows.flat())),
@@ -333,7 +334,7 @@ export async function loadScanInputs(
     gameLinesOnly,
     allowNcaafPlayerProps: askAllowsNcaafPlayerProps(askText),
   });
-  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys)).catch(
+  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys, requestId)).catch(
     () => [] as PropPoolEntry[],
   );
   const liveFeed = await liveFeedPromise;
@@ -530,6 +531,7 @@ async function buildCoachParlayImpl(opts: {
       board => opts.onBoardSnapshot?.(board, false),
       opts.onPropBoardHealth,
       opts.workPhases,
+      opts.reliabilityRequestId,
     );
     opts.onBoardSnapshot?.(inputs, !loadArm.signal.aborted);
   } finally {

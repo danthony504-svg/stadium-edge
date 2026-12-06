@@ -75,7 +75,7 @@ type ScanResult = { arbs: ArbOpportunity[]; values: ValueBet[] };
 async function scanArb(sport: string, signal?: AbortSignal): Promise<ScanResult> {
   let odds: Awaited<ReturnType<typeof getOdds>>;
   try {
-    odds = await getOdds(sport, signal);
+    odds = await getOdds(sport, signal, "arbitrage");
   } catch {
     return { arbs: [], values: [] };
   }

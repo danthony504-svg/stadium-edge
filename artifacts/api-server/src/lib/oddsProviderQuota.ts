@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { reserveDailyOddsCredits } from "./store.js";
-import { paceOddsProvider } from "./oddsProviderPacing.js";
+import { oddsRequestTelemetry } from "./oddsRequestTelemetry.js";
+import { paceOddsProvider, type PaceTiming } from "./oddsProviderPacing.js";
 import { logger } from "./logger.js";
 
 export const ODDS_QUOTA_EXHAUSTED = "ODDS_PROVIDER_QUOTA_EXHAUSTED";
@@ -44,10 +45,11 @@ export async function sendOddsCreditAlert(text: string): Promise<boolean> {
 
 export async function oddsProviderFetch(url: string, caller: OddsCaller = "unattributed", init?: RequestInit): Promise<Response> {
   const endpoint = new URL(url);
-  return paceOddsProvider(() => fetchMeteredOdds(url, endpoint, caller, init));
+  const trace = oddsRequestTelemetry();
+  return paceOddsProvider(timing => fetchMeteredOdds(url, endpoint, caller, timing, trace, init), init?.signal);
 }
 
-async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, init?: RequestInit) {
+async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, timing: PaceTiming, trace: ReturnType<typeof oddsRequestTelemetry>, init?: RequestInit) {
   init?.signal?.throwIfAborted();
   const day = new Date().toISOString().slice(0, 10);
   const suppliedKey = endpoint.searchParams.get("apiKey");
@@ -74,15 +76,16 @@ async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, 
   const keyTier = isTestKey ? "test" : "production";
   const timeout = AbortSignal.timeout(12_000);
   const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  const networkStarted = performance.now();
   const response = await fetch(url, { ...init, signal }).catch((error: unknown) => {
-    logger.warn({ caller, keyTier, endpoint: endpoint.pathname, status: null, remaining: null, cost: null }, "odds provider request failed");
+    logger.warn({ ...trace, ...timing, networkMs: performance.now() - networkStarted, caller, keyTier, endpoint: endpoint.pathname, status: null, remaining: null, cost: null }, "odds provider request failed");
     throw error;
   });
   const remaining = headerInteger(response.headers, "x-requests-remaining");
   const cost = headerInteger(response.headers, "x-requests-last");
   const used = headerInteger(response.headers, "x-requests-used");
   const monthly = Number(process.env.ODDS_MONTHLY_CREDIT_LIMIT ?? 0);
-  logger.info({ caller, keyTier, endpoint: endpoint.pathname, status: response.status, remaining, cost, used }, "odds provider usage");
+  logger.info({ ...trace, ...timing, networkMs: performance.now() - networkStarted, caller, keyTier, endpoint: endpoint.pathname, status: response.status, remaining, cost, used }, "odds provider usage");
   if (!isTestKey && monthly > 0 && used != null) {
     const period = day.slice(0, 7);
     if (period !== notifiedPeriod) { notifiedPeriod = period; notifiedThresholds.clear(); }

@@ -1,3 +1,5 @@
+import { withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
+import { CoachOddsCacheMiss, readCoachOddsCache } from "../lib/coachOddsCache.js";
 import { ODDS_QUOTA_EXHAUSTED, OddsQuotaExhausted, oddsDiagnosticCaller, oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
 import { Router, type IRouter } from "express";
 import { ODDS_SPORT_KEYS, ESPN_SPORT_PATHS, cachedJson, rateLimit } from "../lib/sports";
@@ -480,7 +482,7 @@ async function fetchWorldCupRosterMap(team: WcTeamRef): Promise<Map<string, WcRo
   return m;
 }
 
-router.get("/sports/props", async (req, res): Promise<void> => {
+router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<void> => {
   const sport = String(req.query["sport"] || "").toLowerCase();
   const eventId = String(req.query["eventId"] || "");
   // Caller-supplied ESPN ids are advisory until validated against the
@@ -515,7 +517,15 @@ router.get("/sports/props", async (req, res): Promise<void> => {
   const cleanMarket = (key: string) => key.replace(/_alternate$/, "");
   const scopedMarkets = [...new Set(String(req.query["marketKeys"] ?? "")
     .split(",").filter(key => /^[a-z0-9_]{1,64}$/.test(key)).slice(0, 40).map(cleanMarket))].sort();
-  const propCacheTier = scopedMarkets.length ? `${cacheTier}:${scopedMarkets.join(",")}` : cacheTier;
+  const coachCacheOnly = caller === "coach_build";
+  const propCacheTier = !coachCacheOnly && scopedMarkets.length ? `${cacheTier}:${scopedMarkets.join(",")}` : cacheTier;
+  const readPropsCache = <T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> =>
+    coachCacheOnly ? readCoachOddsCache<T>(key) : cachedJson(key, ttlMs, load);
+  const readOptionalPropsCache = <T>(key: string, ttlMs: number, load: () => Promise<T | null>): Promise<T | null> =>
+    readPropsCache(key, ttlMs, load).catch(err => {
+      if (err instanceof CoachOddsCacheMiss) return null;
+      throw err;
+    });
   let identityDiag: PropEventTeamIdentityDiag | null = null;
   if (!sport || !eventId) {
     res.status(400).json({ error: "sport and eventId are required" });
@@ -551,7 +561,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
     // Shared helpers for resolving an Odds API event from a league's free,
     // 5-min-cached events list (0 quota credits).
     const fetchEvents = (key: string) =>
-      cachedJson<OddsEventRow[]>(
+      readPropsCache<OddsEventRow[]>(
         `odds-events:${cacheTier}:${key}`,
         5 * 60 * 1000,
         async () => {
@@ -716,9 +726,9 @@ router.get("/sports/props", async (req, res): Promise<void> => {
 
     const coreMarkets = markets.slice(0, Math.min(coreOnly ? 3 : 4, markets.length));
     const loadBaseOdds = async () => {
-      if (coreOnly) return cachedJson<RawEventOdds>(`props-core3:${propCacheTier}:${oddsKey}:${effectiveEventId}`, 5 * 60_000, () => fetchOdds(coreMarkets));
+      if (coreOnly) return readPropsCache<RawEventOdds>(`props-core3:${propCacheTier}:${oddsKey}:${effectiveEventId}`, 5 * 60_000, () => fetchOdds(coreMarkets));
       try {
-        return await cachedJson<RawEventOdds>(`props:${propCacheTier}:${oddsKey}:${effectiveEventId}`, 5 * 60 * 1000, () =>
+        return await readPropsCache<RawEventOdds>(`props:${propCacheTier}:${oddsKey}:${effectiveEventId}`, 5 * 60 * 1000, () =>
           fetchOdds(markets),
         );
       } catch (err) {
@@ -742,7 +752,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
     const [data, qhData, altData, altExtendedData, extendedMainData, dstData] = await Promise.all([
       loadBaseOdds(),
       !coreOnly && qhMarkets.length
-        ? cachedJson<RawEventOdds | null>(`props-qh:${propCacheTier}:${oddsKey}:${effectiveEventId}:v2`, 5 * 60 * 1000, async () => {
+        ? readOptionalPropsCache<RawEventOdds>(`props-qh:${propCacheTier}:${oddsKey}:${effectiveEventId}:v2`, 5 * 60 * 1000, async () => {
             // Honest fallback: if a quarter/half segment 422s for this sport/event
             // (e.g. game not in-window for QH lines yet) we return null and keep
             // the base props rather than failing the whole request.
@@ -750,7 +760,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
           })
         : Promise.resolve(null),
       !coreOnly && altMarkets.length
-        ? cachedJson<RawEventOdds | null>(`props-alt:${propCacheTier}:${oddsKey}:${effectiveEventId}:v1`, 5 * 60 * 1000, async () => {
+        ? readOptionalPropsCache<RawEventOdds>(`props-alt:${propCacheTier}:${oddsKey}:${effectiveEventId}:v1`, 5 * 60 * 1000, async () => {
             // Same honest fallback as QH: the alternate-ladder batch is all-or-
             // nothing on the Odds API, so a 422 (bad/unsupported key, game not in
             // window) returns null and the base + QH props stand on their own.
@@ -758,7 +768,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
           })
         : Promise.resolve(null),
       !coreOnly && altExtendedMarkets.length
-        ? cachedJson<RawEventOdds | null>(
+        ? readOptionalPropsCache<RawEventOdds>(
             `props-alt-ext:${propCacheTier}:${oddsKey}:${effectiveEventId}:v2`,
             5 * 60 * 1000,
             async () => {
@@ -771,7 +781,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
           )
         : Promise.resolve(null),
       !coreOnly && extendedMainMarkets.length
-        ? cachedJson<RawEventOdds | null>(
+        ? readOptionalPropsCache<RawEventOdds>(
             `props-ext:${propCacheTier}:${oddsKey}:${effectiveEventId}:v1`,
             5 * 60 * 1000,
             async () => {
@@ -784,7 +794,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
           )
         : Promise.resolve(null),
       !coreOnly && dstMarkets.length
-        ? cachedJson<RawEventOdds | null>(
+        ? readOptionalPropsCache<RawEventOdds>(
             `props-dst:${propCacheTier}:${oddsKey}:${effectiveEventId}:v1`,
             5 * 60 * 1000,
             async () => {
@@ -856,6 +866,7 @@ router.get("/sports/props", async (req, res): Promise<void> => {
       if (!src) return;
       for (const book of src.bookmakers ?? []) {
         for (const m of book.markets ?? []) {
+          if (coachCacheOnly && scopedMarkets.length && !scopedMarkets.includes(cleanMarket(m.key))) continue;
           const rawKey = isAlt ? m.key.replace(/_alternate$/, "") : m.key;
           const marketKey = canonicalizePropMarketKey(rawKey);
           for (const o of m.outcomes ?? []) {
@@ -1176,6 +1187,12 @@ router.get("/sports/props", async (req, res): Promise<void> => {
       }),
     );
   } catch (err) {
+    if (err instanceof CoachOddsCacheMiss) {
+      res.json(buildPropsResponsePayload({
+        home: homeName || null, away: awayName || null, props: [], sport, identity: identityDiag,
+      }));
+      return;
+    }
     if (err instanceof OddsQuotaExhausted) {
       res.status(429).json({ code: ODDS_QUOTA_EXHAUSTED, resetAt: err.resetAt });
       return;

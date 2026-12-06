@@ -169,7 +169,7 @@ async function fetchAllProps(
   signal?: AbortSignal,
 ): Promise<GamePropsPage> {
   const [odds, games] = await Promise.all([
-    getOdds(sport, signal),
+    getOdds(sport, signal, "props"),
     propsBrowseDeadline(child => getGames(sport, child), signal, PROPS_OPTIONAL_IDS_BUDGET_MS).catch(() => [] as EspnGame[]),
   ]);
   const idMap = buildIdMap(games);
@@ -615,7 +615,7 @@ function PropsScreen() {
     queryKey: ["browse-odds", sport],
     enabled: isBrowseSport,
     staleTime: 5 * 60_000,
-    queryFn: ({ signal }) => getOdds(sport, signal),
+    queryFn: ({ signal }) => getOdds(sport, signal, "props"),
   });
   const browseGames = useMemo<OddsGame[]>(() => {
     if (!isBrowseSport) return [];
@@ -631,7 +631,7 @@ function PropsScreen() {
     queryKey: ["odds", sport],
     enabled: teamMode || (propsMode === "team" && fetchAllSports),
     staleTime: 60_000,
-    queryFn: ({ signal }) => getOdds(sport, signal),
+    queryFn: ({ signal }) => getOdds(sport, signal, "props"),
   });
   const teamMatchups = useMemo(() => {
     if (!teamMode) return [] as OddsGame[];
@@ -652,7 +652,7 @@ function PropsScreen() {
   const teamSearchOddsQueries = useQueries({
     queries: propsSports.map((s) => ({
       queryKey: ["odds", s.id],
-      queryFn: ({ signal }: { signal?: AbortSignal }) => getOdds(s.id, signal),
+      queryFn: ({ signal }: { signal?: AbortSignal }) => getOdds(s.id, signal, "props"),
       staleTime: 60_000,
       gcTime: 30 * 60_000,
       enabled: propsMode === "team" && fetchAllSports,

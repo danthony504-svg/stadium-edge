@@ -130,7 +130,7 @@ function UpcomingScreenBody() {
   const oddsQ = useQuery({
     queryKey: ["odds", sportId],
     queryFn: async ({ signal }) => {
-      const rows = await getOdds(sportId, signal);
+      const rows = await getOdds(sportId, signal, "upcoming");
       return { gen: 0, league: sportId, rows } satisfies SportFeedPayload<OddsGame>;
     },
     initialData: () => queryClient.getQueryData<SportFeedPayload<OddsGame>>(["odds", sportId]),

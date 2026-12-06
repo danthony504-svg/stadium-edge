@@ -168,6 +168,7 @@ router.post(
           requestId: event.requestId ?? null,
           eventType: event.eventType,
           updateId: event.updateId ?? null,
+          appVersion: /^[a-zA-Z0-9.+_-]{1,40}$/.test(req.get("x-app-version") ?? "") ? req.get("x-app-version") : null,
           pendingOperation: event.pendingOperation ?? null,
           lastCompletedPhase: event.lastCompletedPhase ?? null,
           timeoutReason: event.timeoutReason ?? null,

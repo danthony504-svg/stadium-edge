@@ -274,7 +274,10 @@ export function reportCoachScanReliability(
         try {
           const res = await fetch(`${API_BASE}/reliability/coach-events`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              ...(await import("./appVersionGate.ts").then(module => module.appVersionRequestHeaders()).catch(() => ({}))),
+            },
             body: JSON.stringify(body),
             signal: ac.signal,
           });

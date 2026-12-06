@@ -1,3 +1,4 @@
+import { readCoachOddsCache } from "./coachOddsCache.js";
 import { oddsProviderFetch } from "./oddsProviderQuota.js";
 import { createSingleFlight } from "./singleFlight.js";
 import type { Request, Response, NextFunction } from "express";
@@ -61,7 +62,7 @@ export const ODDS_SPORT_KEYS: Record<string, string | string[]> = {
 // (cached 30 min) and fetch those, keeping the tab in step with the live
 // calendar. Fail-safe: on any error, or if nothing is active, fall back to the
 // static keys.
-export async function resolveOddsKeys(sportId: string): Promise<string[]> {
+export async function resolveOddsKeys(sportId: string, cacheOnly = false): Promise<string[]> {
   const raw = ODDS_SPORT_KEYS[sportId];
   const staticKeys = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
   if (sportId !== "tennis" && sportId !== "cricket") return staticKeys;
@@ -69,7 +70,8 @@ export async function resolveOddsKeys(sportId: string): Promise<string[]> {
   if (!apiKey) return staticKeys;
   const prefix = sportId === "tennis" ? "tennis_" : "cricket_";
   try {
-    const list = await cachedJson<Array<{ key?: string; active?: boolean }>>(
+    type SportsList = Array<{ key?: string; active?: boolean }>;
+    const list = cacheOnly ? await readCoachOddsCache<SportsList>("odds:sportslist:v1") : await cachedJson<SportsList>(
       "odds:sportslist:v1",
       30 * 60 * 1000,
       async () => {

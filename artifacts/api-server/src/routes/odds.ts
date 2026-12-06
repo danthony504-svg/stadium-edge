@@ -1,3 +1,5 @@
+import { withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
+import { readCoachOddsCache, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
 import { oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
 import { Router, type IRouter } from "express";
 import { GetOddsQueryParams, GetOddsResponse } from "@workspace/api-zod";
@@ -31,7 +33,7 @@ type RawOddsGame = {
   }>;
 };
 
-router.get("/sports/odds", async (req, res): Promise<void> => {
+router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<void> => {
   const parsed = GetOddsQueryParams.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -42,6 +44,7 @@ router.get("/sports/odds", async (req, res): Promise<void> => {
     ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
   const coachBoard = req.query["coach"] === "1";
   const caller: OddsCaller = scheduled ? "scheduled_refresh" : coachBoard ? "coach_build" : "app_browse";
+  const coachCacheOnly = !scheduled && coachBoard;
   const regions = scheduled || coachBoard ? "us" : "us,us2";
   if (ODDS_SPORT_KEYS[sportId] === undefined) {
     res.status(400).json({ error: `Unsupported sport: ${sportId}` });
@@ -51,7 +54,7 @@ router.get("/sports/odds", async (req, res): Promise<void> => {
   // leagues, tennis = the active ATP + WTA tournaments) which are fetched and
   // merged. Tennis keys are resolved dynamically from the live Odds API calendar
   // (the per-tournament keys change week to week); everything else is static.
-  const oddsKeys = await resolveOddsKeys(sportId);
+  const oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly);
   // Table Tennis is winner-odds (moneyline) ONLY — it has no Odds API keys and
   // comes from the Bovada fallback, which lists only the match moneyline.
   // Tennis carries the match winner (h2h), game spread (handicap), and Total
@@ -88,26 +91,27 @@ router.get("/sports/odds", async (req, res): Promise<void> => {
     // is best-effort: one dead/empty league (common late-season) must not wipe
     // out the others, so a per-key failure resolves to [] rather than throwing.
     const perKey = await Promise.all(
-      oddsKeys.map((key) =>
-        cachedJson(
-          `odds:${key}:${regions}:v4`,
-          5 * 60 * 1000,
-          async () => {
-            // Scan us + us2 so we cover MORE sportsbooks (Fanatics, ESPN BET,
-            // Hard Rock, Fliff, etc.). More books = more cross-book price gaps =
-            // more real arbitrage/value found, and a better chance of catching a
-            // higher-% edge when one genuinely exists. (Real arbs stay small —
-            // this widens the net, it does not inflate the number.)
-            const url = `https://api.the-odds-api.com/v4/sports/${key}/odds/?apiKey=${apiKey}&regions=${regions}&markets=${bulkMarkets}&oddsFormat=american`;
-            const r = await oddsProviderFetch(url, caller);
-            if (!r.ok) {
-              const text = await r.text();
-              throw new Error(`Upstream ${r.status}: ${text.slice(0, 200)}`);
-            }
-            return (await r.json()) as RawOddsGame[];
-          },
-        ).catch(() => [] as RawOddsGame[]),
-      ),
+      oddsKeys.map(async (key) => {
+        const cacheKey = `odds:${key}:${regions}:v4`;
+        const ttlMs = 5 * 60_000;
+        const load = async (signal?: AbortSignal) => {
+          const url = `https://api.the-odds-api.com/v4/sports/${key}/odds/?apiKey=${apiKey}&regions=${regions}&markets=${bulkMarkets}&oddsFormat=american`;
+          const r = await oddsProviderFetch(url, signal ? "scheduled_refresh" : caller, { signal });
+          if (!r.ok) throw new Error(`Odds bulk upstream ${r.status}`);
+          return (await r.json()) as RawOddsGame[];
+        };
+        try {
+          if (coachCacheOnly) {
+            return await readCoachOddsCache<RawOddsGame[]>(cacheKey, {
+              load, ttlMs, maxCredits: bulkMarkets.split(",").length,
+            });
+          }
+          return await cachedJson(cacheKey, ttlMs, () =>
+            regions === "us" ? rememberOddsCacheFill(cacheKey, ttlMs, load) : load());
+        } catch {
+          return [] as RawOddsGame[];
+        }
+      }),
     );
     let games = perKey.flat();
 
@@ -284,12 +288,13 @@ router.get("/sports/odds", async (req, res): Promise<void> => {
       upcoming.map(async (g) => {
         try {
           const gamePeriodMarkets = periodMarketsFor(g.sport_key);
-          const evGame = await cachedJson(
+          const altCacheKey = `odds:${g.sport_key}:${regions}:alt:${g.id}:v8`;
+          const evGame = coachCacheOnly ? await readCoachOddsCache<RawOddsGame | null>(altCacheKey) : await cachedJson(
             // Key the per-event alt/period fetch by the event's OWN sport_key
             // (which league/tour it belongs to) so merged multi-key sports hit
             // the correct endpoint and cache bucket. v7 preserves cross-book
             // prices for Steals (us+us2 regions, books[] + no-vig).
-            `odds:${g.sport_key}:${regions}:alt:${g.id}:v8`,
+            altCacheKey,
             10 * 60 * 1000,
             async () => {
               const url = `https://api.the-odds-api.com/v4/sports/${g.sport_key}/events/${g.id}/odds/?apiKey=${apiKey}&regions=${regions}&markets=${gamePeriodMarkets.join(",")}&oddsFormat=american`;

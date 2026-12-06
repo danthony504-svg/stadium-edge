@@ -19,3 +19,14 @@ test("metered calls are paced and use at most three concurrent requests", async 
     assert.ok(starts[i] - starts[i - 1] >= 180);
   }
 });
+
+test("a caller that times out waiting for a paced slot never hits the provider", async () => {
+  const first = paceOddsProvider(async () => new Response(null));
+  const controller = new AbortController();
+  let started = false;
+  const second = paceOddsProvider(async () => { started = true; return new Response(null); }, controller.signal);
+  controller.abort(new Error("build cutoff"));
+  await assert.rejects(second, /build cutoff/);
+  await first;
+  assert.equal(started, false);
+});

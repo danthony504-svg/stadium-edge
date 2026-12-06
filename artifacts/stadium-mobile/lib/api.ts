@@ -1,3 +1,4 @@
+import { resolveCoachClientUpdateId } from "./coachPerfDiagnostics.ts";
 import { createCoachPropBoardHealth, type CoachPropBoardCircuit, type CoachPropBoardHealth } from "./coachPropBoardHealth";
 import { runCoachBounded } from "./coachAbortable.ts";
 import { matchExplicitMarketLocks, canonicalExplicitMarketKey } from "./explicitMarketLock.ts";
@@ -252,9 +253,10 @@ async function getJsonUncached<T>(
   signal?: AbortSignal,
   timeoutMs = REQUEST_TIMEOUT_MS,
   boardCircuit?: CoachPropBoardCircuit,
+  extraHeaders?: Record<string, string>,
 ): Promise<T> {
   // Headers, body, retries and backoff share one deadline.
-  return runCoachBounded(child => getJsonAttempts<T>(path, child, timeoutMs, boardCircuit), timeoutMs, signal);
+  return runCoachBounded(child => getJsonAttempts<T>(path, child, timeoutMs, boardCircuit, extraHeaders), timeoutMs, signal);
 }
 
 async function getJsonAttempts<T>(
@@ -262,6 +264,7 @@ async function getJsonAttempts<T>(
   signal: AbortSignal,
   timeoutMs: number,
   boardCircuit?: CoachPropBoardCircuit,
+  extraHeaders?: Record<string, string>,
 ): Promise<T> {
   const MAX_ATTEMPTS = 3;
   let networkRetried = false;
@@ -276,7 +279,7 @@ async function getJsonAttempts<T>(
       const res = await withTimeout(
         expoFetch(`${API_BASE}${path}`, {
           signal,
-          headers: appVersionRequestHeaders(),
+          headers: { ...appVersionRequestHeaders(), ...extraHeaders, ...(extraHeaders ? { "x-odds-attempt": String(attempt) } : {}) },
         }),
         timeoutMs,
         path,
@@ -558,16 +561,25 @@ export async function sendTestPush(): Promise<{ ok: boolean; sent: number }> {
   return (await res.json()) as { ok: boolean; sent: number };
 }
 
+function coachOddsHeaders(requestId?: string): Record<string, string> {
+  const updateId = resolveCoachClientUpdateId();
+  return {
+    "x-odds-screen": "coach",
+    ...(requestId ? { "x-coach-request-id": requestId } : {}),
+    ...(updateId ? { "x-app-update-id": updateId } : {}),
+  };
+}
+
 /** Coach must distinguish a failed request from a successfully loaded empty slate. */
-export async function getCoachOdds(sport: string, signal?: AbortSignal): Promise<OddsGame[]> {
-  const rows = await getJson<OddsGame[]>(`/sports/odds?sport=${encodeURIComponent(sport)}&coach=1`, signal);
+export async function getCoachOdds(sport: string, signal?: AbortSignal, requestId?: string): Promise<OddsGame[]> {
+  const rows = await getJsonUncached<OddsGame[]>(`/sports/odds?sport=${encodeURIComponent(sport)}&coach=1`, signal, REQUEST_TIMEOUT_MS, undefined, coachOddsHeaders(requestId));
   if (!Array.isArray(rows)) throw new Error("invalid_odds_board");
   return rows;
 }
 
-export async function getOdds(sport: string, signal?: AbortSignal): Promise<OddsGame[]> {
+export async function getOdds(sport: string, signal?: AbortSignal, screen?: string): Promise<OddsGame[]> {
   try {
-    return await getJson<OddsGame[]>(`/sports/odds?sport=${encodeURIComponent(sport)}`, signal);
+    return await getJsonUncached<OddsGame[]>(`/sports/odds?sport=${encodeURIComponent(sport)}`, signal, REQUEST_TIMEOUT_MS, undefined, screen ? { "x-odds-screen": screen } : undefined);
   } catch {
     // Browse surfaces (Home / upcoming) must never hard-crash on a missing route or
     // transient 404 — return an empty slate and let the UI show an empty state.
@@ -1080,6 +1092,7 @@ export type GetPropsArgs = {
   homeTeamId?: string | null;
   awayTeamId?: string | null;
   startsAt?: string | null;
+  coachRequestId?: string;
   /** Coach full-board scan — include milestone alt yard/attempt rungs server-side. */
   fullBoard?: boolean;
   marketKeys?: readonly string[];
@@ -1104,7 +1117,7 @@ export async function getProps(args: GetPropsArgs, signal?: AbortSignal, boardCi
   if (args.marketKeys?.length) q.set("marketKeys", args.marketKeys.join(","));
   // Props fan out 3 Odds API calls + roster lookups — cold hosts often exceed 12s.
   try {
-    return await getJsonUncached<PropsResponse>(`/sports/props?${q.toString()}`, signal, 30_000, boardCircuit);
+    return await getJsonUncached<PropsResponse>(`/sports/props?${q.toString()}`, signal, 30_000, boardCircuit, args.fullBoard ? coachOddsHeaders(args.coachRequestId) : undefined);
   } catch {
     return { home: null, away: null, bookmaker: null, props: [] };
   }
@@ -5440,6 +5453,7 @@ export async function fetchFullBoardPropPool(
   signal?: AbortSignal,
   onHealth?: (health: CoachPropBoardHealth) => void,
   marketKeys?: readonly string[] | null,
+  coachRequestId?: string,
 ): Promise<PropPoolEntry[]> {
   const circuit = createCoachPropBoardHealth(Date.now, onHealth);
   const poolKey = (e: PropPoolEntry) =>
@@ -5493,6 +5507,7 @@ export async function fetchFullBoardPropPool(
           awayTeamId: ids?.awayTeamId,
           startsAt: g.commenceTime,
           fullBoard: true,
+          coachRequestId,
           marketKeys: marketKeys ?? undefined,
         };
         try {

@@ -326,7 +326,7 @@ export default function PropDetailScreen() {
     enabled: !!sport && !!game && !!player && PROPS_SPORTS.includes(sport),
     staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
-      const odds = await getOdds(sport, signal);
+      const odds = await getOdds(sport, signal, "prop-detail");
       const g = odds.find((o) => `${o.awayTeam} @ ${o.homeTeam}` === game);
       if (!g) return null;
       const res = await getProps(

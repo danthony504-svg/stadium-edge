@@ -433,7 +433,7 @@ function HomeSportFeed({
       const league = String(queryKey[1] ?? "");
       const gen = sportFetchGenRef.current;
       try {
-        const rows = await getOdds(league, signal);
+        const rows = await getOdds(league, signal, "home");
         return { gen, league, rows };
       } catch {
         return { gen, league, rows: [] as OddsGame[] };
