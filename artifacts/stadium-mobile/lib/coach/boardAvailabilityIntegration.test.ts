@@ -1,3 +1,4 @@
+import { coachTicketCardSummary } from "../coachTicketCardSummary.ts";
 import { clearCoachContextCache } from "../coachContextCache.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -131,15 +132,24 @@ for (const reverse of [false, true]) {
       if (path.endsWith("/sports/odds")) return Response.json(events.map((event) => ({
         ...event, id: `odds-${event.id}`, commenceTime: event.startsAt,
         markets: [{ key: "h2h", outcomes: [homeTeam, awayTeam].map(name => ({
-          name, price: -110, sourceUpdatedAt: new Date(now).toISOString(),
+          name, price: -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: new Date(now).toISOString(),
         })) }],
       })));
       if (path.endsWith("/sports/live-odds")) return Response.json({ games: [], odds: [] });
       if (path.endsWith("/sports/props")) return Response.json({ props: [] });
       if (path.endsWith("/sports/simulate/game-outcome")) {
-        const { eventId, startsAt } = JSON.parse(String(init?.body));
+        const { eventId, startsAt, coverQueries } = JSON.parse(String(init?.body));
         calls.push({ eventId, startsAt });
-        return Response.json(null);
+        const homeFavored = Number(eventId) % 2 === 0;
+        const home = homeFavored ? 0.63 : 0.37;
+        return Response.json({
+          sport: "nba", simModel: "nba-score-v2", simulations: 10000, homeWinProbability: home, awayWinProbability: 1 - home,
+          tieProbability: 0, confidenceScore: 78, mostLikelyWinner: homeFavored ? "home" : "away",
+          mostLikelyWinnerPct: 0.63,
+          coverHitRates: Object.fromEntries(coverQueries.map((query: { id: string; teamSide: string }) =>
+            [query.id, query.teamSide === "home" ? home : 1 - home])),
+          outcomes: { homeScores: [115, 104], awayScores: [104, 115] },
+        });
       }
       return Response.json([]);
     };
@@ -148,6 +158,14 @@ for (const reverse of [false, true]) {
         requestedLegs: 2, askText: "2 leg NBA game lines only", signal: AbortSignal.timeout(15_000),
       });
       assert.equal(result.timedOut, false);
+      assert.equal(result.picks.length, 2, result.note);
+      assert.match(coachTicketCardSummary(result.picks), /Combined win estimate 39\.69%.*Weakest grade [BC]/);
+      for (const pick of result.picks) {
+        const event = events.find(({ id }) => id === pick.eventId);
+        assert.ok(event);
+        assert.equal(pick.startsAt, event.startsAt);
+        assert.match(pick.pick, Number(event.id) % 2 === 0 ? /Rockets ML/ : /Suns ML/);
+      }
       assert.deepEqual(calls.sort((a, b) => String(a.eventId).localeCompare(String(b.eventId))),
         events.map(({ id, startsAt }) => ({ eventId: id, startsAt })).sort((a, b) => a.eventId.localeCompare(b.eventId)));
     } finally {

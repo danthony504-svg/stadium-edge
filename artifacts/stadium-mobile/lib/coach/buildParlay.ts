@@ -610,6 +610,15 @@ async function buildCoachParlayImpl(opts: {
   const scanLiveOdds = excludeTotals
     ? inputs.liveOdds.filter((r) => marketFamily(r.market) !== "total")
     : inputs.liveOdds;
+  const postedGameLines = [...scanRealOdds, ...scanLiveOdds];
+  if (gameLinesOnly && postedGameLines.length > 0 &&
+      postedGameLines.every(line => coachLineHoldReason(line) === "check_line")) {
+    return {
+      picks: [], note: "No eligible game lines are posted for this request.",
+      scan: null, timedOut: false, propPoolSize: 0,
+      reliabilityRequestId: coachRelRequestId, timing, perf,
+    };
+  }
   // "10 leg nfl" — not props-only, but props must be scored first and seats reserved.
   const requirePropMix =
     !propsOnly &&
@@ -652,6 +661,7 @@ async function buildCoachParlayImpl(opts: {
   let mlbPlatoon: Record<string, unknown> | undefined;
   let mlbGameEnv: Record<string, unknown> | undefined;
   // Home-run asks want scorers — drop Under/No so MC budget hits Over 0.5.
+  const groundingReasons = new Map<string, string>();
   const activePropPool = filterUngroundedCoachPropPool(
     hrBoardAsk ? filterHrScorerPoolEntries(scopedPropPool) : scopedPropPool,
     inputs.espnGames,
@@ -663,7 +673,7 @@ async function buildCoachParlayImpl(opts: {
     for (const entry of inputs.rawPropPool) {
       const p = parsedPickFromPoolEntry(entry), key = propAuditKey(p);
       opts.propAudit.observe(p, "posted", "posted");
-      const reason = !inputKeys.has(key) ? "slate_day_or_team_scope_excluded" : !marketKeys.has(key) ? "request_market_excluded" : gameLinesOnly ? "game_lines_only_request" : !collegeKeys.has(key) ? "college_player_props_not_requested" : !sportKeys.has(key) ? "request_sport_scope_excluded" : !active.has(key) ? "scorer_side_or_player_game_grounding_gate" : "eligible";
+      const reason = !inputKeys.has(key) ? "slate_day_or_team_scope_excluded" : !marketKeys.has(key) ? "request_market_excluded" : gameLinesOnly ? "game_lines_only_request" : !collegeKeys.has(key) ? "college_player_props_not_requested" : !sportKeys.has(key) ? "request_sport_scope_excluded" : !active.has(key) ? groundingReasons.get(key) ?? "request_scorer_side_excluded" : "eligible";
       opts.propAudit.observe(p, reason === "eligible" ? "eligible" : "scope_excluded", reason);
     }
   }
@@ -1876,7 +1886,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const recordGameLine = (pick: ParsedPick, reason: string) => {
     if (closed) return;
     if (marketFamily(pick.market ?? "").endsWith("moneyline")) moneylinesReached = true;
-    gameLineDecisions.set(JSON.stringify([pick.sport, pick.game, pick.market, pick.pick]), reason);
+    gameLineDecisions.set(JSON.stringify([pick.sport, pick.eventId ?? pick.game, pick.market, pick.pick]), reason);
   };
   const recordGameLineBoard = (eligible: number, held: number, capped: number) => {
     if (!closed) boardCounts = { eligible, held, capped, checked: 0 };
@@ -1937,12 +1947,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     }
     return [
       note,
+      returned < terminalTarget && !terminalConstraint.propsOnly && (terminalConstraint.gameLinesOnly || heldCount > 0)
+        ? "Spread and total legs are held pending calibration. Moneyline model edge is limited to 15 percentage points, or 10 points at plus money."
+        : "",
       returned < terminalTarget && expiredQuotes ? "Some odds were too old or had no verified timestamp. Try again after the board refreshes." : "",
       unboundExample,
       propPause && returned === 0 ? "Try again after player props return." : "",
-      returned < terminalTarget && heldCount > 0
-        ? "Spreads or totals were held out pending calibration, reducing the pool for this ticket."
-        : "",
       returned < terminalTarget && capsHit.size
         ? `Five-leg market limits reached for ${[...capsHit].join(", ")}.`
         : "",

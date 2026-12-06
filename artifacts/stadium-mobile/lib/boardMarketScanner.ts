@@ -1533,6 +1533,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     const event = bindCoachOddsEvent(og, opts.espnGames ?? []);
     if (!event && !isNameOnlyGameSimSport(og.sport)) {
       opts.onUnboundGames?.([label]);
+      opts.propAudit?.recordUnboundEvent(`${og.sport}:${og.id}`);
       continue;
     }
     const eventId = event?.id ?? og.id;

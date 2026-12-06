@@ -22,6 +22,8 @@ export type PropAuditReport = {
   coverage: "request_pipeline_only"; verificationLimits: string[];
   /** Final builder delivery, after terminal constraints; not a candidate count. */
   deliveredPickCount?: number; deliveredPropKeys?: string[];
+  groundingBySport?: Record<string, Record<string, number>>;
+  drops?: { grade: number; edge: number; duplicatePlayer: number; duplicateLadder: number; eventExposure: number; unboundEvents: number };
 };
 const MAX_ROWS = 50_000;
 const latest: PropAuditReport[] = [];
@@ -47,6 +49,7 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
   const startedAt = new Date().toISOString();
   const entries = new Map<string, { pick: ParsedPick; stage: PropAuditStage; reason: string; nullReason: string | null; historyGames: number | null }>();
   const quotes = new Set<string>();
+  const unbound = new Set<string>();
   let omittedObservations = 0, closed = false;
   function observe(p: ParsedPick, stage: PropAuditStage, reason: string, detail?: { nullReason?: string | null; historyGames?: number | null }) {
     if (closed || !p.isProp) return;
@@ -86,13 +89,15 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
     const pending = entries.values();
     const rows: PropAuditRow[] = [];
     const counts: Record<string, number> = {};
+    const groundingBySport: Record<string, Record<string, number>> = {};
+    const drops = { grade: 0, edge: 0, duplicatePlayer: 0, duplicateLadder: 0, eventExposure: 0, unboundEvents: unbound.size };
     const finishedAt = new Date().toISOString();
     function chunk() {
       if (foregroundBuilds) { schedule(chunk); return; }
       for (let i = 0; i < 100; i++) {
         const item = pending.next();
         if (item.done) {
-          const report: PropAuditReport = { version: 1, requestId, startedAt, finishedAt, terminal, rows, counts, omittedObservations, deliveredPickCount, deliveredPropKeys, coverage: "request_pipeline_only", verificationLimits: ["No additional provider refresh or simulation rerun", "Quote freshness cannot be verified without source timestamps", "Missing data remains unknown; not-selected does not imply a losing bet"] };
+          const report: PropAuditReport = { version: 1, requestId, startedAt, finishedAt, terminal, rows, counts, omittedObservations, deliveredPickCount, deliveredPropKeys, groundingBySport, drops, coverage: "request_pipeline_only", verificationLimits: ["No additional provider refresh or simulation rerun", "Quote freshness cannot be verified without source timestamps", "Missing data remains unknown; not-selected does not imply a losing bet"] };
           latest.push(report); latest.sort((a, b) => b.startedAt.localeCompare(a.startedAt)); latest.splice(2);
           try { publish?.(report); } catch { /* audit persistence cannot affect Coach */ }
           entries.clear(); quotes.clear();
@@ -109,6 +114,18 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
           outcome = q.status === "qualified" ? "qualified_not_selected" : `quality_${q.reason}`;
         }
         counts[outcome] = (counts[outcome] ?? 0) + 1;
+        const reasonTokens = outcome.replace(/^delivery_blocked:/, "").split(",");
+        if (reasonTokens.includes("quality_grade_floor")) drops.grade++;
+        if (reasonTokens.includes("quality_non_positive_edge")) drops.edge++;
+        if (outcome === "ticket_constraint:same_player_exposure") drops.duplicatePlayer++;
+        if (outcome === "ticket_constraint:duplicate_market_ladder") drops.duplicateLadder++;
+        if (outcome === "ticket_constraint:same_game_prop_cap") drops.eventExposure++;
+        if (["confirmed_lineup_exclusion", "missing_player_team", "espn_player_team_mismatch",
+          "player_team_label_mismatch", "player_team_game_mismatch"].includes(outcome)) {
+          const sport = p.sport ?? "unknown";
+          const reasons = groundingBySport[sport] ??= {};
+          reasons[outcome] = (reasons[outcome] ?? 0) + 1;
+        }
         for (const issue of issues) counts[`issue:${issue}`] = (counts[`issue:${issue}`] ?? 0) + 1;
         rows.push({ key: propAuditKey(p), sport: p.sport ?? "", eventId: p.eventId ?? "", athleteId: p.athleteId ?? "", player: p.player ?? "",
           game: p.game ?? "", market: p.propMarketKey ?? p.market ?? "", side: p.propSide ?? "", line: numeric(p.propLine), odds: p.odds,
@@ -119,7 +136,7 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
     }
     schedule(chunk);
   }
-  return { observe, deliveryIssues, finish };
+  return { observe, deliveryIssues, finish, recordUnboundEvent: (key: string) => { if (!closed) unbound.add(key); } };
 }
 export type CoachPropAudit = ReturnType<typeof createCoachPropAudit>;
 export function latestCoachPropAudit(): PropAuditReport | null { return latest[0] ?? null; }
