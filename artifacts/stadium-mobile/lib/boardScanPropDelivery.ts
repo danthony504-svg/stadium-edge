@@ -1120,6 +1120,9 @@ export function buildFinalCoachParlayNote(opts: {
 }): string {
   if (opts.picks.length === 0 && !opts.propsPending && opts.propPoolSize === 0) {
     if (opts.failureReason?.code === "ODDS_BOARD_LOAD_FAILED") {
+      if (opts.failureReason.detail === "Shared odds cache is empty or expired.") {
+        return "Fresh odds aren’t available yet. The odds cache is empty or too old. Try again after it refreshes.";
+      }
       return "The odds board could not be loaded. Availability could not be verified, so no ticket was built. Please retry.";
     }
     if (opts.failureReason?.code === "NO_UPCOMING_ODDS") {

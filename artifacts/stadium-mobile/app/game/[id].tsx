@@ -1,3 +1,4 @@
+import { getEventOdds } from "@/lib/api";
 import Feather from "@expo/vector-icons/Feather";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
@@ -1463,6 +1464,16 @@ function GameDetailBody() {
     return findOddsByTeams(oddsRows, espnGame.awayTeam ?? "", espnGame.homeTeam ?? "");
   }, [oddsRows, id, espnGame]);
 
+  const eventOddsId = /^[a-f0-9]{32}$/i.test(oddsMatch?.id ?? "") ? oddsMatch!.id : null;
+  const eventOddsQ = useQuery({
+    queryKey: ["game-detail-event-odds", sport, eventOddsId],
+    queryFn: ({ signal }) => getEventOdds(sport, eventOddsId!, signal),
+    enabled: !!sport && eventOddsId !== null,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const eventOdds = eventOddsQ.data?.find(row => row.id === eventOddsId);
+
   const needsEspnOdds = !!espnGame && !oddsMatch;
 
   const espnOddsQ = useQuery({
@@ -1479,12 +1490,12 @@ function GameDetailBody() {
       // the richer odds-api market ladder when we matched by team names.
       if (espnGame && oddsMatch.id !== espnGame.id) {
         resolved = {
-          ...oddsMatch,
+          ...(eventOdds ?? oddsMatch),
           id: espnGame.id,
           commenceTime: espnGame.startsAt || oddsMatch.commenceTime,
         };
       } else {
-        resolved = oddsMatch;
+        resolved = eventOdds ?? oddsMatch;
       }
     } else if (espnGame) {
       if (espnOddsQ.data) {
@@ -1497,7 +1508,7 @@ function GameDetailBody() {
     }
     if (!resolved) return undefined;
     return { ...resolved, markets: safeMarkets(resolved) };
-  }, [oddsMatch, espnGame, espnOddsQ.data, sport]);
+  }, [oddsMatch, eventOdds, espnGame, espnOddsQ.data, sport]);
 
   const isLoading =
     oddsQ.isLoading || gamesQ.isLoading || (needsEspnOdds && espnOddsQ.isLoading);

@@ -130,6 +130,7 @@ export { API_BASE };
 export type OddsBookPrice = { book: string; price: number; point?: number | null };
 
 export type OddsOutcome = {
+  sourceUpdatedAt?: string;
   name: string;
   price: number;
   point?: number | null;
@@ -184,6 +185,7 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 // A single real-odds context entry sent to the chat AI (matches the web app).
 export type RealOddsEntry = {
+  sourceUpdatedAt?: string | null;
   sport: string;
   game: string;
   market: string;
@@ -585,6 +587,11 @@ export async function getOdds(sport: string, signal?: AbortSignal, screen?: stri
     // transient 404 — return an empty slate and let the UI show an empty state.
     return [];
   }
+}
+
+export function getEventOdds(sport: string, eventId: string, signal?: AbortSignal): Promise<OddsGame[]> {
+  const query = new URLSearchParams({ sport, eventId });
+  return getJsonUncached<OddsGame[]>(`/sports/odds?${query}`, signal, REQUEST_TIMEOUT_MS, undefined, { "x-odds-screen": "game" });
 }
 
 // ---------- Golf (PGA majors outright winner) ----------

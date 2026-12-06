@@ -3,6 +3,7 @@ import type { CoachScanFailureReason } from "./coachScanFailureReason.ts";
 /** Counts only: never persist provider bodies, player records or error text. */
 export type CoachBoardAvailability = {
   failedSports: number;
+  unavailableOddsCacheSports?: number;
   receivedGames: number;
   startedGames: number;
   outsideHorizonGames: number;
@@ -29,7 +30,7 @@ export function emptyCoachBoardReason(c: CoachBoardAvailability): CoachScanFailu
   // Do not replace scope/market/quality diagnoses when pregame rows were loaded.
   if (c.pregameGames > 0) return null;
   if (c.failedSports > 0) return { code: "ODDS_BOARD_LOAD_FAILED",
-    detail: `odds board request failed for ${c.failedSports} sport(s); usable availability unknown` };
+    detail: c.unavailableOddsCacheSports ? "Shared odds cache is empty or expired." : `odds board request failed for ${c.failedSports} sport(s); usable availability unknown` };
   if (c.invalidStartGames > 0) return null;
   if (c.receivedGames > 0) return { code: "NO_UPCOMING_ODDS",
     detail: `loaded ${c.receivedGames} odds games; ${c.startedGames} started; ${c.outsideHorizonGames} outside 48h pregame horizon` };

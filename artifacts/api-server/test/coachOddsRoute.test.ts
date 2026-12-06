@@ -45,3 +45,43 @@ test("old and traced Coach requests read the same shared odds without reaching t
   assert.deepEqual(await traced.json(), games);
   assert.equal(unexpectedFetches, 0);
 });
+
+test("Browse lists make no provider calls; an open game fetches just its own alternate markets", async t => {
+  const priorKey = process.env.ODDS_API_KEY;
+  process.env.ODDS_API_KEY = "fixture-key";
+  t.after(() => { if (priorKey === undefined) delete process.env.ODDS_API_KEY; else process.env.ODDS_API_KEY = priorKey; });
+  const ids = ["a".repeat(32), "b".repeat(32)];
+  await cacheSet("odds:basketball_nba:us:v4", ids.map(id => ({
+    id, sport_key: "basketball_nba", home_team: "Home", away_team: "Away",
+    commence_time: new Date(Date.now() + 3600_000).toISOString(),
+    bookmakers: [{ key: "book", title: "Book", markets: [{
+      key: "h2h", last_update: "2026-12-06T18:55:00Z", outcomes: [{ name: "Home", price: -110 }],
+    }] }],
+  })), 60_000);
+  const send = globalThis.fetch;
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async input => {
+    calls.push(new URL(String(input)).pathname);
+    return Response.json({ bookmakers: [] });
+  });
+  const app = express().use((req, _res, next) => { req.log = logger; next(); }).use(oddsRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const path = `http://127.0.0.1:${address.port}/sports/odds?sport=nba`;
+  const browse = await (await send(path)).json();
+  assert.equal(browse.length, 2);
+  assert.equal(browse[0].markets[0].outcomes[0].sourceUpdatedAt, "2026-12-06T18:55:00Z");
+  assert.deepEqual(calls, []);
+  const opened = await (await send(`${path}&eventId=${ids[1]}`)).json();
+  assert.deepEqual(opened.map((g: { id: string }) => g.id), [ids[1]]);
+  assert.deepEqual(calls, [`/v4/sports/basketball_nba/events/${ids[1]}/odds/`]);
+  await send(`${path}&eventId=${"c".repeat(32)}`);
+  assert.equal(calls.length, 1);
+  let last: Response | undefined;
+  for (let i = 0; i < 28; i++) last = await send(path);
+  assert.equal(last?.status, 429);
+  assert.equal(calls.length, 1);
+});

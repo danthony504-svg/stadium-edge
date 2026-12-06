@@ -238,7 +238,7 @@ export function discoverAllPostedGameLines(g: OddsGame): RealOddsEntry[] {
     for (const o of market.outcomes ?? []) {
       if (!evalPriceOk(o.price)) continue;
       const pick = pickForOutcome(decoded, teamLabel, o.name, o.point);
-      const row: RealOddsEntry = { ...base, market: title, pick, odds: o.price!, ...scoreInputs(o) };
+      const row: RealOddsEntry = { ...base, market: title, pick, odds: o.price!, ...(o.sourceUpdatedAt ? { sourceUpdatedAt: o.sourceUpdatedAt } : {}), ...scoreInputs(o) };
       const k = entryKey(row);
       if (seen.has(k)) continue;
       seen.add(k);
@@ -256,7 +256,11 @@ export function mergeEvalLadderWithDiscovered(
 ): RealOddsEntry[] {
   const map = new Map<string, RealOddsEntry>();
   for (const e of discovered) map.set(entryKey(e), e);
-  for (const e of ladder) map.set(entryKey(e), e);
+  for (const e of ladder) {
+    const key = entryKey(e);
+    const sourceUpdatedAt = e.sourceUpdatedAt ?? map.get(key)?.sourceUpdatedAt;
+    map.set(key, sourceUpdatedAt ? { ...e, sourceUpdatedAt } : e);
+  }
   return [...map.values()];
 }
 

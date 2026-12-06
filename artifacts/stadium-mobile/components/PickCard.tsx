@@ -1,3 +1,4 @@
+import { coachQuoteAgeLabel } from "../lib/coach/quoteFreshness";
 import { PlayerMatchupEvidence } from "@/components/PlayerMatchupEvidence";
 import { sideOf } from "@/lib/pickCardModel";
 import { norm, sameGame, parseEdgeStats, marketFamily, gameAltOptions, enrichPickMeta, gameSideFromPick, gameTotalFromPick, parsePicks, ALT_BACKFILL_ORDER, GENERIC_BACKFILL_ORDER, FULL_REACH_GAME_ORDER, PERIOD_BACKFILL_ORDER, backfillPicks, backfillProps } from "@/lib/pickCardModel";
@@ -934,6 +935,11 @@ export function PickCard({
 
       {!premiumLocked && (pick.sportsbook || lockPickDetails) ? (
         <Text style={{ color: colors.foreground, fontSize: 12 }}>Line source · {pick.sportsbook ?? "Unavailable"}</Text>
+      ) : null}
+      {!premiumLocked && pick.maxQuoteAgeMinutes != null ? (
+        <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+          {coachQuoteAgeLabel(pick.sourceUpdatedAt, pick.maxQuoteAgeMinutes)}
+        </Text>
       ) : null}
       {!hideReadout && pick.coachPropGradeCaution ? (
         <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>

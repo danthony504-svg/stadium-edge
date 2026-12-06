@@ -177,6 +177,7 @@ components:
         name: { type: string }
         price: { type: integer }
         point: { type: ["number", "null"] }
+        sourceUpdatedAt: { type: string }
         books:
           type: array
           description: Per-bookmaker prices for this outcome (best first); present on main markets for line shopping.

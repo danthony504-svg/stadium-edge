@@ -26,6 +26,7 @@ export interface OddsOutcome {
   /** @nullable */
   point?: number | null;
   /** Per-bookmaker prices for this outcome (best first); present on main markets for line shopping. */
+  sourceUpdatedAt?: string;
   books?: OddsBookPrice[];
   /**
      * Median cross-book no-vig fair win probability for this outcome (0-1). Present only on two-sided main markets with enough two-sided books; null otherwise (never guessed).

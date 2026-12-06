@@ -1,3 +1,4 @@
+import { coachQuoteMaxAgeMinutes, quoteAgeMinutes } from "./quoteFreshness.ts";
 import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.ts";
 import { summarizeCoachGameLineDecisions } from "../coachGameLineProgress.ts";
 import { propBoardPauseMessage, type CoachPropBoardHealth } from "../coachPropBoardHealth.ts";
@@ -267,13 +268,15 @@ export async function loadScanInputs(
   const measureOdds = <T,>(work: () => Promise<T>) => workPhases ? workPhases.measureAsync("oddsFetchMs", work) : work();
   const liveFeedPromise = openingPass ? Promise.resolve({ odds: [] as RealOddsEntry[] }) : measureOdds(() => getLiveOdds(sports, signal)).catch(() => ({ games: [], odds: [] as RealOddsEntry[] }));
   let failedOddsSports = 0;
+  let unavailableOddsCacheSports = 0;
   const [espnGamesRaw, receivedOdds] = slateReuse?.snapshot
     ? [slateReuse.snapshot.espnGames, slateReuse.snapshot.odds]
     : await Promise.all([
     Promise.all(sports.map((s) => getGames(s, signal).catch(() => [] as EspnGame[]))).then((rows) =>
       rows.flat(),
     ),
-    measureOdds(() => Promise.all(sports.map((s) => getCoachOdds(s, signal, requestId).catch(() => {
+    measureOdds(() => Promise.all(sports.map((s) => getCoachOdds(s, signal, requestId).catch((error: unknown) => {
+      if (error instanceof Error && error.message === "HTTP 409") unavailableOddsCacheSports++;
       failedOddsSports++;
       return [] as OddsGame[];
     }))).then(rows => rows.flat())),
@@ -282,6 +285,7 @@ export async function loadScanInputs(
     slateReuse.snapshot = { espnGames: espnGamesRaw, odds: receivedOdds };
   }
   const boardAvailability = summarizeCoachBoard(receivedOdds, failedOddsSports);
+  if (unavailableOddsCacheSports > 0) boardAvailability.unavailableOddsCacheSports = unavailableOddsCacheSports;
   const oddsRaw = filterBettableOddsGames(receivedOdds);
 
   // "6 leg Saints" / "4 leg Troy" → keep only that franchise's matchup.
@@ -1921,6 +1925,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     }
     return [
       note,
+      returned < terminalTarget && expiredQuotes ? "Some odds were too old to use. Try again after the board refreshes." : "",
       unboundExample,
       propPause && returned === 0 ? "Try again after player props return." : "",
       returned < terminalTarget && heldCount > 0
@@ -1931,6 +1936,14 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         : "",
     ].filter(Boolean).join("\n\n");
   };
+  let expiredQuotes = false;
+  function applyQuoteAge(pick: ParsedPick): ParsedPick {
+    const match = !pick.isProp && pick.startsAt && capture.board?.realOdds?.find(row =>
+      row.sport === pick.sport && row.game === pick.game && row.market === pick.market &&
+      row.pick === pick.pick && row.odds === pick.odds && row.startsAt === pick.startsAt);
+    return { ...pick, sourceUpdatedAt: pick.sourceUpdatedAt ?? (match ? match.sourceUpdatedAt : null),
+      maxQuoteAgeMinutes: coachQuoteMaxAgeMinutes(pick.market, pick.isProp, pick.propIsAlt) };
+  }
   const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({
     enforceLongTicketLimits: terminalTarget >= 15,
     target: terminalTarget, legsPerGameCap: terminalCaps?.maxGameEventLines ?? terminalGameCap,
@@ -1939,8 +1952,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       if (reason.startsWith("game_market_family_cap:")) capsHit.add(reason.split(":")[1]!);
       audit.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
     },
-    picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).filter(p => {
+    picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
+    const age = quoteAgeMinutes(p.sourceUpdatedAt);
+    if (age !== null && age > p.maxQuoteAgeMinutes!) {
+      expiredQuotes = true;
+      issues.push("quote_expired");
+    }
     // Early recovery and partial-return paths share the final quality authority.
     // Never trust an attached qualified stamp after the score/quote has changed.
     const quality = evaluateCoachQualification(p, { requestStyle: "normal" });

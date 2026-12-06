@@ -16,8 +16,10 @@ export type RawAltOutcome = {
 export type RawAltBookmaker = {
   key?: string;
   title?: string;
+  last_update?: string;
   markets?: Array<{
     key: string;
+    last_update?: string;
     outcomes?: RawAltOutcome[];
   }>;
 };
@@ -26,12 +28,14 @@ export type AltBookPrice = {
   book: string;
   price: number;
   point: number | null;
+  sourceUpdatedAt?: string;
 };
 
 export type AltNormalizedOutcome = {
   name: string;
   price: number;
   point: number | null;
+  sourceUpdatedAt?: string;
   books: AltBookPrice[];
   noVigFair: number | null;
   edge: number | null;
@@ -194,6 +198,7 @@ function buildEntries(marketKey: string, bookmakers: RawAltBookmaker[]): Entry[]
           book: bookName,
           price: Math.round(o.price),
           point,
+          ...(m.last_update || b.last_update ? { sourceUpdatedAt: m.last_update ?? b.last_update } : {}),
         });
       }
     }
@@ -255,6 +260,7 @@ export function normalizeAltPeriodMarket(
     return {
       name: entry.name,
       price: best ? best.price : 0,
+      ...(best?.sourceUpdatedAt ? { sourceUpdatedAt: best.sourceUpdatedAt } : {}),
       point: entry.point,
       books,
       noVigFair,

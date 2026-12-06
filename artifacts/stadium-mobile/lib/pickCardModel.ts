@@ -37,6 +37,7 @@ export type SimAltLine = AltRungOption & {
 };
 
 export type ParsedPick = {
+  maxQuoteAgeMinutes?: number;
   coachPropGradeCaution?: string;
   qualificationStatus?: "qualified" | "rejected";
   qualificationReason?: import("../lib/coach/qualifyCoachCandidate").CoachQualificationReason;

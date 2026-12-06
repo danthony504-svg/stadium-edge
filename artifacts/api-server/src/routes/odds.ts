@@ -10,7 +10,10 @@ import { resolveWorldCupTeam } from "./props";
 const router: IRouter = Router();
 
 // Paid Odds API — cap at 60 req/min/IP (cache absorbs most).
-router.use("/sports/odds", rateLimit({ windowMs: 60_000, max: 60, name: "odds" }));
+const coachOddsLimit = rateLimit({ windowMs: 60_000, max: 60, name: "odds" });
+const browseOddsLimit = rateLimit({ windowMs: 60_000, max: 30, name: "odds-browse" });
+router.use("/sports/odds", (req, res, next) =>
+  (req.query["coach"] === "1" ? coachOddsLimit : browseOddsLimit)(req, res, next));
 
 type RawOddsGame = {
   id: string;
@@ -21,8 +24,10 @@ type RawOddsGame = {
   bookmakers?: Array<{
     key?: string;
     title?: string;
+    last_update?: string;
     markets?: Array<{
       key: string;
+      last_update?: string;
       outcomes?: Array<{
         name: string;
         price: number;
@@ -45,7 +50,13 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
   const coachBoard = req.query["coach"] === "1";
   const caller: OddsCaller = scheduled ? "scheduled_refresh" : coachBoard ? "coach_build" : "app_browse";
   const coachCacheOnly = !scheduled && coachBoard;
-  const regions = scheduled || coachBoard ? "us" : "us,us2";
+  const browseCacheOnly = !scheduled && !coachBoard;
+  const openedEvent = req.query["eventId"];
+  if (openedEvent !== undefined && (typeof openedEvent !== "string" || !/^[a-f0-9]{32}$/i.test(openedEvent))) {
+    res.status(400).json({ error: "Invalid odds event id" });
+    return;
+  }
+  const regions = "us";
   if (ODDS_SPORT_KEYS[sportId] === undefined) {
     res.status(400).json({ error: `Unsupported sport: ${sportId}` });
     return;
@@ -54,7 +65,7 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
   // leagues, tennis = the active ATP + WTA tournaments) which are fetched and
   // merged. Tennis keys are resolved dynamically from the live Odds API calendar
   // (the per-tournament keys change week to week); everything else is static.
-  const oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly);
+  const oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly || browseCacheOnly);
   // Table Tennis is winner-odds (moneyline) ONLY — it has no Odds API keys and
   // comes from the Bovada fallback, which lists only the match moneyline.
   // Tennis carries the match winner (h2h), game spread (handicap), and Total
@@ -90,6 +101,7 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
     // Fetch each underlying Odds API key (cached per key) and merge. Each key
     // is best-effort: one dead/empty league (common late-season) must not wipe
     // out the others, so a per-key failure resolves to [] rather than throwing.
+    let unavailableCacheKeys = 0;
     const perKey = await Promise.all(
       oddsKeys.map(async (key) => {
         const cacheKey = `odds:${key}:${regions}:v4`;
@@ -106,14 +118,24 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
               load, ttlMs, maxCredits: bulkMarkets.split(",").length,
             });
           }
-          return await cachedJson(cacheKey, ttlMs, () =>
-            regions === "us" ? rememberOddsCacheFill(cacheKey, ttlMs, load) : load());
+          if (browseCacheOnly) return await readCoachOddsCache<RawOddsGame[]>(cacheKey);
+          return await cachedJson(cacheKey, ttlMs, () => rememberOddsCacheFill(cacheKey, ttlMs, load));
         } catch {
+          if (coachCacheOnly) unavailableCacheKeys++;
           return [] as RawOddsGame[];
         }
       }),
     );
     let games = perKey.flat();
+    if (coachCacheOnly && unavailableCacheKeys > 0 && unavailableCacheKeys === oddsKeys.length) {
+      res.status(409).json({ code: "COACH_ODDS_CACHE_MISS" });
+      return;
+    }
+
+    if (openedEvent) {
+      games = games.filter(g => g.id === openedEvent);
+      if (!games.length) { res.json([]); return; }
+    }
 
     // ── Finished World Cup game suppression ──────────────────────────────
     // The Odds API keeps a match in its feed during play and for a while
@@ -214,7 +236,7 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
     // alt/period fetch entirely — those endpoints serve period ladders that
     // don't exist for them. Tennis still gets its main spreads/totals from the
     // bulk call above; it just has no per-event alt/period markets to add.
-    const upcoming = skipAltPeriod ? [] : games.filter((g) => {
+    const upcoming = skipAltPeriod || (browseCacheOnly && !openedEvent) ? [] : games.filter((g) => {
       const t = new Date(g.commence_time).getTime();
       return !isNaN(t) && t > (scheduled ? now : now - 30 * 60 * 1000) && t < now + WINDOW_MS;
     }).slice(0, 20); // cap credit spend — raised for full-board period/alt coverage
@@ -319,7 +341,7 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
       // by market key -> outcome (name|point) -> list of {book, price}.
       const mainByMarket = new Map<
         string,
-        Map<string, { name: string; point: number | null; books: Array<{ book: string; price: number; point: number | null }> }>
+        Map<string, { name: string; point: number | null; books: Array<{ book: string; price: number; point: number | null; sourceUpdatedAt?: string }> }>
       >();
       for (const b of g.bookmakers ?? []) {
         const bookName = b.title || b.key || "Book";
@@ -332,7 +354,7 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
             const k = `${o.name}|${point ?? ""}`;
             let entry = bucket.get(k);
             if (!entry) { entry = { name: o.name, point, books: [] }; bucket.set(k, entry); }
-            entry.books.push({ book: bookName, price: Math.round(o.price), point });
+            entry.books.push({ book: bookName, price: Math.round(o.price), point, sourceUpdatedAt: m.last_update ?? b.last_update });
           }
         }
       }
@@ -391,6 +413,7 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
           return {
             name: o.name,
             price: best ? best.price : 0,
+            sourceUpdatedAt: best?.sourceUpdatedAt,
             point: o.point,
             books,
             noVigFair,

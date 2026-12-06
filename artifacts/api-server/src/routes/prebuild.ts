@@ -30,7 +30,13 @@ router.post("/prebuild/cron", async (req, res) => {
   }
   try {
     const result = await runPrebuildJobs();
-    res.json(result);
+    const boardArchive = process.env.COACH_BOARD_ARCHIVE_ENABLED === "1"
+      ? await import("../lib/coachBoardArchive.js").then(module => module.archiveSharedCoachBoard()).catch(err => {
+        logger.error({ err }, "Coach board archive failed");
+        return { status: "error" };
+      })
+      : { status: "disabled" };
+    res.json({ ...result, boardArchive });
   } catch (err) {
     logger.error({ err }, "prebuild cron failed");
     res.status(500).json({ error: "cron failed" });

@@ -23,3 +23,44 @@ test("Coach reports a cold or expired board before any fallback can run", async 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls, 0);
 });
+
+test("warmed quotes expire; a capped refresh is deduplicated and fills only the next read", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const { createCoachOddsReader } = await import("./coachOddsCache.ts");
+  const { cacheGet } = await import("./store.ts");
+  const key = "coach-cache-test:expiry-refill";
+  const reservations = [];
+  const read = createCoachOddsReader(async (...args) => { reservations.push(args); return true; });
+  const fetchNext = t.mock.fn(async signal => {
+    assert.equal(signal.aborted, false);
+    return [{ id: "new" }];
+  });
+  await cacheSet(key, await rememberOddsCacheFill(key, 5_000, async () => [{ id: "old" }]), 5_000);
+  t.mock.timers.tick(5_001);
+  const fallback = { maxCredits: 3, ttlMs: 5_000, load: fetchNext };
+  const results = await Promise.allSettled([read(key, fallback), read(key, fallback)]);
+  for (const result of results) {
+    assert.equal(result.status, "rejected");
+    assert.ok(result.reason instanceof CoachOddsCacheMiss);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reservations, [["coach_stale_refresh", 3, 60, true]]);
+  assert.equal(fetchNext.mock.callCount(), 1);
+  assert.deepEqual(await cacheGet(key), [{ id: "new" }]);
+  assert.deepEqual(await read(key), [{ id: "new" }]);
+});
+
+test("provider failure leaves the expired quote unavailable and prevents immediate retry", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 120_000 });
+  const { createCoachOddsReader } = await import("./coachOddsCache.ts");
+  const key = "coach-cache-test:provider-failure";
+  const read = createCoachOddsReader(async () => true);
+  const fallback = { maxCredits: 2, ttlMs: 1_000, load: t.mock.fn(async () => { throw new Error("provider 503"); }) };
+  await cacheSet(key, await rememberOddsCacheFill(key, 1_000, async () => [{ id: "stale" }]), 1_000);
+  t.mock.timers.tick(1_001);
+  await assert.rejects(read(key, fallback), CoachOddsCacheMiss);
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(read(key, fallback), CoachOddsCacheMiss);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fallback.load.mock.callCount(), 1);
+});

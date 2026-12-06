@@ -35,6 +35,7 @@ export const GetOddsResponseItem = zod.object({
   "name": zod.string(),
   "price": zod.number(),
   "point": zod.number().nullish(),
+  "sourceUpdatedAt": zod.string().optional(),
   "books": zod.array(zod.object({
   "book": zod.string(),
   "price": zod.number(),
