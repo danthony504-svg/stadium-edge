@@ -665,6 +665,7 @@ async function buildCoachParlayImpl(opts: {
   const activePropPool = filterUngroundedCoachPropPool(
     hrBoardAsk ? filterHrScorerPoolEntries(scopedPropPool) : scopedPropPool,
     inputs.espnGames,
+    opts.propAudit ? (entry, reason) => groundingReasons.set(propAuditKey(parsedPickFromPoolEntry(entry)), reason) : undefined,
   );
   const propPoolSize = activePropPool.length;
   if (opts.propAudit) {
