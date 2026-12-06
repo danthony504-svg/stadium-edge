@@ -48,7 +48,6 @@ test("actual six-leg Coach build reads warm odds over HTTP with no provider call
     return Response.json([]);
   });
   const phases = createCoachWorkPhases();
-  const start = performance.now();
   const result = await buildCoachParlay({
     requestedLegs: 6, askText: "6 leg UFC moneylines only", signal: AbortSignal.timeout(8_000),
     workPhases: phases,
@@ -57,6 +56,6 @@ test("actual six-leg Coach build reads warm odds over HTTP with no provider call
   assert.equal(warmRequests, 1);
   assert.equal(providerCalls, 0);
   assert.equal(result.picks.length, 0);
-  t.diagnostic(JSON.stringify({ wallMs: Math.round(performance.now() - start), ...phases.snapshot(),
-    games: games.length, legsRequested: 6, legsReturned: result.picks.length, providerCalls }));
+  t.diagnostic(JSON.stringify({ oddsReadMs: phases.snapshot().oddsFetchMs,
+    fixtureGames: games.length, providerCalls, fixtureLegsReturned: result.picks.length }));
 });

@@ -39,3 +39,36 @@ Start at the reset on November 30, 2026 at 6:00 p.m. Central (December 1 at 00:0
 ### Pre-reset release order
 
 Target November 30, 2026 at 6:00 p.m. Central. Export the daily provider usage history with all key text redacted. Create the replacement key and set it in Render and other active secret stores. Integrate current main on staging, complete full API and mobile regressions and both typechecks, and verify that the GitHub `RENDER_DEPLOY_HOOK` is configured, that its target is the production Render service, and whether Render auto-deploys from the production branch. Choose the merge time after those checks. Merge and deploy, confirm one successful call with the replacement, revoke exposed keys, then send a real test alert and confirm delivery. Record any uncovered interval in the reconciliation.
+
+### Coach quote age and Browse limits
+
+The review build uses the provider timestamp and scheduled start to set each
+ticket quote's maximum age. More than 24 hours out, the maximum is four hours.
+From more than one hour through 24 hours out, the maximum is one hour. In the
+final hour, main game lines use five minutes, standard props three minutes, and
+alternates and periods two minutes. Missing, invalid or future source timestamps
+exclude props, alternates and periods, including alternate choices on cards.
+Stored provider responses can survive up to four hours between refreshes and
+retain their original timestamps. The writer cadence and provider budget are
+unchanged by retention.
+
+For an evenly sampled refresh cycle with instant provider updates, the old
+fixed caps with hourly refresh would withhold 91.7% of main lines, 95% of
+props and 96.7% of alternates. At a four-hour cadence, the corresponding
+estimates are 97.9%, 98.8% and 99.2%. These are per-tier planning estimates.
+The share of the actual board withheld at 6 a.m., noon and 6 p.m. Central
+requires timestamped board snapshots. If the final-hour tier refreshes every
+five minutes, the same planning model gives 0%, 40% and 60% withheld. Keep
+the current limits until production captures establish the coverage and cost
+of changing that cadence.
+
+Count `browse odds rate limited` entries by date and `clientKind`. Group by
+`clientKey` to count repeated hits in that UTC day. Hashes are per instance
+unless `ODDS_TELEMETRY_HASH_KEY` is configured across the workspace. Raw account
+IDs and IP addresses are excluded from this event.
+
+Before enabling `COACH_BOARD_ARCHIVE_ENABLED` in production, verify physical
+disk headroom, delivered disk alerts at 70% and 90%, and the size of a
+representative slot. Each slot is capped at 2 MiB gzip, or about 2.67 MiB of
+base64 payload before JSON and database overhead. The 24-slot ring has a
+64 MiB base64 payload ceiling. Archive output records missing cache families.

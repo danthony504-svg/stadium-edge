@@ -18,7 +18,7 @@ function publicBoard(board: CoachTimingBoard | null) {
     markets: game.markets.map(market => ({
       key: market.key,
       outcomes: market.outcomes.map(outcome => ({
-        ...fields(outcome, ["name", "price", "point", "noVigFair", "edge", "bookSpread"]),
+        ...fields(outcome, ["name", "price", "point", "noVigFair", "edge", "bookSpread", "sourceUpdatedAt"]),
         books: outcome.books?.map(book => fields(book, ["book", "price", "point"])),
       })),
     })),
@@ -29,7 +29,7 @@ function publicBoard(board: CoachTimingBoard | null) {
     "eventId", "sourceUpdatedAt", "sportsbook",
   ]));
   const gameLines = (rows: CoachTimingBoard["realOdds"]) => rows?.map(row => fields(row, [
-    "sport", "game", "market", "pick", "odds", "startsAt", "noVigFair", "edge", "bookSpread",
+    "sport", "game", "market", "pick", "odds", "startsAt", "noVigFair", "edge", "bookSpread", "sourceUpdatedAt",
   ]));
   return {
     sports: board.sports, prioritySports: board.prioritySports, slateDay: board.slateDay,

@@ -1,5 +1,5 @@
-import { withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
-import { readCoachOddsCache, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
+import { oddsRequestTelemetry, withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
+import { readCoachOddsCache, rememberCoachOddsSource, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
 import { oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
 import { Router, type IRouter } from "express";
 import { GetOddsQueryParams, GetOddsResponse } from "@workspace/api-zod";
@@ -11,9 +11,10 @@ const router: IRouter = Router();
 
 // Paid Odds API — cap at 60 req/min/IP (cache absorbs most).
 const coachOddsLimit = rateLimit({ windowMs: 60_000, max: 60, name: "odds" });
-const browseOddsLimit = rateLimit({ windowMs: 60_000, max: 30, name: "odds-browse" });
-router.use("/sports/odds", (req, res, next) =>
-  (req.query["coach"] === "1" ? coachOddsLimit : browseOddsLimit)(req, res, next));
+const browseOddsLimit = rateLimit({
+  windowMs: 60_000, max: 30, name: "odds-browse",
+  onLimited: req => req.log.info({ ...oddsRequestTelemetry(), limit: 30, windowMs: 60_000 }, "browse odds rate limited"),
+});
 
 type RawOddsGame = {
   id: string;
@@ -38,7 +39,9 @@ type RawOddsGame = {
   }>;
 };
 
-router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<void> => {
+router.get("/sports/odds", withOddsRequestTelemetry, (req, res, next) =>
+  (req.query["coach"] === "1" ? coachOddsLimit : browseOddsLimit)(req, res, next),
+async (req, res): Promise<void> => {
   const parsed = GetOddsQueryParams.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -116,10 +119,11 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
           if (coachCacheOnly) {
             return await readCoachOddsCache<RawOddsGame[]>(cacheKey, {
               load, ttlMs, maxCredits: bulkMarkets.split(",").length,
-            });
+            }, true);
           }
           if (browseCacheOnly) return await readCoachOddsCache<RawOddsGame[]>(cacheKey);
-          return await cachedJson(cacheKey, ttlMs, () => rememberOddsCacheFill(cacheKey, ttlMs, load));
+          return await cachedJson(cacheKey, ttlMs, () =>
+            rememberOddsCacheFill(cacheKey, ttlMs, () => rememberCoachOddsSource(cacheKey, load)));
         } catch {
           if (coachCacheOnly) unavailableCacheKeys++;
           return [] as RawOddsGame[];
@@ -311,19 +315,19 @@ router.get("/sports/odds", withOddsRequestTelemetry, async (req, res): Promise<v
         try {
           const gamePeriodMarkets = periodMarketsFor(g.sport_key);
           const altCacheKey = `odds:${g.sport_key}:${regions}:alt:${g.id}:v8`;
-          const evGame = coachCacheOnly ? await readCoachOddsCache<RawOddsGame | null>(altCacheKey) : await cachedJson(
+          const evGame = coachCacheOnly ? await readCoachOddsCache<RawOddsGame | null>(altCacheKey, undefined, true) : await cachedJson(
             // Key the per-event alt/period fetch by the event's OWN sport_key
             // (which league/tour it belongs to) so merged multi-key sports hit
             // the correct endpoint and cache bucket. v7 preserves cross-book
             // prices for Steals (us+us2 regions, books[] + no-vig).
             altCacheKey,
             10 * 60 * 1000,
-            async () => {
+            () => rememberCoachOddsSource(altCacheKey, async () => {
               const url = `https://api.the-odds-api.com/v4/sports/${g.sport_key}/events/${g.id}/odds/?apiKey=${apiKey}&regions=${regions}&markets=${gamePeriodMarkets.join(",")}&oddsFormat=american`;
               const r = await oddsProviderFetch(url, caller);
               if (!r.ok) return null;
               return (await r.json()) as RawOddsGame;
-            },
+            }),
           );
           if (!evGame) return;
           const byMarket = mergeAltPeriodMarkets(evGame.bookmakers ?? [], gamePeriodMarkets);

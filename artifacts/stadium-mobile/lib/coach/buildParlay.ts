@@ -1,4 +1,5 @@
-import { coachQuoteMaxAgeMinutes, quoteAgeMinutes } from "./quoteFreshness.ts";
+import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
+import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
 import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.ts";
 import { summarizeCoachGameLineDecisions } from "../coachGameLineProgress.ts";
 import { propBoardPauseMessage, type CoachPropBoardHealth } from "../coachPropBoardHealth.ts";
@@ -1925,7 +1926,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     }
     return [
       note,
-      returned < terminalTarget && expiredQuotes ? "Some odds were too old to use. Try again after the board refreshes." : "",
+      returned < terminalTarget && expiredQuotes ? "Some odds were too old or had no verified timestamp. Try again after the board refreshes." : "",
       unboundExample,
       propPause && returned === 0 ? "Try again after player props return." : "",
       returned < terminalTarget && heldCount > 0
@@ -1937,12 +1938,41 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     ].filter(Boolean).join("\n\n");
   };
   let expiredQuotes = false;
-  function applyQuoteAge(pick: ParsedPick): ParsedPick {
-    const match = !pick.isProp && pick.startsAt && capture.board?.realOdds?.find(row =>
-      row.sport === pick.sport && row.game === pick.game && row.market === pick.market &&
-      row.pick === pick.pick && row.odds === pick.odds && row.startsAt === pick.startsAt);
-    return { ...pick, sourceUpdatedAt: pick.sourceUpdatedAt ?? (match ? match.sourceUpdatedAt : null),
-      maxQuoteAgeMinutes: coachQuoteMaxAgeMinutes(pick.market, pick.isProp, pick.propIsAlt) };
+  let indexedPool: CoachTimingBoard["propPool"];
+  let lookupProp = createExactPropPoolLookup<PropPoolEntry>([]);
+  function applyQuoteAge(pick: ParsedPick): ParsedPick & { maxQuoteAgeMinutes: number } {
+    const board = capture.board;
+    const pool = board?.rawPropPool ?? board?.propPool;
+    if (pool !== indexedPool) {
+      lookupProp = createExactPropPoolLookup(pool ?? []);
+      indexedPool = pool;
+    }
+    const gameQuote = (selection: string, market: string, odds: number) =>
+      pick.startsAt && board?.realOdds?.find(row => row.sport === pick.sport &&
+        row.game === pick.game && row.market === market && row.pick === selection &&
+        row.odds === odds && row.startsAt === pick.startsAt);
+    const quote = pick.isProp ? lookupProp(pick) : gameQuote(pick.pick, pick.market, pick.odds);
+    const sourceUpdatedAt = quote ? quote.sourceUpdatedAt : pick.sourceUpdatedAt;
+    const maxQuoteAgeMinutes = coachQuoteMaxAgeMinutes(pick.market, pick.isProp, pick.propIsAlt, pick.startsAt);
+    const freshRung = (rung: NonNullable<ParsedPick["simAltLines"]>[number] | NonNullable<NonNullable<ParsedPick["altOptions"]>["cushion"]>) => {
+      const market = rung.market ?? pick.market;
+      const alternateQuote = pick.isProp
+        ? pick.eventId && pick.athleteId && pick.propMarketKey
+          ? lookupProp({ ...pick, propLine: rung.line, propSide: rung.side, odds: rung.odds })
+          : undefined
+        : gameQuote(rung.pick, market, rung.odds);
+      return !coachQuoteRejection({ market, propIsAlt: true, sourceUpdatedAt: alternateQuote ? alternateQuote.sourceUpdatedAt : undefined,
+        maxQuoteAgeMinutes: coachQuoteMaxAgeMinutes(market, pick.isProp, true, pick.startsAt) });
+    };
+    const altOptions = pick.altOptions ? { ...pick.altOptions } : undefined;
+    if (altOptions) {
+      for (const type of ["cushion", "value", "highConfidence"] as const) {
+        const rung = altOptions[type];
+        if (rung && !freshRung(rung)) delete altOptions[type];
+      }
+    }
+    return { ...pick, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
+      simAltLines: pick.simAltLines?.filter(freshRung) };
   }
   const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({
     enforceLongTicketLimits: terminalTarget >= 15,
@@ -1954,10 +1984,10 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
-    const age = quoteAgeMinutes(p.sourceUpdatedAt);
-    if (age !== null && age > p.maxQuoteAgeMinutes!) {
+    const freshnessFailure = coachQuoteRejection(p);
+    if (freshnessFailure) {
       expiredQuotes = true;
-      issues.push("quote_expired");
+      issues.push(freshnessFailure);
     }
     // Early recovery and partial-return paths share the final quality authority.
     // Never trust an attached qualified stamp after the score/quote has changed.

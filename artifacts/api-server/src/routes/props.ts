@@ -1,5 +1,5 @@
 import { withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
-import { CoachOddsCacheMiss, readCoachOddsCache } from "../lib/coachOddsCache.js";
+import { CoachOddsCacheMiss, readCoachOddsCache, rememberCoachOddsSource } from "../lib/coachOddsCache.js";
 import { ODDS_QUOTA_EXHAUSTED, OddsQuotaExhausted, oddsDiagnosticCaller, oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
 import { Router, type IRouter } from "express";
 import { ODDS_SPORT_KEYS, ESPN_SPORT_PATHS, cachedJson, rateLimit } from "../lib/sports";
@@ -520,7 +520,9 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
   const coachCacheOnly = caller === "coach_build";
   const propCacheTier = !coachCacheOnly && scopedMarkets.length ? `${cacheTier}:${scopedMarkets.join(",")}` : cacheTier;
   const readPropsCache = <T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> =>
-    coachCacheOnly ? readCoachOddsCache<T>(key) : cachedJson(key, ttlMs, load);
+    coachCacheOnly ? readCoachOddsCache<T>(key, undefined, true) :
+      cachedJson(key, ttlMs, cacheTier === "production" && !scopedMarkets.length
+        ? () => rememberCoachOddsSource(key, load) : load);
   const readOptionalPropsCache = <T>(key: string, ttlMs: number, load: () => Promise<T | null>): Promise<T | null> =>
     readPropsCache(key, ttlMs, load).catch(err => {
       if (err instanceof CoachOddsCacheMiss) return null;

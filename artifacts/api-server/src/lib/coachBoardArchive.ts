@@ -1,7 +1,7 @@
 import { gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { lt } from "drizzle-orm";
-import { cacheGet } from "./store.js";
+import { readStoredCoachOdds } from "./coachOddsCache.js";
 import { ODDS_SPORT_KEYS, resolveOddsKeys } from "./sports.js";
 
 const compress = promisify(gzip);
@@ -11,7 +11,7 @@ const MAX_COMPRESSED_BYTES = 2 * 1024 * 1024;
 const MAX_EVENTS = 600;
 type CachedEvent = { id: string; sport_key: string; commence_time: string };
 
-export async function readCoachArchiveBoard(sports: readonly string[], at = Date.now(), read = cacheGet) {
+export async function readCoachArchiveBoard(sports: readonly string[], at = Date.now(), read = readStoredCoachOdds) {
   const missing: string[] = [];
   const sources: Record<string, unknown> = Object.create(null);
   const events = new Map<string, CachedEvent>();

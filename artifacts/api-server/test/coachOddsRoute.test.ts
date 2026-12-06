@@ -64,7 +64,15 @@ test("Browse lists make no provider calls; an open game fetches just its own alt
     calls.push(new URL(String(input)).pathname);
     return Response.json({ bookmakers: [] });
   });
-  const app = express().use((req, _res, next) => { req.log = logger; next(); }).use(oddsRouter);
+  const logRateLimits: Array<Record<string, unknown>> = [];
+  const app = express().use((req, _res, next) => {
+    const account = req.get("x-test-account");
+    if (account) Object.assign(req, { auth: () => ({ userId: account, tokenType: "session_token" }) });
+    req.log = { info(fields: Record<string, unknown>, message: string) {
+      if (message === "browse odds rate limited") logRateLimits.push(fields);
+    } } as typeof logger;
+    next();
+  }).use(oddsRouter);
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
@@ -83,5 +91,17 @@ test("Browse lists make no provider calls; an open game fetches just its own alt
   let last: Response | undefined;
   for (let i = 0; i < 28; i++) last = await send(path);
   assert.equal(last?.status, 429);
+  assert.equal(logRateLimits.length, 1);
+  assert.equal(logRateLimits[0]?.clientKind, "ip");
+  assert.match(String(logRateLimits[0]?.clientKey), /^[a-f0-9]{24}$/);
+  const auth = { headers: { "x-test-account": "fixture-account" } };
+  const firstSignedIn = await send(path, auth);
+  assert.equal(firstSignedIn.status, 200, "account receives a separate allowance from its IP");
+  for (let i = 0; i < 30; i++) last = await send(path, auth);
+  assert.equal(last?.status, 429);
+  assert.equal(logRateLimits.length, 2);
+  assert.equal(logRateLimits[1]?.clientKind, "user");
+  assert.match(String(logRateLimits[1]?.clientKey), /^[a-f0-9]{24}$/);
+  assert.notEqual(logRateLimits[1]?.clientKey, logRateLimits[0]?.clientKey);
   assert.equal(calls.length, 1);
 });

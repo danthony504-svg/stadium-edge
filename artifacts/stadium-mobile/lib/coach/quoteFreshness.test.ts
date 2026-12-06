@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coachQuoteAgeLabel, coachQuoteMaxAgeMinutes, quoteAgeMinutes } from "./quoteFreshness.ts";
+import { coachQuoteAgeLabel, coachQuoteMaxAgeMinutes, coachQuoteRejection, quoteAgeMinutes } from "./quoteFreshness.ts";
 
 test("main, prop, alternate and period quotes have distinct freshness policies", () => {
   assert.equal(coachQuoteMaxAgeMinutes("Moneyline"), 5);
@@ -14,4 +14,24 @@ test("card copy distinguishes a current, expired and unknown timestamp", () => {
   assert.match(coachQuoteAgeLabel("2026-12-06T18:56:30Z", 3, now), /Odds age <1 min/);
   assert.match(coachQuoteAgeLabel("2026-12-06T18:54:30Z", 2, now), /Odds expired/);
   assert.equal(coachQuoteAgeLabel(undefined, 2, now), "Odds age unavailable");
+});
+
+test("quote limits follow the 4-hour and hourly tiers until the final hour", () => {
+  const now = Date.parse("2026-12-06T18:00:00Z");
+  const start = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  assert.equal(coachQuoteMaxAgeMinutes("Moneyline", false, false, start(1441), now), 240);
+  assert.equal(coachQuoteMaxAgeMinutes("Points", true, false, start(1440), now), 60);
+  assert.equal(coachQuoteMaxAgeMinutes("Q1 Spread", false, false, start(61), now), 60);
+  assert.equal(coachQuoteMaxAgeMinutes("Alt Spread", false, false, start(60), now), 2);
+});
+
+test("props, alternates and periods require a valid non-future source timestamp", () => {
+  const now = Date.parse("2026-12-06T18:00:00Z");
+  for (const pick of [{ market: "Points", isProp: true }, { market: "Alt Spread" }, { market: "Q1 Spread" }]) {
+    for (const sourceUpdatedAt of [undefined, null, "bad", "2026-12-06T18:01:00Z"]) {
+      assert.equal(coachQuoteRejection({ ...pick, sourceUpdatedAt, maxQuoteAgeMinutes: 2 }, now), "quote_timestamp_unverified");
+    }
+    assert.equal(coachQuoteRejection({ ...pick, maxQuoteAgeMinutes: 2, sourceUpdatedAt: "2026-12-06T17:58:00Z" }, now), null);
+    assert.equal(coachQuoteRejection({ ...pick, maxQuoteAgeMinutes: 2, sourceUpdatedAt: "2026-12-06T17:57:59Z" }, now), "quote_expired");
+  }
 });

@@ -64,3 +64,18 @@ test("provider failure leaves the expired quote unavailable and prevents immedia
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(fallback.load.mock.callCount(), 1);
 });
+
+test("Coach retention keeps a board across warm ticks without changing provider timestamps", async t => {
+  const { rememberCoachOddsSource, readStoredCoachOdds } = await import("./coachOddsCache.ts");
+  const now = Date.parse("2026-12-06T18:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const key = "coach-cache-test:retention";
+  const quote = [{ id: "one", last_update: "2026-12-06T17:59:00Z" }];
+  await cacheSet(key, await rememberCoachOddsSource(key, async () => quote), 5 * 60_000);
+  t.mock.timers.tick(60 * 60_000);
+  await assert.rejects(readCoachOddsCache(key), CoachOddsCacheMiss);
+  assert.deepEqual(await readCoachOddsCache(key, undefined, true), quote);
+  assert.deepEqual(await readStoredCoachOdds(key), quote);
+  t.mock.timers.tick(3 * 60 * 60_000 + 1);
+  assert.equal(await readStoredCoachOdds(key), undefined);
+});

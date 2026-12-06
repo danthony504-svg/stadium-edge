@@ -163,7 +163,7 @@ export async function cachedJson<T>(
 const isLoopback = (addr?: string | null): boolean =>
   addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 
-export function rateLimit(opts: { windowMs: number; max: number; name: string }) {
+export function rateLimit(opts: { windowMs: number; max: number; name: string; onLimited?: (req: Request) => void }) {
   const scope = opts.name;
   return (req: Request, res: Response, next: NextFunction): void => {
     // Internal server-to-server fallback self-calls (e.g. /sports/odds falling
@@ -197,6 +197,7 @@ export function rateLimit(opts: { windowMs: number; max: number; name: string })
     rateLimitHit(bucketKey, opts.windowMs, opts.max)
       .then((limited) => {
         if (limited) {
+          opts.onLimited?.(req);
           res.status(429).json({ error: "Too many requests" });
           return;
         }
