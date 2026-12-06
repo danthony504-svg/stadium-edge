@@ -233,18 +233,19 @@ function isGameTotalPick(pick: ParsedPick): boolean {
 
 function bucketKeyForPick(pick: ParsedPick): string | null {
   if (!isGameLinePick(pick) || pick.isProp) return null;
-  if (isGameTotalPick(pick)) return `${pick.game}|game-total`;
+  const event = pick.eventId ? `${pick.sport}:${pick.eventId}` : pick.game;
+  if (isGameTotalPick(pick)) return `${event}|game-total`;
   if (/team total/i.test(pick.market)) {
     const team = pickTeamName(pick.pick);
-    return team ? `${pick.game}|team-total|${norm(team)}` : `${pick.game}|team-total`;
+    return team ? `${event}|team-total|${norm(team)}` : `${event}|team-total`;
   }
   const team = pickTeamName(pick.pick);
-  if (!team) return `${pick.game}|team-sided`;
-  return `${pick.game}|team|${norm(team)}`;
+  if (!team) return `${event}|team-sided`;
+  return `${event}|team|${norm(team)}`;
 }
 
 function pickLegKey(pick: ParsedPick): string {
-  return `${pick.game}|${pick.market}|${pick.pick}|${pick.odds}`;
+  return JSON.stringify([pick.eventId ?? pick.game, pick.market, pick.pick, pick.odds]);
 }
 
 function simForGame(
@@ -458,14 +459,15 @@ export function optimizeGameLinePicksToBestFinalAi(
   for (const pick of picks) {
     const bucket = bucketKeyForPick(pick);
     if (!bucket || bestByBucket.has(bucket)) continue;
-    const evalLinesRaw = evalLinesForGame(pick.game, opts.evalLinesByGame);
+    const eventKey = pick.eventId ? `${pick.sport}:${pick.eventId}` : null;
+    const evalLinesRaw = eventKey ? opts.evalLinesByGame.get(eventKey) ?? [] : evalLinesForGame(pick.game, opts.evalLinesByGame);
     if (!evalLinesRaw.length) continue;
-    const sim = simForGame(pick.game, simByGame);
+    const sim = eventKey ? simByGame.get(eventKey) : simForGame(pick.game, simByGame);
     const evalLines = sim
       ? filterEvalLinesForProjectedMargin(evalLinesRaw, sim)
       : evalLinesRaw;
     if (!evalLines.length) continue;
-    const best = rankBestForBucket(pick, evalLines, sim, opts);
+    const best = rankBestForBucket(pick, evalLines, sim, eventKey ? { ...opts, realOdds: evalLines } : opts);
     if (best) bestByBucket.set(bucket, best);
   }
 

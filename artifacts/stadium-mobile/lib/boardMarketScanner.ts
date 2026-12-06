@@ -46,7 +46,7 @@ import {
   mergeOddsEntries,
   type EvaluatedGameLine,
 } from "./gameLineOptimizer.ts";
-import { gameSimHitForPick, lookupGameSim } from "./gameSimScoring.ts";
+import { gameSimHitForPick } from "./gameSimScoring.ts";
 import {
   deriveCoachScanFailureReason,
   type CoachScanFailureReason,

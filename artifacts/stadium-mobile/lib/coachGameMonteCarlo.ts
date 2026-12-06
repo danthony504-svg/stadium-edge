@@ -446,8 +446,10 @@ export async function supplementCoachGameSimulations(
   realOdds?: RealOddsEntry[],
   evalLinesByGame?: Map<string, RealOddsEntry[]>,
 ): Promise<Map<string, CoachGameSimEntry>> {
+  // Event-bound slate legs already have an event-scoped attempt. A legacy
+  // label-only retry would lose the meeting and can alias another matchup.
   const missing = picks.filter(
-    (p) => isGameLinePick(p) && !coachGameSimForPick(p, existing),
+    (p) => isGameLinePick(p) && !p.eventId && !coachGameSimForPick(p, existing),
   );
   if (!missing.length) return existing;
   const extra = await fetchCoachGameSimulationsForPicks(
@@ -462,7 +464,7 @@ export async function supplementCoachGameSimulations(
   for (const [k, v] of extra) merged.set(k, v);
   for (const p of picks.filter(isGameLinePick)) {
     const sim = coachGameSimForPick(p, merged);
-    if (sim) merged.set(p.game, sim);
+    if (sim && !p.eventId) merged.set(p.game, sim);
   }
   return merged;
 }
@@ -475,7 +477,7 @@ export function aliasCoachGameSimLabels(
   const out = new Map(simByGame);
   for (const p of picks.filter(isGameLinePick)) {
     const sim = coachGameSimForPick(p, out);
-    if (sim) out.set(p.game, sim);
+    if (sim && !p.eventId) out.set(p.game, sim);
   }
   return out;
 }
@@ -484,6 +486,7 @@ export function coachGameSimForPick(
   pick: ParsedPick,
   simByGame: Map<string, CoachGameSimEntry>,
 ): CoachGameSimEntry | undefined {
+  if (pick.eventId) return simByGame.get(`${pick.sport}:${pick.eventId}`);
   const direct = simByGame.get(pick.game);
   if (direct) return direct;
   for (const [label, sim] of simByGame) {
@@ -507,6 +510,7 @@ export function filterNegativeEdgeGameLines(
     const ro = oddsForEdge.find(
       (r) =>
         gameLabelsMatch(r.game, p.game) &&
+        (!p.eventId || (r.eventId ? r.eventId === p.eventId : !!p.startsAt && r.startsAt === p.startsAt)) &&
         r.market === p.market &&
         r.pick === p.pick,
     );
