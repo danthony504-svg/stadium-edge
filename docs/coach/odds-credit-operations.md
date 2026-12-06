@@ -72,3 +72,22 @@ disk headroom, delivered disk alerts at 70% and 90%, and the size of a
 representative slot. Each slot is capped at 2 MiB gzip, or about 2.67 MiB of
 base64 payload before JSON and database overhead. The 24-slot ring has a
 64 MiB base64 payload ceiling. Archive output records missing cache families.
+
+### Coach backend and pre-OTA verification
+
+On the final backend release commit, pass both TypeScript checks and run the
+offline mobile regression suite. Keep the absolute-time seating benchmark in
+a separate serial pre-OTA run so machine load during the full regression suite
+does not turn the timing threshold into a functional regression. From
+`artifacts/stadium-mobile` run:
+
+```sh
+COACH_QA_SKIP_LIVE_TERMINAL=1 node --import ./test/register-hooks.mjs --test --test-timeout=120000 --test-concurrency=1 --test-name-pattern='^(?!.*performance benchmark: multi-event vs single-event 4/8/10 on identical fixtures)' 'lib/**/*.test.ts' test/warmCacheBuild.test.mjs
+node --import ./test/register-hooks.mjs --test --test-concurrency=1 --test-name-pattern='performance benchmark: multi-event vs single-event 4/8/10 on identical fixtures' lib/singleEventSeating.finalVerify.test.ts
+```
+
+Record the isolated benchmark's 4- and 10-leg p95 and retain its 30 ms gate.
+Before publishing the recovery OTA, verify ESPN-event-keyed precompute,
+old and new app/backend compatibility, a full-builder rematch, and the
+rendered card on an installed iPhone. The recovery budgets are 90 seconds
+for 4–7 legs, 110 seconds for 8–9, and 120 seconds for 10–15.
