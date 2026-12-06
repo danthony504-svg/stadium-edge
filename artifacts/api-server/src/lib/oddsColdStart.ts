@@ -1,3 +1,4 @@
+import { countOddsOperationalEvent } from "./oddsOperationalSummary.js";
 import { logger } from "./logger.js";
 import { oddsProviderFetch, reportOddsOperationalAlert, type OddsCaller } from "./oddsProviderQuota.js";
 import { rememberCoachOddsSource } from "./coachOddsCache.js";
@@ -63,6 +64,7 @@ export async function recoverBulkOdds<T>(key: string, markets: string, allowProv
   const cached = await cacheGet<T[]>(bulkOddsCacheKey(key));
   if (cached !== undefined) return cached;
   logger.warn({ sportKey: key }, "bulk odds cache miss");
+  countOddsOperationalEvent("cacheMisses");
   reportOddsOperationalAlert("bulk-odds-cache-miss", `Stadium Edge bulk odds cache miss (${key}).`);
   if (!allowProvider || !fallbackMarkets.has(key)) throw new Error("Bulk odds missing");
   return fill(bulkOddsCacheKey(key), async () => {

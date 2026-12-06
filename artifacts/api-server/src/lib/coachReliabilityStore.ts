@@ -1,3 +1,4 @@
+import { countOddsOperationalEvent } from "./oddsOperationalSummary.js";
 /**
  * Persist Coach fulfillment / integrity reliability events into reliability_events
  * and page Telegram for alertable outcomes (shared fingerprint dedupe).
@@ -289,6 +290,7 @@ export async function recordCoachReliabilityEvent(
     const meta = buildMeta(input);
     const fingerprint = coachAlertFingerprint(meta);
     const summary = coachEventSummary(meta);
+    if (meta.eventType === "coach_grounding_failure") countOddsOperationalEvent("groundingFailures", now);
     const windowStart = new Date(now.getTime() - CRASH_DEDUPE_WINDOW_MS);
     const telegramEligible = shouldAlertCoachEvent(meta);
     const correlationId =
