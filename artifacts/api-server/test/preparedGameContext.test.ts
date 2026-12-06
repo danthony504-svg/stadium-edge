@@ -113,6 +113,32 @@ test("stale and ambiguous events are unusable", async () => {
   assert.deepEqual(await readPreparedGameContexts("soccer"), []);
 });
 
+test("event-keyed precompute keeps two meetings separate in either display order", async () => {
+  const first = fixture("nhl", "990021");
+  const second = fixture("nhl", "990022");
+  second.game.startsAt = new Date(first.now + 2 * 3600_000).toISOString();
+  second.summary.header!.competitions![0]!.date = second.game.startsAt;
+  const original = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const eventId = new URL(String(input)).searchParams.get("event");
+    const game = [first, second].find(({ game }) => game.id === eventId);
+    assert.ok(game);
+    return Response.json(game.summary);
+  };
+  try {
+    assert.equal(await warmPreparedGameContexts("nhl", [first.game, second.game]), 2);
+    for (const fixtures of [[first, second], [second, first]]) {
+      const attached = await attachPreparedGameContexts("nhl", fixtures.map(({ game }) => game));
+      assert.deepEqual(attached.map(game => game.preparedContext?.eventId), fixtures.map(({ game }) => game.id));
+    }
+    assert.equal(await preparedContextForMatch("nhl", "home", "away"), null);
+    assert.equal((await preparedContextForMatch("nhl", "home", "away", undefined, second.game.id))?.eventId, second.game.id);
+    assert.equal(await preparedContextForMatch("nhl", "home", "away", first.game.startsAt, second.game.id), null);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("weather provider failure preserves a verified lineup", async () => {
   const { game, summary } = fixture("nfl", "990004");
   game.homeAbbr = "GB"; summary.gameInfo!.venue!.fullName = "Lambeau Field";

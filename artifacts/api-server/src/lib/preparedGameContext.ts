@@ -25,7 +25,9 @@ export type ContextSummary = {
   boxscore?: { players?: Array<{ team?: { id?: string }; statistics?: Array<{ athletes?: AthleteRow[] }> }> };
   rosters?: Array<{ team?: { id?: string }; roster?: AthleteRow[] }>;
 };
-const key = (sport: string) => `coach-prepared-game:v1:${sport}`;
+const key = (sport: string) => `coach-prepared-game:v2:${sport}`;
+const legacyKey = (sport: string) => `coach-prepared-game:v1:${sport}`;
+type ContextsByEvent = Record<string, PreparedGameContext>;
 const finite = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) ? v : null;
 const norm = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -147,7 +149,7 @@ export async function warmPreparedGameContexts(sport: string, games: ContextGame
     const candidates = games.filter(g => Date.parse(g.startsAt) > now && Date.parse(g.startsAt) < now + 48 * 3600_000).sort((a,b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
     await cacheSet(`coach-prepared-refs:v1:${sport}`, candidates.slice(0, 100), 48 * 3600_000);
     // Bounded background work with fair coverage, never a Coach candidate cap.
-    const previous = await cacheGet<PreparedGameContext[]>(key(sport)) ?? [];
+    const previous = await readPreparedGameContexts(sport);
     const attemptsKey = `coach-prepared-attempts:v1:${sport}`;
     const attempts = await cacheGet<Record<string, number>>(attemptsKey) ?? {};
     const identity = (g: ContextGame) => `${g.id}:${g.startsAt}:${g.homeTeamId}:${g.awayTeamId}`;
@@ -170,7 +172,7 @@ export async function warmPreparedGameContexts(sport: string, games: ContextGame
       }
     }));
     await cacheSet(attemptsKey, Object.fromEntries(candidates.map(g => [identity(g), attempts[identity(g)] ?? 0])), 48 * 3600_000);
-    await cacheSet(key(sport), contexts, PREPARED_GAME_CONTEXT_TTL_MS);
+    await cacheSet(key(sport), Object.fromEntries(contexts.map(c => [c.eventId, c])), PREPARED_GAME_CONTEXT_TTL_MS);
     return contexts.length;
   })).value;
 }
@@ -196,19 +198,35 @@ export async function readPreparedGameContexts(sport: string): Promise<PreparedG
   // Shared-cache outage cannot hold up a Coach request. Never starts a provider fetch.
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const values = await Promise.race([cacheGet<PreparedGameContext[]>(key(sport)), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 40); })]);
+    const values = await Promise.race([(async () => {
+      const byEvent = await cacheGet<ContextsByEvent>(key(sport));
+      return byEvent === undefined ? cacheGet<PreparedGameContext[]>(legacyKey(sport)) : Object.values(byEvent);
+    })(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 40); })]);
     return (values ?? []).filter(c => c.version === 1 && c.sport === sport && c.observedAtMs <= Date.now() && c.expiresAtMs > Date.now() && Date.parse(c.startsAt) > Date.now());
   } catch { return []; } finally { if (timer) clearTimeout(timer); }
 }
 export async function attachPreparedGameContexts<T extends ContextGame>(sport: string, games: T[]): Promise<Array<T & { preparedContext?: PreparedGameContext }>> {
   const contexts = await readPreparedGameContexts(sport);
-  return games.map(game => { const context = contexts.find(c => c.eventId === game.id && c.homeTeamId === game.homeTeamId && c.awayTeamId === game.awayTeamId && Date.parse(c.startsAt) === Date.parse(game.startsAt)); return context ? { ...game, preparedContext: context } : game; });
+  const byEvent = new Map(contexts.map(context => [context.eventId, context]));
+  return games.map(game => {
+    const context = byEvent.get(game.id);
+    return context && context.homeTeamId === game.homeTeamId && context.awayTeamId === game.awayTeamId &&
+      Date.parse(context.startsAt) === Date.parse(game.startsAt)
+      ? { ...game, preparedContext: context }
+      : game;
+  });
 }
 
 /** Match only an unambiguous event; doubleheaders require the exact start time. */
-export async function preparedContextForMatch(sport: string, homeTeamId: string, awayTeamId: string, startsAt?: string): Promise<PreparedGameContext | null> {
+export async function preparedContextForMatch(sport: string, homeTeamId: string, awayTeamId: string, startsAt?: string, espnEventId?: string): Promise<PreparedGameContext | null> {
   if (!homeTeamId || !awayTeamId) return null;
-  const contexts = (await readPreparedGameContexts(sport)).filter(c => c.homeTeamId === homeTeamId && c.awayTeamId === awayTeamId && (startsAt ? Date.parse(c.startsAt) === Date.parse(startsAt) : !c.requiresEventTime));
+  const contexts = (await readPreparedGameContexts(sport)).filter(context => {
+    if (context.homeTeamId !== homeTeamId || context.awayTeamId !== awayTeamId) return false;
+    if (espnEventId && context.eventId !== espnEventId) return false;
+    return startsAt
+      ? Date.parse(context.startsAt) === Date.parse(startsAt)
+      : Boolean(espnEventId) || !context.requiresEventTime;
+  });
   return contexts.length === 1 ? contexts[0]! : null;
 }
 

@@ -1,3 +1,4 @@
+import { countOddsOperationalEvent } from "../lib/oddsOperationalSummary.js";
 import { oddsRequestTelemetry, withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
 import { readCoachOddsCache, rememberCoachOddsSource, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
 import { oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
@@ -113,9 +114,14 @@ async (req, res): Promise<void> => {
         const load = () => fetchBulkOdds<RawOddsGame>(key, bulkMarkets, caller);
         try {
           if (coachCacheOnly || browseCacheOnly) {
+            countOddsOperationalEvent("cacheLookups");
             try {
-              return await readCoachOddsCache<RawOddsGame[]>(cacheKey);
+              const rows = await readCoachOddsCache<RawOddsGame[]>(cacheKey);
+              req.log.info({ caller, sportKey: key, outcome: "hit" }, "bulk odds cache lookup");
+              return rows;
             } catch {
+              countOddsOperationalEvent("cacheMisses");
+              req.log.info({ caller, sportKey: key, outcome: "miss" }, "bulk odds cache lookup");
               try {
                 const providerIndex = sportId === "soccer" ? oddsKeys.indexOf("soccer_uefa_champs_league") : 0;
                 return await recoverBulkOdds<RawOddsGame>(key, bulkMarkets, keyIndex === providerIndex);

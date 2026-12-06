@@ -1,3 +1,4 @@
+import { countOddsOperationalEvent } from "./oddsOperationalSummary.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { rateLimitHit, reserveDailyOddsCredits } from "./store.js";
 import { oddsRequestTelemetry } from "./oddsRequestTelemetry.js";
@@ -78,6 +79,7 @@ async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, 
     const cap = fixedCap ?? (budget != null && /^\d+$/.test(budget) ? Number(budget) : 25);
     if (!await reserveDailyOddsCredits(isTestKey ? "test_key" : caller, reserved, isTestKey ? Math.min(25, cap) : cap, isTestKey)) {
       logger.warn({ ...trace, caller, day, reserved, cap }, "odds provider daily budget reached");
+      if (!isTestKey) countOddsOperationalEvent("budgetBlocks");
       if (!isTestKey) reportOddsOperationalAlert(`budget-${caller}`, `Stadium Edge odds daily budget blocked ${caller} (cap ${cap} reserved credits, UTC day ${day}).`);
       return Response.json({ error_code: "LOCAL_DAILY_CREDIT_BUDGET" }, { status: 403 });
     }

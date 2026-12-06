@@ -1,3 +1,4 @@
+import { logDailyOddsOperationalSummary } from "../lib/oddsOperationalSummary.js";
 import { queueNcaafResearchValidation } from "../lib/ncaafResearchScheduler.js";
 import { queueNcaabResearchValidation } from "../lib/ncaabResearchScheduler.js";
 import { Router, type IRouter, type Request } from "express";
@@ -191,6 +192,7 @@ router.post("/notifications/cron", async (req, res) => {
       logger.warn({ err }, "cron heartbeat write failed");
     }
     logger.info({ summary: result.summary }, "notification cron run");
+    await logDailyOddsOperationalSummary();
     res.json({ ok: true, ...result });
   } catch (err) {
     logger.error({ err }, "notification cron failed");
