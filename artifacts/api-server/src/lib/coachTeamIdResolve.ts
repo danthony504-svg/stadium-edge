@@ -273,3 +273,33 @@ export function bindOddsLabelsToTeamIdMap(
   }
   return { bound, unresolved };
 }
+
+type CoachScheduleEvent = {
+  id: string;
+  sport: string;
+  startsAt: string;
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+  homeAbbr?: string | null;
+  awayAbbr?: string | null;
+  homeTeamId?: string | null;
+  awayTeamId?: string | null;
+};
+
+/** Bind a posted event to a unique ESPN meeting with the same sides and kickoff. */
+export function bindCoachOddsEvent<T extends CoachScheduleEvent>(
+  odds: { sport: string; homeTeam: string; awayTeam: string; commenceTime: string },
+  games: readonly T[],
+): T | undefined {
+  const kickoff = Date.parse(odds.commenceTime);
+  if (!Number.isFinite(kickoff)) return undefined;
+  const matches = games
+    .filter(game => game.id && game.homeTeamId && game.awayTeamId &&
+      sameSportFamily(odds.sport, game.sport) &&
+      [game.homeTeam, game.homeAbbr].some(name => name && teamsMatch(name, odds.homeTeam)) &&
+      [game.awayTeam, game.awayAbbr].some(name => name && teamsMatch(name, odds.awayTeam)))
+    .map(game => ({ game, offset: Math.abs(Date.parse(game.startsAt) - kickoff) }))
+    .filter(row => row.offset <= 60 * 60_000)
+    .sort((a, b) => a.offset - b.offset);
+  return matches[0] && matches[0].offset !== matches[1]?.offset ? matches[0].game : undefined;
+}

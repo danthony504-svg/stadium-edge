@@ -274,11 +274,23 @@ export function bindOddsLabelsToTeamIdMap(
   return { bound, unresolved };
 }
 
+type CoachScheduleEvent = {
+  id: string;
+  sport: string;
+  startsAt: string;
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+  homeAbbr?: string | null;
+  awayAbbr?: string | null;
+  homeTeamId?: string | null;
+  awayTeamId?: string | null;
+};
+
 /** Bind a posted event to a unique ESPN meeting with the same sides and kickoff. */
-export function bindCoachOddsEvent(
+export function bindCoachOddsEvent<T extends CoachScheduleEvent>(
   odds: { sport: string; homeTeam: string; awayTeam: string; commenceTime: string },
-  games: import("./api.ts").EspnGame[],
-): import("./api.ts").EspnGame | undefined {
+  games: readonly T[],
+): T | undefined {
   const kickoff = Date.parse(odds.commenceTime);
   if (!Number.isFinite(kickoff)) return undefined;
   const matches = games
