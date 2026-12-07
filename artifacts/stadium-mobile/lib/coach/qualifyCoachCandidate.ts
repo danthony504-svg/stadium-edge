@@ -28,6 +28,9 @@ import {
 
 /** Bump when qualification/render pipeline semantics change (device diagnostics). */
 export const COACH_PIPELINE_VERSION = "unified-quality-v1";
+// Interim prop edge guard. Retain until per-market settled holdouts pass.
+export const COACH_PROP_MAX_EDGE_POINTS = 15;
+export const COACH_GUARD_VERSION = "unified-quality-v1-prop-edge-v1";
 
 export type CoachRequestStyle = "normal" | "props_only" | "longshot";
 
@@ -41,6 +44,7 @@ export type CoachQualificationReason =
   | "insufficient_sim_provenance"
   | "grade_floor"
   | "confidence_floor"
+  | "prop_edge_outlier"
   | "non_positive_edge"
   | "non_positive_ev"
   | "sim_not_above_implied"
@@ -65,6 +69,8 @@ export type CoachQualifyInput = {
   qualificationReason?: CoachQualificationReason | null;
   finalAiScore?: {
     grade?: string | null;
+    propHolistic?: { missingCount: number } | null;
+    factors?: ReadonlyArray<{ score: number | null }>;
     confidencePct?: number | null;
     edgePct?: number | null;
     simHit?: number | null;
@@ -204,6 +210,14 @@ export function evaluateCoachQualification(
         pipelineVersion,
       };
     }
+  }
+
+  const score = input.finalAiScore;
+  const missingSignals = score?.propHolistic
+    ? score.propHolistic.missingCount > 0
+    : score?.factors?.some(factor => factor.score == null) ?? false;
+  if (isProp && edgePct > COACH_PROP_MAX_EDGE_POINTS && missingSignals) {
+    return { status: "rejected", reason: "prop_edge_outlier", pipelineVersion };
   }
 
   // Shared floor — single source (gameSimQualityGates). No confidence lift.

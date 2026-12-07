@@ -37,6 +37,8 @@ export type SimAltLine = AltRungOption & {
 };
 
 export type ParsedPick = {
+  espnEventId?: string | null;
+  selectedQuoteId?: string | null;
   maxQuoteAgeMinutes?: number;
   coachPropGradeCaution?: string;
   qualificationStatus?: "qualified" | "rejected";

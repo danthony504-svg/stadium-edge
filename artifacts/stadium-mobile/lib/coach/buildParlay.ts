@@ -1,3 +1,4 @@
+import { bindCoachOddsEvent } from "../coachTeamIdResolve.ts";
 import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
 import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
 import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.ts";
@@ -1993,7 +1994,15 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         if (rung && !freshRung(rung)) delete altOptions[type];
       }
     }
-    return { ...pick, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
+    const providerEventId = quote?.eventId ?? pick.eventId;
+    const providerEvent = providerEventId ? board?.oddsGames?.find(odds => odds.id === providerEventId && odds.sport === pick.sport) : undefined;
+    const boundEvent = providerEvent ? bindCoachOddsEvent(providerEvent, board?.espnGames ?? []) : undefined;
+    const espnEventId = boundEvent?.id ?? (quote && "espnEventId" in quote && typeof quote.espnEventId === "string" ? quote.espnEventId : pick.espnEventId);
+    const selectedQuoteId = quote ? [
+      pick.sport, providerEventId, pick.athleteId, pick.propMarketKey ?? pick.market,
+      pick.isProp ? pick.propSide : pick.pick, pick.propLine, pick.sportsbook, pick.odds, sourceUpdatedAt,
+    ].map(value => encodeURIComponent(String(value ?? ""))).join(":") : null;
+    return { ...pick, espnEventId, selectedQuoteId, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
       simAltLines: pick.simAltLines?.filter(freshRung) };
   }
   const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({

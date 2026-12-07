@@ -474,6 +474,7 @@ export async function simPropBatch(
       const line = v.line ?? batchPick?.propLine ?? null;
       const probabilityProvenance = exactMarket10kProvenance({
         hitProbability: v.hitProbability,
+        modelVersion: v.modelVersion,
         simulations: v.simulations,
         sport,
         marketKey,

@@ -3,6 +3,23 @@ const dispositions = new Set(['selected', 'excluded', 'evaluated_not_selected', 
 const terminals = new Set(['completed', 'timed_out', 'cancelled', 'error']);
 const integer = (v: unknown, max: number) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= max;
 const code = (v: unknown, max: number) => typeof v === 'string' && v.length <= max && /^[a-zA-Z0-9_.:-]*$/.test(v);
+const nullableNumber = (v: unknown, min: number, max: number) =>
+  typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : null;
+function selectedAudit(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  return {
+    quoteId: typeof row.quoteId === "string" && row.quoteId.length <= 512 && /^[A-Za-z0-9_.:%!~*'()-]+$/.test(row.quoteId) ? row.quoteId : null,
+    espnEventId: code(row.espnEventId, 96) ? row.espnEventId : null,
+    simHit: nullableNumber(row.simHit, 0, 1),
+    rawEdge: nullableNumber(row.rawEdge, -100, 100),
+    grade: typeof row.grade === "string" && /^(?:[A-D][+-]?|F)$/.test(row.grade) ? row.grade : null,
+    signalCoverage: nullableNumber(row.signalCoverage, 0, 100),
+    missingSignals: Array.isArray(row.missingSignals) ? row.missingSignals.filter(v => code(v, 48)).slice(0, 16) : [],
+    modelVersion: code(row.modelVersion, 96) ? row.modelVersion : null,
+    guardVersion: code(row.guardVersion, 96) ? row.guardVersion : null,
+  };
+}
 /** Strict projection: no names, user asks, arbitrary errors, or provider payloads. */
 export function parseCoachCandidateChunk(raw: unknown) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -29,7 +46,7 @@ export function parseCoachCandidateChunk(raw: unknown) {
     rows.push({ candidateId: r.candidateId as number, kind: r.kind as string, sport: r.sport as string,
       eventId: r.eventId as string, athleteId: r.athleteId as string, market: r.market as string,
       selection: r.selection as string, game: r.game as string, sportsbook: r.sportsbook as string, side: r.side as string, line: r.line as number | null, odds: r.odds as number | null,
-      disposition: r.disposition as string, omittedTransitions: r.omittedTransitions as number, observations });
+      disposition: r.disposition as string, ...(r.disposition === "selected" && r.selectedAudit ? { selectedAudit: selectedAudit(r.selectedAudit) } : {}), omittedTransitions: r.omittedTransitions as number, observations });
   }
   return { version: 1, requestId: b.requestId as string, terminal: b.terminal as string, requested: b.requested as number,
     returned: b.returned as number, omittedObservations: b.omittedObservations as number, chunkIndex: b.chunkIndex as number,

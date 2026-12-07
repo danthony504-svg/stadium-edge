@@ -325,3 +325,23 @@ test("tiered backfill cannot seat shared confidence_floor rejects", async () => 
   // Raw scored without attach still blocked by legQualifiesAtMinGrade → shared qualify.
   assert.equal(backfilled.length, 0);
 });
+
+test("interim prop edge guard rejects over 15 points when grading signals are missing", () => {
+  const raw = (edgePct: number) => withExactMarket10kProvenance({
+    isProp: true,
+    market: "Goals",
+    propMarketKey: "player_goals",
+    sport: "nhl",
+    odds: 180,
+    athleteId: "ath-test-goal",
+    eventId: "evt-test-goal",
+    propSide: "Over",
+    propLine: 0.5,
+    finalAiScore: {
+      grade: "C+", confidencePct: 62, simHit: 0.72, edgePct,
+      propHolistic: { missingCount: 3 },
+    },
+  });
+  assert.equal(qualifyCoachCandidate(raw(36)).reason, "prop_edge_outlier");
+  assert.equal(qualifyCoachCandidate(raw(15)).status, "qualified");
+});

@@ -1,3 +1,4 @@
+import { COACH_PROP_MAX_EDGE_POINTS } from "../lib/coach/qualifyCoachCandidate";
 import Feather from "@expo/vector-icons/Feather";
 import { Text, View } from "react-native";
 
@@ -234,11 +235,13 @@ function HeaderTiles({
   gradeLabel,
   gradeCaption,
   simGradePending,
+  edgeSuspect,
 }: {
   data: CombinedPickScore;
   gradeLabel?: string | null;
   gradeCaption?: string | null;
   simGradePending?: boolean;
+  edgeSuspect?: boolean;
 }) {
   const colors = useColors();
   const scoreColor = useScoreColor();
@@ -247,7 +250,7 @@ function HeaderTiles({
   const gradeColor = notRecommended ? colors.mutedForeground : scoreColor(data.composite);
   const edge = data.edgePct;
   const edgeColor =
-    edge == null ? colors.mutedForeground : edge >= 0 ? colors.success : colors.destructive;
+    edgeSuspect || edge == null ? colors.mutedForeground : edge >= 0 ? colors.success : colors.destructive;
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
       {simGradePending ? null : (
@@ -273,7 +276,7 @@ function HeaderTiles({
           label="Edge"
           value={`${edge >= 0 ? "+" : ""}${edge.toFixed(1)}`}
           valueColor={edgeColor}
-          caption={edge >= 0 ? "Positive Edge" : "Negative Edge"}
+          caption={edgeSuspect ? "Edge suspect" : edge >= 0 ? "Positive Edge" : "Negative Edge"}
           suffix="%"
         />
       ) : null}
@@ -415,6 +418,7 @@ export function ScoreBreakdown({
           gradeLabel={gradeLabel}
           gradeCaption={gradeCaption}
           simGradePending={simGradePending}
+          edgeSuspect={isPropCard && (safe.edgePct ?? 0) > COACH_PROP_MAX_EDGE_POINTS}
         />
         {simulationPending && !simGradePending && !metricsLocked ? (
           <Text
@@ -462,6 +466,7 @@ export function ScoreBreakdown({
         gradeLabel={gradeLabel}
         gradeCaption={gradeCaption}
         simGradePending={simGradePending}
+          edgeSuspect={isPropCard && (safe.edgePct ?? 0) > COACH_PROP_MAX_EDGE_POINTS}
       />
       {simulationPending && !simGradePending && !metricsLocked ? (
         <Text
