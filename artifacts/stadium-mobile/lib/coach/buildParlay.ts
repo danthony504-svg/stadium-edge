@@ -1971,9 +1971,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       indexedPool = pool;
     }
     const gameQuote = (selection: string, market: string, odds: number) =>
-      pick.startsAt && board?.realOdds?.find(row => row.sport === pick.sport &&
+      pick.startsAt ? board?.realOdds?.find(row => row.sport === pick.sport &&
         row.game === pick.game && row.market === market && row.pick === selection &&
-        row.odds === odds && row.startsAt === pick.startsAt);
+        row.odds === odds && row.startsAt === pick.startsAt) : undefined;
     const quote = pick.isProp ? lookupProp(pick) : gameQuote(pick.pick, pick.market, pick.odds);
     const sourceUpdatedAt = quote ? quote.sourceUpdatedAt : pick.sourceUpdatedAt;
     const maxQuoteAgeMinutes = coachQuoteMaxAgeMinutes(pick.market, pick.isProp, pick.propIsAlt, pick.startsAt);
