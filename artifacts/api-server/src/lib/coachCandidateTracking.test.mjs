@@ -23,3 +23,17 @@ test('accepts an actual client report through the backend projection', async () 
  assert.equal(chunk.rows[0].kind, 'game_line');
  assert.equal(chunk.rows[0].observations[0].reason, 'ticket_constraint:per_game_cap');
 });
+
+test('selected quote audit keeps scoring fields and filters unexpected payload', () => {
+ const b = body();
+ b.rows[0].disposition = 'selected';
+ b.rows[0].selectedAudit = { quoteId: 'nhl:id:Over:2.5', espnEventId: '1234567',
+   simHit: 0.6, rawEdge: 8.4, grade: 'B-', signalCoverage: 63, missingSignals: ['injury'],
+   modelVersion: 'count-distribution-v3', guardVersion: 'unified-quality-v1-prop-edge-v1',
+   rawContext: 'not retained' };
+ const out = parseCoachCandidateChunk(b);
+ assert.equal(out.rows[0].selectedAudit.rawEdge, 8.4);
+ assert.equal(out.rows[0].selectedAudit.espnEventId, '1234567');
+ assert.deepEqual(out.rows[0].selectedAudit.missingSignals, ['injury']);
+ assert.ok(!JSON.stringify(out).includes('not retained'));
+});

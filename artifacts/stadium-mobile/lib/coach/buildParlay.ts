@@ -1,3 +1,4 @@
+import { bindCoachOddsEvent } from "../coachTeamIdResolve.ts";
 import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
 import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
 import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.ts";
@@ -108,7 +109,7 @@ import {
   slateAwarePrioritySports,
   sportsPresentOnSlate,
 } from "@/lib/coachPrioritySports";
-import { coachBoardSportsForAsk } from "@/lib/coachPropBoardCoverage";
+import { coachBoardSportsForAsk, coachIdentityHold, coachIdentityScopeHold } from "@/lib/coachPropBoardCoverage";
 import {
   coachAskTeamMissNote,
   coachAskTeamScope,
@@ -1859,6 +1860,8 @@ function appendResearchDisclaimer(note: string | null | undefined): string {
 /** Preparation never extends the foreground deadline or competes with its queue. */
 export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayImpl>[0]): Promise<CoachParlayBuildResult> {
   opts = { ...opts, workPhases: opts.workPhases ?? createCoachWorkPhases(), askText: resolveCoachFollowupAsk(opts.askText, opts.priorUserTexts) };
+  const identityHold = coachIdentityScopeHold(opts.askText);
+  if (identityHold) return { picks: [], note: identityHold, scan: null, timedOut: false, propPoolSize: 0 };
   const researchUnlocked = opts.researchTesterUnlocked === true;
   return runWithResearchTesterUnlockAsync(researchUnlocked, async () => {
   const release = coachContextWarmer.beginForeground();
@@ -1970,9 +1973,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       indexedPool = pool;
     }
     const gameQuote = (selection: string, market: string, odds: number) =>
-      pick.startsAt && board?.realOdds?.find(row => row.sport === pick.sport &&
+      pick.startsAt ? board?.realOdds?.find(row => row.sport === pick.sport &&
         row.game === pick.game && row.market === market && row.pick === selection &&
-        row.odds === odds && row.startsAt === pick.startsAt);
+        row.odds === odds && row.startsAt === pick.startsAt) : undefined;
     const quote = pick.isProp ? lookupProp(pick) : gameQuote(pick.pick, pick.market, pick.odds);
     const sourceUpdatedAt = quote ? quote.sourceUpdatedAt : pick.sourceUpdatedAt;
     const maxQuoteAgeMinutes = coachQuoteMaxAgeMinutes(pick.market, pick.isProp, pick.propIsAlt, pick.startsAt);
@@ -1993,7 +1996,15 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         if (rung && !freshRung(rung)) delete altOptions[type];
       }
     }
-    return { ...pick, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
+    const providerEventId = quote?.eventId ?? pick.eventId;
+    const providerEvent = providerEventId ? board?.oddsGames?.find(odds => odds.id === providerEventId && odds.sport === pick.sport) : undefined;
+    const boundEvent = providerEvent ? bindCoachOddsEvent(providerEvent, board?.espnGames ?? []) : undefined;
+    const espnEventId = boundEvent?.id ?? (quote && "espnEventId" in quote && typeof quote.espnEventId === "string" ? quote.espnEventId : pick.espnEventId);
+    const selectedQuoteId = quote ? [
+      pick.sport, providerEventId, pick.athleteId, pick.propMarketKey ?? pick.market,
+      pick.isProp ? pick.propSide : pick.pick, pick.propLine, pick.sportsbook, pick.odds, sourceUpdatedAt,
+    ].map(value => encodeURIComponent(String(value ?? ""))).join(":") : null;
+    return { ...pick, espnEventId, selectedQuoteId, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
       simAltLines: pick.simAltLines?.filter(freshRung) };
   }
   const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({
@@ -2006,6 +2017,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
+    if (coachIdentityHold(p.sport)) issues.push("identity_source_held");
     const freshnessFailure = coachQuoteRejection(p);
     if (freshnessFailure) {
       expiredQuotes = true;

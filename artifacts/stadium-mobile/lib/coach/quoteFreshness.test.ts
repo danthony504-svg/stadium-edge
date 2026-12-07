@@ -35,3 +35,10 @@ test("props, alternates and periods require a valid non-future source timestamp"
     assert.equal(coachQuoteRejection({ ...pick, maxQuoteAgeMinutes: 2, sourceUpdatedAt: "2026-12-06T17:57:59Z" }, now), "quote_expired");
   }
 });
+
+test("price movement caution begins after five minutes without changing the limit", () => {
+  const now = Date.parse("2026-12-06T19:00:00Z");
+  assert.doesNotMatch(coachQuoteAgeLabel("2026-12-06T18:55:00Z", 60, now), /Price may have moved/);
+  assert.match(coachQuoteAgeLabel("2026-12-06T18:54:59Z", 60, now), /Odds age 5 min.*Price may have moved/);
+  assert.equal(coachQuoteMaxAgeMinutes("player_goals", true, false, "2026-12-06T19:30:00Z", now), 3);
+});

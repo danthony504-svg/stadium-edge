@@ -34,6 +34,10 @@ export function quoteAgeMinutes(updatedAt: string | null | undefined, now = Date
 export function coachQuoteAgeLabel(updatedAt: string | null | undefined, maxMinutes: number, now = Date.now()): string {
   const age = quoteAgeMinutes(updatedAt, now);
   if (age === null) return "Odds age unavailable";
-  if (age > maxMinutes) return `Odds expired · limit ${maxMinutes} min`;
-  return `Odds age ${age < 1 ? "<1" : Math.floor(age)} min · limit ${maxMinutes} min`;
+  const ageLabel = `Odds age ${age < 1 ? "<1" : Math.floor(age)} min · limit ${maxMinutes} min`;
+  return [
+    age > maxMinutes ? "Odds expired" : null,
+    ageLabel,
+    age > 5 ? "Price may have moved" : null,
+  ].filter(Boolean).join(" · ");
 }

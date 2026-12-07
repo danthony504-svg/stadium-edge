@@ -17,6 +17,31 @@ import {
   softSportPreferenceExpandsBoard,
 } from "./chatContextPriority.ts";
 
+export const COACH_IDENTITY_HOLDS = {
+  tabletennis: "no ESPN identity",
+  tennis: "odds cache miss and no verified quote-to-event binding",
+  cricket: "odds cache miss and no verified quote-to-event binding",
+} as const;
+
+export function coachIdentityHold(sport: string | null | undefined): boolean {
+  return Object.hasOwn(COACH_IDENTITY_HOLDS, String(sport ?? "").toLowerCase());
+}
+
+export function coachIdentityScopeHold(askText: string | null | undefined): string | null {
+  const ask = String(askText ?? "");
+  const heldKeywords = /\b(table tennis|ping pong|cricket|tennis|atp|wta)\b/gi;
+  const held = [...ask.matchAll(heldKeywords)].flatMap(match => {
+    const prefix = ask.slice(0, match.index);
+    if (/\b(?:no|not|without|exclude|excluding|skip|avoid)\s+(?:any\s+)?$/i.test(prefix)) return [];
+    const name = match[0].toLowerCase();
+    return [name === "cricket" ? "cricket" : name === "table tennis" || name === "ping pong" ? "tabletennis" : "tennis"] as const;
+  });
+  const included = focalSportsFromText(ask.replace(heldKeywords, " "));
+  if (!held.length || included.size) return null;
+  const labels = { tabletennis: "Table tennis", tennis: "Tennis", cricket: "Cricket" };
+  return [...new Set(held)].map(sport => `${labels[sport]} is on hold in Coach: ${COACH_IDENTITY_HOLDS[sport]}.`).join(" ");
+}
+
 /** Prop-capable leagues (mirrors stadium-mobile PROPS_SPORTS / api-server markets). */
 export const PLAYER_PROP_SPORTS = [
   "mlb",
@@ -44,7 +69,8 @@ export function coachBoardSportsForAsk(
   requestedLegs: number,
   allSports: readonly string[],
 ): string[] {
-  const base = coachBuildSports(askText, requestedLegs, [...allSports]);
+  if (coachIdentityScopeHold(askText)) return [];
+  const base = coachBuildSports(askText, requestedLegs, [...allSports]).filter(sport => !coachIdentityHold(sport));
   const focal = focalSportsFromText(askText);
   const softExpand =
     focal.size > 0 &&

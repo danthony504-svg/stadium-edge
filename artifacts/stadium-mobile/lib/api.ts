@@ -2168,6 +2168,8 @@ export type PropPoolEntry = {
 };
 
 export type PropSimulationResult = {
+  modelVersion?: string;
+  roleChange?: { recentMinutes: number; priorSeasonMinutes: number };
   key: string;
   player: string;
   market: string;

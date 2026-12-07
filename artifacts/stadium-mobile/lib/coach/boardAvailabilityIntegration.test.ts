@@ -14,7 +14,7 @@ const noteFor = (code: "NO_UPCOMING_ODDS" | "ODDS_BOARD_LOAD_FAILED") =>
     propsPending: false, shortfallLead: "quality bar", failureReason: {code, detail: "private diagnostic"} });
 
 // Exercise the real HTTP wrapper + board loader, not a duplicate of its filters.
-for (const sport of ["nba", "wnba", "ncaab", "nfl", "ncaaf", "nhl", "mlb", "soccer", "tennis", "ufc"]) {
+for (const sport of ["nba", "wnba", "ncaab", "nfl", "ncaaf", "nhl", "mlb", "soccer", "ufc"]) {
   test(`${sport}: started and distant quotes never seed a pregame ticket`, async () => {
     const previous = globalThis.fetch;
     const now = Date.now();
@@ -112,7 +112,8 @@ for (const failed of [false, true]) {
 }
 
 for (const reverse of [false, true]) {
-  test(`full NBA builder sends both same-team meetings to simulation (${reverse ? "reversed" : "forward"})`, async () => {
+  test(`full NBA builder sends both same-team meetings to simulation (${reverse ? "reversed" : "forward"})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T16:00:00Z") });
     const previous = globalThis.fetch;
     const now = Date.now();
     const homeTeam = "Houston Rockets";
@@ -127,7 +128,7 @@ for (const reverse of [false, true]) {
     clearCoachContextCache();
     const calls: Array<{ eventId?: string; startsAt?: string }> = [];
     globalThis.fetch = async (input, init) => {
-      const path = new URL(String(input)).pathname;
+      const path = new URL(String(input), "https://coach-fixture.invalid").pathname;
       if (path.endsWith("/sports/games")) return Response.json(events);
       if (path.endsWith("/sports/odds")) return Response.json(events.map((event) => ({
         ...event, id: `odds-${event.id}`, commenceTime: event.startsAt,
@@ -173,3 +174,20 @@ for (const reverse of [false, true]) {
     }
   });
 }
+
+
+test("unverified table tennis, tennis and cricket identities stay off Coach tickets", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("held markets must not touch the odds routes");
+  });
+  for (const [sport, reason] of [
+    ["table tennis", "no ESPN identity"],
+    ["tennis", "odds cache miss"],
+    ["cricket", "odds cache miss"],
+  ]) {
+    const result = await buildCoachParlay({ requestedLegs: 5, askText: `5 leg ${sport}`, signal: new AbortController().signal });
+    assert.equal(result.picks.length, 0);
+    assert.match(result.note, new RegExp(reason!));
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
