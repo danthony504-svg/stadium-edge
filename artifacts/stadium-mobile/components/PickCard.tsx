@@ -1,3 +1,4 @@
+import { propResearchNotes } from "../lib/simulatorPropMetrics";
 import { coachQuoteAgeLabel } from "../lib/coach/quoteFreshness";
 import { PlayerMatchupEvidence } from "@/components/PlayerMatchupEvidence";
 import { sideOf } from "@/lib/pickCardModel";
@@ -946,6 +947,10 @@ export function PickCard({
           Model · {pick.finalAiScore.propProbabilityProvenance?.modelVersion ?? pick.propProbabilityProvenance?.modelVersion ?? "Version unavailable"}
         </Text>
       ) : null}
+      {!premiumLocked && pick.isProp ? propResearchNotes(
+        pick.propMarketKey,
+        (pick.finalAiScore?.propProbabilityProvenance ?? pick.propProbabilityProvenance)?.roleChange,
+      ).map(note => <Text key={note} style={{ color: colors.mutedForeground, fontSize: 12 }}>{note}</Text>) : null}
       {!hideReadout && pick.coachPropGradeCaution ? (
         <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
           Grade guard · {pick.coachPropGradeCaution}

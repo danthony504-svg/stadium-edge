@@ -34,8 +34,6 @@ jobs:
         run: |
           node -e 'const a=require("./app.json").expo;if(a.runtimeVersion!=="1.1.0")process.exit(1); console.log("PREVIEW ONLY — runtime 1.1.0")'
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -891,6 +891,7 @@ export async function buildFootballPropsOnlyTicket(
           const incoming = exactMarket10kProvenance({
             hitProbability: v.hitProbability,
             modelVersion: v.modelVersion,
+            roleChange: v.roleChange,
             simulations: v.simulations,
             sport,
             marketKey,

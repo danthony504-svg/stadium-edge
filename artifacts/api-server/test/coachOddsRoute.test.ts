@@ -3,8 +3,45 @@ import { once } from "node:events";
 import test from "node:test";
 import express from "express";
 import oddsRouter from "../src/routes/odds.js";
+import propsRouter from "../src/routes/props.js";
 import { cacheGet, cacheSet } from "../src/lib/store.js";
 import { logger } from "../src/lib/logger.js";
+
+test("Coach props distinguish an unfilled cache from a cached board without posted props", async t => {
+  const priorKey = process.env.ODDS_API_KEY;
+  process.env.ODDS_API_KEY = "fixture-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.ODDS_API_KEY;
+    else process.env.ODDS_API_KEY = priorKey;
+  });
+  const coldEvent = "e".repeat(32);
+  const emptyEvent = "f".repeat(32);
+  await cacheSet(`props:production:basketball_nba:${emptyEvent}`, {
+    home_team: "Miami Heat", away_team: "Boston Celtics", bookmakers: [],
+  }, 60_000);
+  const send = globalThis.fetch;
+  const provider = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Coach prop reads must stay cache-only");
+  });
+  const app = express().use((req, _res, next) => { req.log = logger; next(); }).use(propsRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = `http://127.0.0.1:${address.port}/sports/props?sport=nba&fullBoard=1&eventId=`;
+  const miss = await send(url + coldEvent);
+  assert.equal(miss.status, 409);
+  assert.equal(miss.headers.get("x-coach-props-cache"), "miss");
+  assert.deepEqual(await miss.json(), { code: "COACH_PROPS_CACHE_MISS", sport: "nba", eventId: coldEvent, props: [] });
+  const empty = await send(url + emptyEvent);
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get("x-coach-props-cache"), "hit");
+  const payload = await empty.json();
+  assert.equal(payload.propsAvailability, "no_props_posted");
+  assert.deepEqual(payload.props, []);
+  assert.equal(provider.mock.callCount(), 0);
+});
 
 test("context and per-event odds churn cannot evict the seeded bulk board", async () => {
   const key = "odds:fixture_bulk:us:v4";

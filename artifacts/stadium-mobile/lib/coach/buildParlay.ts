@@ -37,6 +37,7 @@ import {
   getGames,
   getLiveOdds,
   getCoachOdds,
+  type CoachPropEventAvailability,
   type EspnGame,
   type MatchupHistoryEntry,
   type OddsGame,
@@ -109,7 +110,7 @@ import {
   slateAwarePrioritySports,
   sportsPresentOnSlate,
 } from "@/lib/coachPrioritySports";
-import { coachBoardSportsForAsk } from "@/lib/coachPropBoardCoverage";
+import { coachBoardSportsForAsk, coachIdentityHold, coachIdentityScopeHold } from "@/lib/coachPropBoardCoverage";
 import {
   coachAskTeamMissNote,
   coachAskTeamScope,
@@ -236,6 +237,7 @@ export async function loadScanInputs(
   onPropBoardHealth?: (health: CoachPropBoardHealth) => void,
   workPhases?: CoachWorkPhases,
   requestId?: string,
+  onPropEventAvailability?: (game: OddsGame, availability: CoachPropEventAvailability) => void,
 ): Promise<{
   espnGames: EspnGame[];
   oddsGames: OddsGame[];
@@ -340,7 +342,7 @@ export async function loadScanInputs(
     gameLinesOnly,
     allowNcaafPlayerProps: askAllowsNcaafPlayerProps(askText),
   });
-  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys, requestId)).catch(
+  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys, requestId, onPropEventAvailability)).catch(
     () => [] as PropPoolEntry[],
   );
   const liveFeed = await liveFeedPromise;
@@ -395,6 +397,7 @@ async function buildCoachParlayImpl(opts: {
    * clock here — the monotonic deadline already includes load time.
    */
   onPropBoardHealth?: (health: CoachPropBoardHealth) => void;
+  onPropEventAvailability?: (game: OddsGame, availability: CoachPropEventAvailability) => void;
   onBoardSnapshot?: (board: CoachTimingBoard, complete: boolean) => void;
   onTimingState?: (timing: CoachRequestTiming) => void;
   onUnboundGames?: (names: readonly string[]) => void;
@@ -538,6 +541,7 @@ async function buildCoachParlayImpl(opts: {
       opts.onPropBoardHealth,
       opts.workPhases,
       opts.reliabilityRequestId,
+      opts.onPropEventAvailability,
     );
     opts.onBoardSnapshot?.(inputs, !loadArm.signal.aborted);
   } finally {
@@ -1860,6 +1864,8 @@ function appendResearchDisclaimer(note: string | null | undefined): string {
 /** Preparation never extends the foreground deadline or competes with its queue. */
 export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayImpl>[0]): Promise<CoachParlayBuildResult> {
   opts = { ...opts, workPhases: opts.workPhases ?? createCoachWorkPhases(), askText: resolveCoachFollowupAsk(opts.askText, opts.priorUserTexts) };
+  const identityHold = coachIdentityScopeHold(opts.askText);
+  if (identityHold) return { picks: [], note: identityHold, scan: null, timedOut: false, propPoolSize: 0 };
   const researchUnlocked = opts.researchTesterUnlocked === true;
   return runWithResearchTesterUnlockAsync(researchUnlocked, async () => {
   const release = coachContextWarmer.beginForeground();
@@ -1905,6 +1911,16 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     if (!lines.has(game)) lines.set(game, `${pick.game} · ${pick.pick}`);
   };
   const propBoardStatus: { health?: CoachPropBoardHealth } = {};
+  const propEvents = new Map<string, CoachPropEventAvailability>();
+  const propAvailabilityNote = () => {
+    const states = [...propEvents.values()];
+    const misses = states.filter(state => state === "cache_miss").length;
+    if (misses) return `Props not loaded for ${misses} ${misses === 1 ? "game" : "games"}.`;
+    if (states.length && states.every(state => state === "no_props_posted")) {
+      return "No player props posted for the loaded games.";
+    }
+    return "";
+  };
   let propScanProgress: import("../boardMarketScanner.ts").CoachPropScanProgress | undefined;
   const cutoffPhase = (timing?: CoachRequestTiming) => {
     if (timing?.timeoutReason === "load_deadline" || timing?.pendingOperation === "load" || !timing?.loadMs) {
@@ -1944,11 +1960,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
           progress.rejected ? `First rejection for ${progress.rejected} of ${progress.evaluated} evaluated sides: ${progress.firstRejections.join(", ")}.` : "",
         ].filter(Boolean).join(" "),
         unboundExample,
+        propAvailabilityNote(),
         propPause || `Time ran out while ${cutoffPhase(timing)}. Retry this ticket to use the same request.`,
       ].join("\n");
     }
     return [
-      note,
+      returned === 0 ? propAvailabilityNote() || note : note,
+      returned > 0 && returned < terminalTarget ? propAvailabilityNote() : "",
       returned < terminalTarget && !terminalConstraint.propsOnly && (terminalConstraint.gameLinesOnly || heldCount > 0)
         ? "Spread and total legs are held pending calibration. Moneyline model edge is limited to 15 percentage points, or 10 points at plus money."
         : "",
@@ -2015,6 +2033,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
+    if (coachIdentityHold(p.sport)) issues.push("identity_source_held");
     const freshnessFailure = coachQuoteRejection(p);
     if (freshnessFailure) {
       expiredQuotes = true;
@@ -2094,6 +2113,10 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
           opts.onTimingState?.(timing);
         },
         onPropBoardHealth: health => { propBoardStatus.health = health; },
+        onPropEventAvailability: (game, availability) => {
+          if (!closed) propEvents.set(JSON.stringify([game.sport, game.id]), availability);
+          opts.onPropEventAvailability?.(game, availability);
+        },
         onPropScanProgress: progress => { if (!closed) propScanProgress = progress; },
         onCutoffCandidates: candidates => {
           if (closed || signal.aborted) return;

@@ -83,3 +83,42 @@ export function nhlPriorsFromCareerStats(source: NhlCareerStats, currentSeason: 
   }
   return result;
 }
+
+export type NhlRoleChange = { recentMinutes: number; priorSeasonMinutes: number };
+
+function iceMinutes(value: string | undefined): number | null {
+  const parts = /^(\d+):([0-5]\d)$/.exec(value ?? "");
+  if (!parts) return null;
+  const minutes = Number(parts[1]) + Number(parts[2]) / 60;
+  return minutes > 0 && minutes <= 65 ? minutes : null;
+}
+
+export function nhlPriorSeasonIceTime(source: NhlCareerStats, currentSeason: number): number | null {
+  if (!source.filters?.some(filter => filter.name === "seasontype" && filter.value === "2")) return null;
+  const category = source.categories?.find(row => row.displayName?.trim() === "Regular Season" &&
+    row.names?.includes("timeOnIcePerGame"));
+  if (!category?.names) return null;
+  const toiIndex = category.names.indexOf("timeOnIcePerGame");
+  const gpIndex = category.names.indexOf("games");
+  const rows = category.statistics?.filter(row => row.season?.year === currentSeason - 1) ?? [];
+  const aggregate = rows.find(row => !row.teamId);
+  let total = 0;
+  let games = 0;
+  for (const row of aggregate ? [aggregate] : rows) {
+    const toi = iceMinutes(row.stats?.[toiIndex]);
+    const gp = int(row.stats?.[gpIndex]);
+    if (toi == null || !gp) continue;
+    total += toi * gp;
+    games += gp;
+  }
+  return games ? total / games : null;
+}
+
+export function nhlRoleChange(recent: ReadonlyArray<{ stats: Record<string, string> }>, prior: number | null | undefined): NhlRoleChange | undefined {
+  if (!prior || recent.length < 5) return undefined;
+  const values = recent.slice(0, 5).map(row => iceMinutes(row.stats.TOI ?? row.stats["TOI/G"] ?? row.stats.timeOnIce));
+  if (values.some(value => value == null)) return undefined;
+  const mean = values.reduce<number>((total, value) => total + (value ?? 0), 0) / 5;
+  if (Math.abs(mean - prior) < Math.max(2, 0.15 * prior)) return undefined;
+  return { recentMinutes: mean, priorSeasonMinutes: prior };
+}

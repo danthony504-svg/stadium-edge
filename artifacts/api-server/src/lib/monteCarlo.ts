@@ -1,4 +1,4 @@
-import type { CountRatePrior } from "./nhlPropCountPrior.js";
+import type { CountRatePrior, NhlRoleChange } from "./nhlPropCountPrior.js";
 // Monte Carlo prop simulator — 10,000 draws per prop using real game-log samples,
 // pace, minutes, injuries, matchup splits, weather (MLB), and recent form.
 // Outputs hit probability, most-likely stat line, and a confidence score.
@@ -34,6 +34,7 @@ export type PropSimulationContext = {
   /** Per-game stat values, newest first. */
   recentValues: number[];
   countPosterior?: CountRatePrior;
+  roleChange?: NhlRoleChange;
   vsOpponentValues?: number[];
   homeValues?: number[];
   awayValues?: number[];

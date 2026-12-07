@@ -295,6 +295,13 @@ async function getJsonAttempts<T>(
         return data;
       }
       observed = true;
+      if (res.status === 409 && path.startsWith("/sports/props?")) {
+        const body = await res.json().catch(() => null) as { code?: string } | null;
+        if (body?.code === "COACH_PROPS_CACHE_MISS") {
+          boardCircuit?.observe(res.status, Date.now() - attemptStarted);
+          throw new Error("HTTP 409 COACH_PROPS_CACHE_MISS");
+        }
+      }
       const quota = boardCircuit && res.status === 429
         ? await res.clone().json().catch(() => null) as { code?: string; resetAt?: string } | null
         : null;
@@ -794,6 +801,7 @@ export type PropsResponse = {
   away: string | null;
   bookmaker: string | null;
   props: PlayerProp[];
+  propsAvailability?: "cache_miss" | "no_props_posted";
   /** First-class Odds / ESPN event ids (also nested under identity). */
   oddsEventId?: string | null;
   espnEventId?: string | null;
@@ -807,6 +815,8 @@ export type PropsResponse = {
     [key: string]: unknown;
   } | null;
 };
+
+export type CoachPropEventAvailability = NonNullable<PropsResponse["propsAvailability"]> | "loaded" | "unknown";
 
 // Sports the props endpoint actually serves (MARKETS_BY_SPORT in props.ts).
 // Tennis/ufc return [] upstream. Soccer serves props ONLY for the FIFA World Cup
@@ -1128,7 +1138,10 @@ export async function getProps(args: GetPropsArgs, signal?: AbortSignal, boardCi
   // Props fan out 3 Odds API calls + roster lookups — cold hosts often exceed 12s.
   try {
     return await getJsonUncached<PropsResponse>(`/sports/props?${q.toString()}`, signal, 30_000, boardCircuit, args.fullBoard ? coachOddsHeaders(args.coachRequestId) : undefined);
-  } catch {
+  } catch (error) {
+    if (args.fullBoard && error instanceof Error && error.message === "HTTP 409 COACH_PROPS_CACHE_MISS") {
+      return { home: args.home ?? null, away: args.away ?? null, bookmaker: null, props: [], propsAvailability: "cache_miss" };
+    }
     return { home: null, away: null, bookmaker: null, props: [] };
   }
 }
@@ -1202,14 +1215,15 @@ export async function getPropsWithPrizePicksFallback(
   if (!args?.sport || !args?.eventId) {
     return { home: null, away: null, bookmaker: null, props: [] };
   }
+  let primary: PropsResponse | undefined;
   try {
-    const r = await getProps(args, signal, boardCircuit);
-    if (Array.isArray(r.props) && r.props.length > 0) return r;
+    primary = await getProps(args, signal, boardCircuit);
+    if (Array.isArray(primary.props) && primary.props.length > 0) return primary;
   } catch {
     // Upstream 502 (e.g. stale deploy passing ESPN ids to Odds API) — try PP.
   }
   if (!args.home || !args.away || (boardCircuit && !boardCircuit.allowsAttempt())) {
-    return { home: args.home ?? null, away: args.away ?? null, bookmaker: null, props: [] };
+    return primary ?? { home: args.home ?? null, away: args.away ?? null, bookmaker: null, props: [] };
   }
   try {
     const pp = await getPrizePicksProps(
@@ -1230,9 +1244,9 @@ export async function getPropsWithPrizePicksFallback(
         priceSource: "PrizePicks" as const,
         overBook: p.overBook ?? "PrizePicks",
       }));
-    return { ...pp, props };
+    return { ...pp, props, propsAvailability: primary?.propsAvailability };
   } catch {
-    return { home: args.home, away: args.away, bookmaker: null, props: [] };
+    return primary ?? { home: args.home, away: args.away, bookmaker: null, props: [] };
   }
 }
 
@@ -2169,6 +2183,7 @@ export type PropPoolEntry = {
 
 export type PropSimulationResult = {
   modelVersion?: string;
+  roleChange?: { recentMinutes: number; priorSeasonMinutes: number };
   key: string;
   player: string;
   market: string;
@@ -5471,6 +5486,7 @@ export async function fetchFullBoardPropPool(
   onHealth?: (health: CoachPropBoardHealth) => void,
   marketKeys?: readonly string[] | null,
   coachRequestId?: string,
+  onEventAvailability?: (game: OddsGame, availability: CoachPropEventAvailability) => void,
 ): Promise<PropPoolEntry[]> {
   const circuit = createCoachPropBoardHealth(Date.now, onHealth);
   const poolKey = (e: PropPoolEntry) =>
@@ -5544,6 +5560,7 @@ export async function fetchFullBoardPropPool(
       const fetched = responses[j];
       if (!fetched) continue;
       const { r, ids } = fetched;
+      onEventAvailability?.(g, r.propsAvailability ?? (r.props?.length ? "loaded" : "unknown"));
       const game = `${g.awayTeam} @ ${g.homeTeam}`;
       const priced = (r.props ?? []).filter((p) => p.overPrice != null || p.underPrice != null);
       // Source of Coach board prop↔game labels: never stamp Away @ Home onto a

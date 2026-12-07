@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nhlCountPriorMarket, nhlPriorsFromCareerStats } from "../src/lib/nhlPropCountPrior.ts";
+import { nhlCountPriorMarket, nhlPriorsFromCareerStats, nhlRoleChange } from "../src/lib/nhlPropCountPrior.ts";
 
 test("NHL prior excludes the current season and uses an aggregate for a traded player", () => {
   const row = (year: number, games: number, goals: number, teamId?: string) => ({
@@ -27,4 +27,11 @@ test("NHL prior excludes the current season and uses an aggregate for a traded p
   assert.deepEqual(nhlPriorsFromCareerStats({ ...source, filters: [{ name: "seasontype", value: "3" }] }, 2027), {});
   assert.equal(nhlCountPriorMarket("player_goals_alternate"), "player_goals");
   assert.equal(nhlCountPriorMarket("player_shots_on_goal"), undefined);
+});
+
+test("role warning compares verified five-game ice time with prior season", () => {
+  const games = Array.from({ length: 5 }, () => ({ stats: { "TOI/G": "21:00" } }));
+  assert.deepEqual(nhlRoleChange(games, 16), { recentMinutes: 21, priorSeasonMinutes: 16 });
+  assert.equal(nhlRoleChange(games, 20), undefined);
+  assert.equal(nhlRoleChange(games.slice(0, 4), 16), undefined);
 });

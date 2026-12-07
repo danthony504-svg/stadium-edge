@@ -14,7 +14,7 @@ const noteFor = (code: "NO_UPCOMING_ODDS" | "ODDS_BOARD_LOAD_FAILED") =>
     propsPending: false, shortfallLead: "quality bar", failureReason: {code, detail: "private diagnostic"} });
 
 // Exercise the real HTTP wrapper + board loader, not a duplicate of its filters.
-for (const sport of ["nba", "wnba", "ncaab", "nfl", "ncaaf", "nhl", "mlb", "soccer", "tennis", "ufc"]) {
+for (const sport of ["nba", "wnba", "ncaab", "nfl", "ncaaf", "nhl", "mlb", "soccer", "ufc"]) {
   test(`${sport}: started and distant quotes never seed a pregame ticket`, async () => {
     const previous = globalThis.fetch;
     const now = Date.now();
@@ -174,3 +174,20 @@ for (const reverse of [false, true]) {
     }
   });
 }
+
+
+test("unverified table tennis, tennis and cricket identities stay off Coach tickets", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("held markets must not touch the odds routes");
+  });
+  for (const [sport, reason] of [
+    ["table tennis", "no ESPN identity"],
+    ["tennis", "odds cache miss"],
+    ["cricket", "odds cache miss"],
+  ]) {
+    const result = await buildCoachParlay({ requestedLegs: 5, askText: `5 leg ${sport}`, signal: new AbortController().signal });
+    assert.equal(result.picks.length, 0);
+    assert.match(result.note, new RegExp(reason!));
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});

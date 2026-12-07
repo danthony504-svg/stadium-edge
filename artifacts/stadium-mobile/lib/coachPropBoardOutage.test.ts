@@ -89,3 +89,33 @@ test("provider quota code opens the board circuit without waiting for three 502s
     assert.match(propBoardPauseMessage(reports.at(-1)), /quota resets \(Nov 30, 6:00 PM Central\)/);
   } finally { globalThis.fetch = original; }
 });
+
+for (const cacheMiss of [true, false]) {
+  test(cacheMiss ? "Coach reports distinct missing prop games" : "Coach identifies a loaded board with no posted props", async t => {
+    const board = games.slice(0, 2).map((game, i) => ({
+      ...game,
+      commenceTime: new Date(Date.now() + (65 + i) * 60_000).toISOString(),
+    }));
+    const queried = new Set<string>();
+    t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input), "https://fixture.invalid");
+      if (url.pathname.endsWith("/sports/props")) {
+        queried.add(url.searchParams.get("eventId") ?? "");
+        return cacheMiss
+          ? Response.json({ code: "COACH_PROPS_CACHE_MISS", props: [] }, { status: 409 })
+          : Response.json({ props: [], propsAvailability: "no_props_posted" });
+      }
+      if (url.pathname.endsWith("/sports/odds")) return Response.json(board);
+      if (url.pathname.endsWith("/sports/live-odds")) return Response.json({ odds: [] });
+      if (url.pathname.endsWith("/sports/simulate/props")) assert.fail("no posted props to simulate");
+      return Response.json([]);
+    });
+    const result = await buildCoachParlay({
+      requestedLegs: 10, askText: "10 leg NBA player props", signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(result.picks.length, 0);
+    assert.equal(queried.size, 2);
+    assert.match(result.note, cacheMiss ? /Props not loaded for 2 games/ : /No player props posted/);
+    if (!cacheMiss) assert.doesNotMatch(result.note, /Props not loaded/);
+  });
+}

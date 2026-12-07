@@ -26,7 +26,14 @@ function requestFields(req: Request) {
 
 export function withOddsRequestTelemetry(req: Request, res: Response, next: NextFunction) {
   const fields = requestFields(req);
-  res.once("finish", () => req.log.info({ ...fields, status: res.statusCode }, "odds route response"));
+  res.once("finish", () => {
+    const propsCache = res.getHeader("x-coach-props-cache");
+    req.log.info({ ...fields, status: res.statusCode, ...(propsCache ? {
+      propsCache,
+      sport: clean(typeof req.query.sport === "string" ? req.query.sport : undefined),
+      eventId: clean(typeof req.query.eventId === "string" ? req.query.eventId : undefined),
+    } : {}) }, "odds route response");
+  });
   telemetry.run(fields, next);
 }
 

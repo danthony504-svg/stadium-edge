@@ -922,6 +922,22 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
     // fullBoard=1 (Coach scan only) also keeps milestone yard/attempt numbers
     // too far from main for the default cap (150 / 175 / …).
     const allRows = Array.from(byKey.values());
+    if (coachCacheOnly) {
+      res.set("x-coach-props-cache", "hit");
+      if (!allRows.some(row => row.overPrice != null || row.underPrice != null) && sport !== "soccer") {
+        res.json({
+          ...buildPropsResponsePayload({
+            home: data.home_team ?? (homeName || null),
+            away: data.away_team ?? (awayName || null),
+            props: [],
+            sport,
+            identity: null,
+          }),
+          propsAvailability: "no_props_posted",
+        });
+        return;
+      }
+    }
     const aggregatedRows = aggregatePropRowsWithAltTrim(allRows, { fullBoard });
     const mains = allRows.filter((r) => !r.alt);
 
@@ -1190,9 +1206,12 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
     );
   } catch (err) {
     if (err instanceof CoachOddsCacheMiss) {
-      res.json(buildPropsResponsePayload({
-        home: homeName || null, away: awayName || null, props: [], sport, identity: identityDiag,
-      }));
+      res.set("x-coach-props-cache", "miss").status(409).json({
+        code: "COACH_PROPS_CACHE_MISS",
+        sport,
+        eventId,
+        props: [],
+      });
       return;
     }
     if (err instanceof OddsQuotaExhausted) {

@@ -41,6 +41,7 @@ export type CachedPropSimCtx = {
   fingerprint: string;
   recentValues: number[];
   countPosterior?: PropSimulationContext["countPosterior"];
+  roleChange?: PropSimulationContext["roleChange"];
   /** Full-season (or best available) baseline for venue/matchup ratios. */
   seasonValues?: number[];
   vsOpponentValues: number[];
@@ -90,6 +91,7 @@ export function cachedPropSimCtxFromContext(ctx: PropSimulationContext): CachedP
     fingerprint,
     recentValues: [...(ctx.recentValues ?? [])],
     countPosterior: ctx.countPosterior,
+    roleChange: ctx.roleChange,
     // home/away on ctx are full-season venue series after wiring; season baseline
     // falls back to recent when seasonGames were unavailable.
     seasonValues: [
@@ -178,6 +180,7 @@ export function propSimulationContextFromCached(
     side: req.side,
     recentValues: [...cached.recentValues],
     countPosterior: cached.countPosterior,
+    roleChange: cached.roleChange,
     vsOpponentValues: [...cached.vsOpponentValues],
     homeValues: [...cached.homeValues],
     awayValues: [...cached.awayValues],

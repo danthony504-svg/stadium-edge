@@ -36,12 +36,27 @@ export function simulatorPropPick(result: PropSimulationResult): { side: "Over" 
   return selectedProbability > 0.5 ? { side: result.side, probability: selectedProbability } : null;
 }
 
+export function propResearchNotes(
+  market: string | undefined,
+  roleChange?: { recentMinutes: number; priorSeasonMinutes: number },
+): string[] {
+  const notes: string[] = [];
+  if (/^player_shots_on_goal(?:_alternate)?$/.test(market ?? "")) {
+    notes.push("Shots prior unverified");
+  }
+  if (roleChange && Number.isFinite(roleChange.recentMinutes) && Number.isFinite(roleChange.priorSeasonMinutes)) {
+    notes.push(`Ice time changed · ${roleChange.recentMinutes.toFixed(1)} min last 5 vs ${roleChange.priorSeasonMinutes.toFixed(1)} last season`);
+  }
+  return notes;
+}
+
 export function propSimulationEvidence(r: PropSimulationResult): string {
   const count = propSimulationCount(r);
   const history = Number.isFinite(r.sampleGames) ? Math.max(0, Math.trunc(r.sampleGames)) : 0;
   if (count) {
     const version = r.modelVersion ? ` · Model ${r.modelVersion}` : "";
-    return `${count.toLocaleString("en-US")} simulations · ${history} history games${version}`;
+    const notes = propResearchNotes(r.market, r.roleChange);
+    return [`${count.toLocaleString("en-US")} simulations · ${history} history games${version}`, ...notes].join(" · ");
   }
   return r.hitProbability != null
     ? `History estimate · ${history} games · 0 simulations`

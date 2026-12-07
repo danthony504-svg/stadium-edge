@@ -11,6 +11,7 @@ export async function fetchEspnScoreboardDays<T>(
       return await response.json() as { events?: T[] };
     }),
 ): Promise<T[]> {
+  const group = path === "basketball/mens-college-basketball" ? "&groups=50" : "";
   const unique = [...new Set(days)];
   if (unique.some(day => !/^\d{8}$/.test(day))) throw Error("invalid_espn_scoreboard_day");
   const batches: T[][] = new Array(unique.length);
@@ -19,7 +20,7 @@ export async function fetchEspnScoreboardDays<T>(
     for (;;) {
       const i = next++;
       if (i >= unique.length) return;
-      const url = `https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard?dates=${unique[i]}&limit=300`;
+      const url = `https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard?dates=${unique[i]}&limit=300${group}`;
       try { batches[i] = (await load(url)).events ?? []; successes++; }
       catch { batches[i] = []; }
     }

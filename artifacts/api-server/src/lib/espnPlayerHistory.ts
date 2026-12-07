@@ -1,5 +1,5 @@
 import { cachedJson } from "./sports.js";
-import { nhlPriorsFromCareerStats, type NhlCareerStats, type NhlCountPriors } from "./nhlPropCountPrior.js";
+import { nhlPriorSeasonIceTime, nhlPriorsFromCareerStats, type NhlCareerStats } from "./nhlPropCountPrior.js";
 import type { PlayerHistoryShape } from "./monteCarloBuild.js";
 import {
   loadAuthoritativePlayerHistory,
@@ -17,16 +17,16 @@ export async function fetchEspnPlayerHistory(
   opponentTeamId?: string,
   includeNhlPrior = false,
 ): Promise<PlayerHistoryShape | null> {
-  const [{ history }, countPriors] = await Promise.all([
+  const [{ history }, priorEvidence] = await Promise.all([
     loadAuthoritativePlayerHistory(sport, athleteId),
     sport === "nhl" && includeNhlPrior ? loadNhlPriors(athleteId) : undefined,
   ]);
   if (!history) return null;
-  return { ...toPropSimHistoryShape(history, opponentTeamId), countPriors };
+  return { ...toPropSimHistoryShape(history, opponentTeamId), ...priorEvidence };
 }
 
 
-async function loadNhlPriors(athleteId: string): Promise<NhlCountPriors | undefined> {
+async function loadNhlPriors(athleteId: string) {
   if (!/^\d+$/.test(athleteId)) return undefined;
   const now = new Date();
   const season = now.getUTCFullYear() + Number(now.getUTCMonth() >= 8);
@@ -37,7 +37,7 @@ async function loadNhlPriors(athleteId: string): Promise<NhlCountPriors | undefi
       if (!response.ok) throw new Error("NHL regular-season career stats unavailable");
       return await response.json() as NhlCareerStats;
     });
-    return nhlPriorsFromCareerStats(stats, season);
+    return { countPriors: nhlPriorsFromCareerStats(stats, season), priorSeasonIceTime: nhlPriorSeasonIceTime(stats, season) };
   } catch {
     return undefined;
   }
