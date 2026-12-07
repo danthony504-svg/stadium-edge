@@ -1907,7 +1907,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   let propScanProgress: import("../boardMarketScanner.ts").CoachPropScanProgress | undefined;
   const cutoffPhase = (timing?: CoachRequestTiming) => {
     if (timing?.timeoutReason === "load_deadline" || timing?.pendingOperation === "load" || !timing?.loadMs) {
-      return capture.state === "partial" ? "loading player props and alt lines" : "loading odds and schedule";
+      return capture.state === "partial" && !terminalConstraint.gameLinesOnly
+        ? "loading player props and alt lines"
+        : "loading odds and schedule";
     }
     if (timing.pendingOperation === "context" || timing.timeoutReason === "context_deadline") return "preparing matchup context";
     if (timing.pendingOperation === "props_only") return "evaluating player props";
