@@ -1,3 +1,4 @@
+import type { NhlRoleChange } from "./nhlPropCountPrior.js";
 import { cachedScoringSignals, type FootballTdSignal } from "./footballScoringOpportunities.js";
 import type { PreparedGameContext } from "./preparedGameContext.js";
 import { propHasConfirmedAbsence, propHasConfirmedNonstarter } from "./propAvailability.js";
@@ -97,6 +98,7 @@ export type PropSimGameContext = {
 
 export type PropSimRow = BuiltSimPropRow & {
   tier: SimTier;
+  roleChange?: NhlRoleChange;
   footballScoringContext?: FootballTdSignal | null;
   cached: boolean;
   deepPending?: boolean;
@@ -225,7 +227,8 @@ async function loadPropHistory(
 ): Promise<Awaited<ReturnType<typeof fetchEspnPlayerHistory>> | null> {
   const sportKey = propSport(p, gameCtx);
   const athleteId = p.athleteId ?? "";
-  const histKey = `${sportKey}:${athleteId}:${p.opponentTeamId ?? ""}`;
+  const includeNhlPrior = sportKey === "nhl";
+  const histKey = `${sportKey}:${athleteId}:${p.opponentTeamId ?? ""}${includeNhlPrior ? ":prior" : ""}`;
   const cached = historyCache.get(histKey);
   if (cached !== undefined) return cached;
 
@@ -234,7 +237,7 @@ async function loadPropHistory(
     const again = historyCache.get(histKey);
     if (again !== undefined) return again;
     const history = athleteId
-      ? await fetchEspnPlayerHistory(sportKey, athleteId, p.opponentTeamId ?? undefined)
+      ? await fetchEspnPlayerHistory(sportKey, athleteId, p.opponentTeamId ?? undefined, includeNhlPrior)
       : null;
     historyCache.set(histKey, history);
     return history;
@@ -676,7 +679,7 @@ export async function runPropSims(
     for (let i = 0; i < group.length; i++) {
       const item = group[i]!;
       const result = results[i]!;
-      rows[item.index] = { ...result, tier, cached: fromCache, footballScoringContext: ctx.footballTdSignal ?? null };
+      rows[item.index] = { ...result, tier, cached: fromCache, roleChange: ctx.roleChange, footballScoringContext: ctx.footballTdSignal ?? null };
     }
 
     if (tier === "quick") {

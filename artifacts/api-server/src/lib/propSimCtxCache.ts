@@ -40,7 +40,8 @@ export const PROPSIM_CTX_LOAD_CONCURRENCY = 4;
 export type CachedPropSimCtx = {
   fingerprint: string;
   recentValues: number[];
-  olderSeasonValues?: number[];
+  countPosterior?: PropSimulationContext["countPosterior"];
+  roleChange?: PropSimulationContext["roleChange"];
   /** Full-season (or best available) baseline for venue/matchup ratios. */
   seasonValues?: number[];
   vsOpponentValues: number[];
@@ -89,7 +90,8 @@ export function cachedPropSimCtxFromContext(ctx: PropSimulationContext): CachedP
   return {
     fingerprint,
     recentValues: [...(ctx.recentValues ?? [])],
-    olderSeasonValues: [...(ctx.olderSeasonValues ?? [])],
+    countPosterior: ctx.countPosterior,
+    roleChange: ctx.roleChange,
     // home/away on ctx are full-season venue series after wiring; season baseline
     // falls back to recent when seasonGames were unavailable.
     seasonValues: [
@@ -177,7 +179,8 @@ export function propSimulationContextFromCached(
     line: req.line,
     side: req.side,
     recentValues: [...cached.recentValues],
-    olderSeasonValues: [...(cached.olderSeasonValues ?? [])],
+    countPosterior: cached.countPosterior,
+    roleChange: cached.roleChange,
     vsOpponentValues: [...cached.vsOpponentValues],
     homeValues: [...cached.homeValues],
     awayValues: [...cached.awayValues],

@@ -1,3 +1,4 @@
+import { nhlCountPriorMarket, nhlRoleChange, type NhlCountPriors } from "./nhlPropCountPrior.js";
 import { scoringSignalKey, type FootballTdSignal } from "./footballScoringOpportunities.js";
 import {
   computeAmbiguous,
@@ -75,6 +76,8 @@ export type PlayerHistoryShape = {
   vsOpponent: HistoryGameRow[];
   /** Full-season (or all available) games for venue baseline — preferred over recent-only. */
   seasonGames?: HistoryGameRow[];
+  countPriors?: NhlCountPriors;
+  priorSeasonIceTime?: number | null;
   seasonHome?: HistoryGameRow[];
   seasonAway?: HistoryGameRow[];
   homeSplit?: { games: number; averages: Record<string, number> };
@@ -267,13 +270,21 @@ export function buildPropSimulationContext(
     coupledReceivingMatchup: coupledReceiving,
   });
 
+  const priorMarket = req.sport === "nhl" ? nhlCountPriorMarket(req.market) : undefined;
+  const prior = priorMarket ? history.countPriors?.[priorMarket] : undefined;
+  const seasonCounts = seasonSeries.values.filter(v => Number.isSafeInteger(v) && v >= 0);
+  const countPosterior = prior && seasonCounts.length ? {
+    shape: prior.shape + seasonCounts.reduce((sum, c) => sum + c, 0),
+    rate: prior.rate + seasonCounts.length,
+  } : undefined;
   return {
     sport: req.sport,
     market: req.market,
     line: req.line,
     side: req.side,
     recentValues,
-    olderSeasonValues: statSeries(req.market, seasonGames.slice(history.recent.length), labels).values,
+    countPosterior,
+    roleChange: req.sport === "nhl" ? nhlRoleChange(history.recent, history.priorSeasonIceTime) : undefined,
     vsOpponentValues: vsSeries.values,
     homeValues: homeSeries.values,
     awayValues: awaySeries.values,
