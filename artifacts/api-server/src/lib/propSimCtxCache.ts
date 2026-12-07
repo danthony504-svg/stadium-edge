@@ -7,7 +7,7 @@ import { scoringSignalKey, type FootballTdSignal } from "./footballScoringOpport
  * Dist key still embeds fingerprint — this cache never bypasses validation.
  */
 
-import type { PropSimulationContext } from "./monteCarlo.js";
+import { PROP_SIM_MODEL_VERSION, type PropSimulationContext } from "./monteCarlo.js";
 import {
   propHistoryFingerprint,
   type PropDistributionCacheStats,
@@ -40,6 +40,7 @@ export const PROPSIM_CTX_LOAD_CONCURRENCY = 4;
 export type CachedPropSimCtx = {
   fingerprint: string;
   recentValues: number[];
+  olderSeasonValues?: number[];
   /** Full-season (or best available) baseline for venue/matchup ratios. */
   seasonValues?: number[];
   vsOpponentValues: number[];
@@ -80,7 +81,7 @@ export function mergePropSimStats(
 }
 
 export function propSimCtxCacheKey(parts: PropSharedDistributionParts): string {
-  return propSharedDistributionKey(parts);
+  return `${PROP_SIM_MODEL_VERSION}:${propSharedDistributionKey(parts)}`;
 }
 
 export function cachedPropSimCtxFromContext(ctx: PropSimulationContext): CachedPropSimCtx {
@@ -88,6 +89,7 @@ export function cachedPropSimCtxFromContext(ctx: PropSimulationContext): CachedP
   return {
     fingerprint,
     recentValues: [...(ctx.recentValues ?? [])],
+    olderSeasonValues: [...(ctx.olderSeasonValues ?? [])],
     // home/away on ctx are full-season venue series after wiring; season baseline
     // falls back to recent when seasonGames were unavailable.
     seasonValues: [
@@ -175,6 +177,7 @@ export function propSimulationContextFromCached(
     line: req.line,
     side: req.side,
     recentValues: [...cached.recentValues],
+    olderSeasonValues: [...(cached.olderSeasonValues ?? [])],
     vsOpponentValues: [...cached.vsOpponentValues],
     homeValues: [...cached.homeValues],
     awayValues: [...cached.awayValues],

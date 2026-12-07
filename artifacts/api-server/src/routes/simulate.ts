@@ -1,6 +1,6 @@
 import { preparedContextForMatch } from "../lib/preparedGameContext.js";
 import { type SimTier } from "../lib/simCache.js";
-import { DEEP_SIMULATIONS } from "../lib/monteCarlo.js";
+import { DEEP_SIMULATIONS, PROP_SIM_MODEL_VERSION } from "../lib/monteCarlo.js";
 import { keyInjuryWeight, type SimPropRequest } from "../lib/monteCarloBuild.js";
 import { runPropSims, tierSimCount, type PropSimGameContext } from "../lib/propSimRunner.js";
 import { runGameMonteCarlo, type GameCoverQuery } from "../lib/gameMonteCarlo.js";
@@ -460,7 +460,7 @@ router.post("/sports/simulate/props", async (req, res): Promise<void> => {
     historyCoalesced,
     propSimElapsedMs,
     coachElapsedMs,
-    props: rows,
+    props: rows.map(row => ({ ...row, modelVersion: PROP_SIM_MODEL_VERSION })),
     playerHistories,
     weatherResearch,
     propsResearch,

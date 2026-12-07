@@ -53,11 +53,11 @@ test("milestone Yes/No share exactly 10k bounded Bernoulli draws, without count-
   }
 });
 
-test("milestone cache versions reject old count draws and preserve warm non-milestone keys", () => {
+test("model cache versions invalidate old draws while preserving alternate sharing", () => {
   const parts = { sport:"nba", player:"Player", market:"player_double_double" };
   const key = propDistributionCacheKey(parts,"history","deep",10000);
-  assert.match(key,/milestone-bernoulli-v2:/);
+  assert.match(key,/count-distribution-v3:/);
   assert.equal(key,propDistributionCacheKey({...parts,market:"player_double_double_alternate"},"history","deep",10000));
   assert.notEqual(key,propDistributionCacheKey({...parts,market:"player_triple_double"},"history","deep",10000));
-  assert.ok(!propDistributionCacheKey({...parts,market:"player_points"},"history","deep",10000).includes("bernoulli"));
+  assert.match(propDistributionCacheKey({...parts,market:"player_points"},"history","deep",10000), /count-distribution-v3:/);
 });
