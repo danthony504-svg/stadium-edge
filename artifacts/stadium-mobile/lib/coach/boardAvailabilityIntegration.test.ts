@@ -112,7 +112,8 @@ for (const failed of [false, true]) {
 }
 
 for (const reverse of [false, true]) {
-  test(`full NBA builder sends both same-team meetings to simulation (${reverse ? "reversed" : "forward"})`, async () => {
+  test(`full NBA builder sends both same-team meetings to simulation (${reverse ? "reversed" : "forward"})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T16:00:00Z") });
     const previous = globalThis.fetch;
     const now = Date.now();
     const homeTeam = "Houston Rockets";
@@ -127,7 +128,7 @@ for (const reverse of [false, true]) {
     clearCoachContextCache();
     const calls: Array<{ eventId?: string; startsAt?: string }> = [];
     globalThis.fetch = async (input, init) => {
-      const path = new URL(String(input)).pathname;
+      const path = new URL(String(input), "https://coach-fixture.invalid").pathname;
       if (path.endsWith("/sports/games")) return Response.json(events);
       if (path.endsWith("/sports/odds")) return Response.json(events.map((event) => ({
         ...event, id: `odds-${event.id}`, commenceTime: event.startsAt,

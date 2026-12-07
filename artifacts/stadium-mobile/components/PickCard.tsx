@@ -941,6 +941,11 @@ export function PickCard({
           {coachQuoteAgeLabel(pick.sourceUpdatedAt, pick.maxQuoteAgeMinutes)}
         </Text>
       ) : null}
+      {!premiumLocked && pick.isProp && pick.finalAiScore?.simHit != null ? (
+        <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+          Model · {pick.finalAiScore.propProbabilityProvenance?.modelVersion ?? pick.propProbabilityProvenance?.modelVersion ?? "Version unavailable"}
+        </Text>
+      ) : null}
       {!hideReadout && pick.coachPropGradeCaution ? (
         <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
           Grade guard · {pick.coachPropGradeCaution}
