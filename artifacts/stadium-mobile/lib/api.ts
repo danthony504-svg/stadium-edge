@@ -2168,6 +2168,7 @@ export type PropPoolEntry = {
 };
 
 export type PropSimulationResult = {
+  modelVersion?: string;
   key: string;
   player: string;
   market: string;

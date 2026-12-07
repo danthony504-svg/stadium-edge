@@ -1,8 +1,15 @@
+import { COACH_GUARD_VERSION } from "./coach/qualifyCoachCandidate.ts";
 import type { ParsedPick } from "../components/PickCard.tsx";
 import type { CoachPropAudit, PropAuditStage } from "./coachPropAudit.ts";
 
 export type CandidateObservation = { stage: PropAuditStage; reason: string };
+type SelectedAudit = {
+  quoteId: string | null; espnEventId: string | null; simHit: number | null;
+  rawEdge: number | null; grade: string | null; signalCoverage: number | null; missingSignals: string[];
+  modelVersion: string | null; guardVersion: string;
+};
 export type CandidateRow = {
+  selectedAudit?: SelectedAudit;
   candidateId: number; kind: "prop" | "game_line";
   sport: string; eventId: string; athleteId: string; market: string; selection: string; game: string; sportsbook: string;
   side: string; line: number | null; odds: number | null;
@@ -46,7 +53,24 @@ export function createCandidateTracking(requestId: string, requested: number, ma
       if (row.observations.length === 8) { row.observations.splice(1, 1); row.omittedTransitions++; }
       row.observations.push(observation);
     }
-    if (stage === "selected") row.disposition = "selected";
+    if (stage === "selected") {
+      row.disposition = "selected";
+      const score = p.finalAiScore;
+      const holistic = score?.propHolistic;
+      const provenance = score?.propProbabilityProvenance;
+      row.selectedAudit = {
+        quoteId: p.selectedQuoteId?.slice(0, 512) ?? null,
+        espnEventId: p.espnEventId ? code(p.espnEventId) : null,
+        simHit: provenance?.rawHitProbability ?? score?.simHit ?? null,
+        rawEdge: score?.edgePct ?? p.scores?.edgePct ?? null,
+        grade: score?.grade ?? p.scores?.grade ?? null,
+        signalCoverage: holistic?.coveragePct ?? null,
+        missingSignals: holistic?.factors.filter(f => f.applicable && !f.present).map(f => code(f.key)) ??
+          score?.factors.filter(f => f.score == null).map(f => code(f.key)) ?? [],
+        modelVersion: provenance?.modelVersion ? code(provenance.modelVersion) : null,
+        guardVersion: COACH_GUARD_VERSION,
+      };
+    }
     else if (stage === "delivery_blocked" || stage === "scope_excluded") row.disposition = "excluded";
     else if (stage === "grading") row.disposition = reason === "simulation_or_grade_unavailable" ? "evaluation_incomplete" : (reason === "graded" || reason === "qualified_for_staging") ? "evaluated_not_selected" : "excluded";
     else if (stage === "simulation") row.disposition = reason === "simulation_completed" ? "evaluated_not_selected" : "evaluation_incomplete";
@@ -55,7 +79,10 @@ export function createCandidateTracking(requestId: string, requested: number, ma
     for (const p of picks) observe(p, "selected", "selected");
     const selected = new Set(picks.map(keyFor));
     // A partial/earlier selection is never a final selection.
-    for (const [key, row] of rows) if (!selected.has(key) && row.disposition === "selected") row.disposition = "evaluated_not_selected";
+    for (const [key, row] of rows) if (!selected.has(key) && row.disposition === "selected") {
+      row.disposition = "evaluated_not_selected";
+      delete row.selectedAudit;
+    }
     closed = true;
     return { version: 1, requestId, requested, returned: picks.length, terminal, rows: [...rows.values()], omittedObservations, coverage: "observed_pipeline_candidates" };
   }

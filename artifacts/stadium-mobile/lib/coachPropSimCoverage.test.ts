@@ -55,8 +55,8 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     assert.ok(body.props.length <= 8);
     return new Response(JSON.stringify({ props: body.props.map((p: Record<string, unknown>) => ({
       player: p.player, market: p.market, key: `${p.player}|${p.market}|${p.line}|${p.side}`,
-      line: p.line, side: p.side, simulations: 10000, sampleGames: 10, hitProbability: 0.9,
-      lineHitRatesBySide: { Over: { "20.5": 0.9, "80.5": 0.65, "999.5": 0.99 }, Under: { "20.5": 0.1, "80.5": 0.35 } },
+      line: p.line, side: p.side, simulations: 10000, sampleGames: 10, hitProbability: 0.66,
+      lineHitRatesBySide: { Over: { "20.5": 0.66, "80.5": 0.65, "999.5": 0.99 }, Under: { "20.5": 0.34, "80.5": 0.35 } },
     })) }), { headers: { "content-type": "application/json" } });
   };
   try {

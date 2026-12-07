@@ -28,6 +28,7 @@ export type ExactMarketIdentity = {
 export type PropHitAdjustment = "grade_clip" | "defense_tilt" | "aligned";
 
 export type PropProbabilityProvenance = {
+  modelVersion?: string | null;
   source: PropProbabilitySource;
   hitProbability: number | null;
   /**
@@ -330,6 +331,7 @@ export function insufficientPropProvenance(opts: {
  * Registers trusted evidence — forged copies without registration never seat.
  */
 export function exactMarket10kProvenance(opts: {
+  modelVersion?: string | null;
   hitProbability: number | null | undefined;
   simulations: number | null | undefined;
   sport?: string | null;
@@ -411,6 +413,7 @@ export function exactMarket10kProvenance(opts: {
 
   return {
     source: "exact_market_10k",
+    modelVersion: opts.modelVersion ?? null,
     hitProbability: hit,
     simulations: sims,
     nullReason: null,
@@ -596,6 +599,7 @@ function mintAdjustedExactEvidence(opts: {
   coverageImpact.adjustedExact10k += 1;
   return {
     source: "exact_market_10k",
+    modelVersion: opts.parent.modelVersion ?? null,
     hitProbability: opts.adjustedHit,
     simulations: sims,
     nullReason: null,

@@ -890,6 +890,7 @@ export async function buildFootballPropsOnlyTicket(
           };
           const incoming = exactMarket10kProvenance({
             hitProbability: v.hitProbability,
+            modelVersion: v.modelVersion,
             simulations: v.simulations,
             sport,
             marketKey,

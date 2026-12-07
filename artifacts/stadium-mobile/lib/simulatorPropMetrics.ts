@@ -39,7 +39,10 @@ export function simulatorPropPick(result: PropSimulationResult): { side: "Over" 
 export function propSimulationEvidence(r: PropSimulationResult): string {
   const count = propSimulationCount(r);
   const history = Number.isFinite(r.sampleGames) ? Math.max(0, Math.trunc(r.sampleGames)) : 0;
-  if (count) return `${count.toLocaleString("en-US")} simulations · ${history} history games`;
+  if (count) {
+    const version = r.modelVersion ? ` · Model ${r.modelVersion}` : "";
+    return `${count.toLocaleString("en-US")} simulations · ${history} history games${version}`;
+  }
   return r.hitProbability != null
     ? `History estimate · ${history} games · 0 simulations`
     : "Simulation unavailable · 0 simulations";
