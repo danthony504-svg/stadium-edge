@@ -53,10 +53,10 @@ test("seven football mains are discrete count markets", () => {
   for (const market of FOOTBALL_SEVEN) {
     assert.equal(isDiscreteCountMarket(market), true, market);
   }
-  // Existing discrete / non-discrete controls stay stable.
+  // Basketball points are counts; volume yardage remains continuous.
   assert.equal(isDiscreteCountMarket("player_receptions"), true);
   assert.equal(isDiscreteCountMarket("player_pass_tds"), true);
-  assert.equal(isDiscreteCountMarket("player_points"), false);
+  assert.equal(isDiscreteCountMarket("player_points"), true);
   assert.equal(isDiscreteCountMarket("player_pass_yds"), false);
 });
 

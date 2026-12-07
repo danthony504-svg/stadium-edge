@@ -26,6 +26,7 @@ const MARKET_SINGLE: Record<string, string[]> = {
   batter_home_runs: ["HR"],
   batter_rbis: ["RBI"],
   batter_runs: ["R"],
+  batter_runs_scored: ["R"],
   batter_stolen_bases: ["SB"],
   batter_total_bases: ["TB"],
   player_sacks: ["SACK", "SACKS"],
@@ -36,6 +37,8 @@ const MARKET_SINGLE: Record<string, string[]> = {
   pitcher_strikeouts: ["K", "SO"],
   player_goals: ["G"],
   player_shots_on_goal: ["S", "SOG", "SHOTS"],
+  player_saves: ["SV", "SAVES", "SAV"],
+  player_goalie_saves: ["SV", "SAVES", "SAV"],
   player_goal_scorer_anytime: ["G"],
   player_shots: ["SH"],
   player_shots_on_target: ["SOT"],
@@ -282,12 +285,32 @@ export function gameValueForMarket(
   return null;
 }
 
-/** Markets whose outcomes are low-count integers (Poisson-friendly). */
+// Volume yardage uses the continuous approximation. Longest-play markets
+// retain whole-yard outcomes. All other mapped stats are counts or milestones.
+const CONTINUOUS_YARDAGE_MARKETS = new Set([
+  "player_pass_yds",
+  "player_rush_yds",
+  "player_reception_yds",
+  "player_pass_rush_yds",
+  "player_rush_reception_yds",
+  "player_pass_rush_reception_yds",
+]);
+
+const SPECIAL_COUNT_MARKETS = new Set([
+  "pitcher_outs",
+  "player_anytime_td",
+  "player_rush_reception_tds",
+  "player_pass_rush_reception_tds",
+  "player_double_double",
+  "player_triple_double",
+]);
+
 export function isDiscreteCountMarket(market: string): boolean {
-  const m = market.endsWith("_alternate")
-    ? market.slice(0, -"_alternate".length)
-    : market;
-  return /threes|blocks|steals|home_runs|stolen_bases|sacks|pass_tds|rush_tds|reception_tds|anytime_td|goal_scorer|receptions|pass_attempts|pass_completions|pass_interceptions|pass_longest|rush_attempts|rush_longest|reception_longest|tackles|defensive_interceptions|kicking_points|field_goals/i.test(
-    m,
+  const key = market.replace(/_alternate$/, "");
+  return !CONTINUOUS_YARDAGE_MARKETS.has(key) && (
+    Object.hasOwn(MARKET_SINGLE, key) ||
+    Object.hasOwn(MARKET_COMBO, key) ||
+    Object.hasOwn(MARKET_MADE, key) ||
+    SPECIAL_COUNT_MARKETS.has(key)
   );
 }

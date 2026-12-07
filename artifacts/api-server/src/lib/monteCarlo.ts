@@ -20,6 +20,9 @@ import { isMultiTdOverLine } from "./propStatValue.js";
 export const QUICK_SIMULATIONS = 1_000;
 export const DEEP_SIMULATIONS = 10_000;
 export const DEFAULT_SIMULATIONS = DEEP_SIMULATIONS;
+export const PROP_SIM_MODEL_VERSION = "count-distribution-v3";
+export const PROP_COUNT_PRIOR_GAMES = 12;
+export const PROP_RECENT_HISTORY_WEIGHTS = { latestFive: 0.7, precedingFive: 0.3 } as const;
 
 export type PropSimSide = "Over" | "Under";
 
@@ -30,6 +33,8 @@ export type PropSimulationContext = {
   side: PropSimSide;
   /** Per-game stat values, newest first. */
   recentValues: number[];
+  /** Verified current-season games preceding the recent window. */
+  olderSeasonValues?: number[];
   vsOpponentValues?: number[];
   homeValues?: number[];
   awayValues?: number[];
@@ -106,6 +111,16 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 function avg(vals: number[]): number {
   if (!vals.length) return 0;
   return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+// The former 40/30/30 blend read its last-ten sample twice. Its effective
+// weights on a full ten-game sample were 70/30 over these disjoint windows.
+export function weightedRecentPropMean(values: number[]): number {
+  const latest = avg(values.slice(0, 5));
+  const preceding = values.slice(5, 10);
+  if (!preceding.length) return latest;
+  return PROP_RECENT_HISTORY_WEIGHTS.latestFive * latest +
+    PROP_RECENT_HISTORY_WEIGHTS.precedingFive * avg(preceding);
 }
 
 function sampleStd(vals: number[]): number {
@@ -218,17 +233,19 @@ export function buildProjectionMean(ctx: PropSimulationContext): number | null {
         !rawVals.includes(0) || !rawVals.includes(1)) return null;
     // Conservative evidence policy, not a population prior or calibration claim.
     // Do not let a short all-zero run manufacture a rare-event betting edge.
-    const rate = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
-    return 0.4 * rate(rawVals.slice(0, 5)) + 0.3 * rate(rawVals.slice(0, 10)) + 0.3 * rate(rawVals);
+    return weightedRecentPropMean(rawVals);
   }
 
-  const vals = rawVals;
-  const l5 = vals.slice(0, 5);
-  const l10 = vals.slice(0, 10);
-  const mean5 = avg(l5);
-  const mean10 = l10.length ? avg(l10) : mean5;
-  const meanSeason = avg(vals);
-  let mean = 0.4 * mean5 + 0.3 * mean10 + 0.3 * meanSeason;
+  let mean = weightedRecentPropMean(rawVals);
+  const olderValues = ctx.olderSeasonValues?.filter(v => Number.isFinite(v) && v >= 0) ?? [];
+  if (ctx.discrete && mean < 4 && olderValues.length >= 10) {
+    // A Gamma-Poisson prior supplies at most 12 game-equivalents from
+    // non-overlapping, verified older games. Keep special binary models above
+    // on their own evidence policies.
+    const recentGames = Math.min(rawVals.length, 10);
+    const priorGames = Math.min(olderValues.length, PROP_COUNT_PRIOR_GAMES);
+    mean = (mean * recentGames + avg(olderValues) * priorGames) / (recentGames + priorGames);
+  }
 
   // Soft vsOpponent / venue blends are suppressed when formal Venue/Matchup
   // shifts already encode those series (prevents double-counting).
@@ -357,13 +374,15 @@ export function drawPropStatSamples(
   const historicalStd = sampleStd(vals);
   const std = Math.max(historicalStd, mean * 0.12, 0.35);
   const discrete = ctx.discrete ?? false;
+  // Official sacks can be credited in half units.
+  const countStep = /^player_sacks(?:_alternate)?$/.test(ctx.market) ? 0.5 : 1;
   const samples: number[] = new Array(simulations);
   for (let i = 0; i < simulations; i++) {
     let draw: number;
     if (discrete && mean < 4) {
-      draw = poissonSample(mean, rng);
+      draw = countStep * poissonSample(mean / countStep, rng);
     } else if (discrete) {
-      draw = Math.max(0, Math.round(normalSample(mean, std, rng)));
+      draw = Math.max(0, countStep * Math.round(normalSample(mean, std, rng) / countStep));
     } else {
       draw = Math.max(0, normalSample(mean, std, rng));
     }

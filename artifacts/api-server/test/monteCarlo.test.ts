@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDiscreteCountMarket } from "../src/lib/propStatValue.ts";
 
 import {
   buildProjectionMean,
+  weightedRecentPropMean,
   runMonteCarloSimulation,
   scoreLinesFromSharedSamples,
   simulationKey,
@@ -82,4 +84,67 @@ test("scoreLinesFromSharedSamples matches seeded primary", () => {
   );
   assert.equal(shared[0]!.hitProbability, primary.hitProbability);
   assert.equal(shared[0]!.confidenceScore, primary.confidenceScore);
+});
+
+test("prop form weights the latest five and preceding five once each", () => {
+  assert.equal(weightedRecentPropMean([10, 10, 10, 10, 10, 20, 20, 20, 20, 20]), 13);
+  assert.equal(weightedRecentPropMean([10, 10, 10, 10, 10, 20]), 13);
+  assert.equal(weightedRecentPropMean([10, 20, 30]), 20);
+});
+
+const auditedCountFixtures = [
+  {
+    name: "Lehkonen over 0.5 goals", sport: "nhl", market: "player_goals", line: 0.5,
+    recentValues: [1, 1, 0, 1, 1, 1, 0, 0, 1, 1], expected: 0.524,
+  },
+  {
+    name: "Necas over 2.5 shots", sport: "nhl", market: "player_shots_on_goal", line: 2.5,
+    recentValues: [5, 5, 3, 2, 3, 1, 2, 2, 3, 2], expected: 0.600,
+  },
+  {
+    name: "LeBron over 1.5 threes", sport: "nba", market: "player_threes", line: 1.5,
+    recentValues: [5, 2, 3, 4, 4, 0, 1, 0, 1, 2], expected: 0.759,
+  },
+] as const;
+
+for (const { name, expected, recentValues, ...fixture } of auditedCountFixtures) {
+  test(name + " uses count draws at the posted threshold", () => {
+    const discrete = isDiscreteCountMarket(fixture.market);
+    assert.equal(discrete, true);
+    assert.equal(isDiscreteCountMarket(fixture.market + "_alternate"), true);
+    const result = runMonteCarloSimulation(
+      { ...fixture, side: "Over", recentValues: [...recentValues], discrete },
+      10_000,
+      { seed: 46672 },
+    );
+    assert.equal(result.hitProbability, expected);
+  });
+}
+
+test("other mapped counts use count draws and volume yardage remains continuous", () => {
+  for (const market of [
+    "player_assists", "player_rebounds", "player_saves", "player_goalie_saves", "player_points",
+    "player_turnovers", "player_targets", "player_shots", "player_shots_on_target",
+    "batter_hits", "batter_runs_scored", "pitcher_strikeouts", "pitcher_outs",
+  ]) assert.equal(isDiscreteCountMarket(market), true, market);
+  for (const market of ["player_pass_yds", "player_rush_yds", "player_rush_reception_yds", "player_first_goal_scorer"]) {
+    assert.equal(isDiscreteCountMarket(market), false, market);
+  }
+});
+
+test("sack simulation allows official half-sacks", () => {
+  const result = runMonteCarloSimulation({
+    sport: "nfl", market: "player_sacks", line: 0.5, side: "Over",
+    recentValues: [0.5, 0, 0.5, 0, 0.5], discrete: true,
+  }, 10_000, { seed: 46672 });
+  assert.ok(result.lineHitRatesBySide!.Over["0.5"]! + result.lineHitRatesBySide!.Under["0.5"]! < 0.99);
+});
+
+test("low count form shrinks toward a verified non-overlapping sample", () => {
+  const context: PropSimulationContext = {
+    sport: "nhl", market: "player_goals", line: 0.5, side: "Over",
+    recentValues: Array(10).fill(1), discrete: true,
+  };
+  assert.equal(buildProjectionMean({ ...context, olderSeasonValues: Array(9).fill(0) }), 1);
+  assert.equal(buildProjectionMean({ ...context, olderSeasonValues: Array(20).fill(0) }), 10 / 22);
 });

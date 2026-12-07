@@ -1,3 +1,4 @@
+import { PROP_SIM_MODEL_VERSION } from "./monteCarlo.js";
 /**
  * Phase 1: cache the underlying 10k prop-stat draw (line/side/odds free).
  * Thresholds/O-U/American odds are evaluated later against these samples.
@@ -86,6 +87,7 @@ export function propHistoryFingerprint(
   ctx: Pick<
     PropSimulationContext,
     | "recentValues"
+    | "olderSeasonValues"
     | "vsOpponentValues"
     | "homeValues"
     | "awayValues"
@@ -102,6 +104,7 @@ export function propHistoryFingerprint(
       .join(",");
   const raw = [
     pack(ctx.recentValues),
+    pack(ctx.olderSeasonValues),
     pack(ctx.vsOpponentValues),
     pack(ctx.homeValues),
     pack(ctx.awayValues),
@@ -124,9 +127,7 @@ export function propDistributionCacheKey(
   simulations: number,
 ): string {
   const base = propSharedDistributionKey(parts);
-  // Do not reuse pre-Bernoulli milestone distributions; other markets retain their warm keys.
-  const model = /^player_(?:double|triple)_double(?:_alternate)?$/.test(parts.market) ? "milestone-bernoulli-v2:" : "";
-  return `simdist:${tier}:${simulations}:${model}${historyFingerprint}:${base}`;
+  return `simdist:${tier}:${simulations}:${PROP_SIM_MODEL_VERSION}:${historyFingerprint}:${base}`;
 }
 
 export async function getCachedPropDistribution(

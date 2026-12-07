@@ -273,6 +273,7 @@ export function buildPropSimulationContext(
     line: req.line,
     side: req.side,
     recentValues,
+    olderSeasonValues: statSeries(req.market, seasonGames.slice(history.recent.length), labels).values,
     vsOpponentValues: vsSeries.values,
     homeValues: homeSeries.values,
     awayValues: awaySeries.values,
