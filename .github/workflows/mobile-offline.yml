@@ -1,0 +1,47 @@
+name: Mobile offline checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-offline:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_DOMAIN: fixture.invalid
+      COACH_QA_SKIP_LIVE_TERMINAL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @workspace/stadium-mobile run typecheck
+      - name: Run the hooked offline suite
+        working-directory: artifacts/stadium-mobile
+        shell: bash
+        run: |
+          mapfile -t tests < <(git ls-files -- lib test scripts | awk '
+            /\.test\.(ts|mjs)$/ &&
+            $0 != "test/pr238PipelineProof.test.ts" &&
+            $0 != "lib/singleEventSeating.finalVerify.test.ts" {print}
+          ')
+          test "${#tests[@]}" -gt 0
+          node --import ./test/register-hooks.mjs --test --test-concurrency=4 "${tests[@]}"
+
+  seating-benchmark:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_DOMAIN: fixture.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Run seating benchmark in isolation
+        working-directory: artifacts/stadium-mobile
+        run: node --import ./test/register-hooks.mjs --test --test-concurrency=1 lib/singleEventSeating.finalVerify.test.ts

@@ -609,7 +609,7 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
           { sport, eventId, homeName, awayName },
           "multi-key league resolution failed; returning empty props",
         );
-        res.json({ home: null, away: null, props: [] });
+        res.json({ home: null, away: null, props: [], propsAvailability: "not_loaded" });
         return;
       }
       oddsKey = resolvedKey;
@@ -702,15 +702,16 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
           return;
         }
       }
-      res.json(
-        buildPropsResponsePayload({
+      res.json({
+        ...buildPropsResponsePayload({
           home: null,
           away: null,
           props: [],
           sport,
           identity: identityDiag,
         }),
-      );
+        propsAvailability: "not_loaded",
+      });
       return;
     }
 
@@ -1211,6 +1212,7 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
         sport,
         eventId,
         props: [],
+        propsAvailability: "cache_miss",
       });
       return;
     }
@@ -1289,6 +1291,7 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
       .json({
         error: err instanceof Error ? err.message : "Upstream error",
         identity: identityDiag,
+        propsAvailability: "not_loaded",
       });
   }
 });

@@ -37,6 +37,7 @@ import {
   getGames,
   getOdds,
   getProps,
+  propsNotLoaded,
   isPickable,
   propMarketLabel,
   PROPS_SPORTS,
@@ -158,7 +159,7 @@ function teamAbbrFor(prop: PlayerProp, teams: TeamInfo | null): string | null {
 // of pickable games available in the window (so the UI knows whether scrolling
 // can load more). `total` is the count BEFORE the per-page game limit and before
 // dropping games that returned zero props.
-type GamePropsPage = { games: GameProps[]; total: number };
+type GamePropsPage = { games: GameProps[]; total: number; notLoaded?: number };
 
 // Fetch odds (for the pickable game list + Odds API event ids) and ESPN games
 // (for team ids → headshots), then pull player props for the soonest `limit`
@@ -189,7 +190,7 @@ async function fetchAllProps(
     .sort((a, b) => Date.parse(a.commenceTime) - Date.parse(b.commenceTime));
   const pickable = windowed.slice(0, Math.max(1, limit));
 
-  let failures = 0;
+  let notLoaded = 0;
   const results = await Promise.all(
     pickable.map(async (g): Promise<GameProps> => {
       const ids = idMap.get(`${nickname(g.awayTeam)}|${nickname(g.homeTeam)}`.toLowerCase()) ?? null;
@@ -206,6 +207,7 @@ async function fetchAllProps(
           },
           child,
         ), signal, PROPS_EVENT_BUDGET_MS);
+        if (propsNotLoaded(r)) notLoaded += 1;
         // Keep every priced line. Mains drive the list rows (one per player +
         // market); the full set (incl. alternate rungs) feeds the per-row alt
         // expander and the props sheet.
@@ -213,19 +215,13 @@ async function fetchAllProps(
         const mains = all.filter((p) => !p.alt);
         return { gameLabel: `${g.awayTeam} @ ${g.homeTeam}`, startsAt: g.commenceTime, sport, props: mains, allProps: all, teams: ids };
       } catch {
-        failures += 1;
+        notLoaded += 1;
         return { gameLabel: `${g.awayTeam} @ ${g.homeTeam}`, startsAt: g.commenceTime, sport, props: [], allProps: [], teams: ids };
       }
     }),
   );
   if (signal?.aborted) { const error = new Error("Player props loading cancelled"); error.name = "AbortError"; throw error; }
-  // Honest failure surfacing: if there were pickable games but EVERY props
-  // request failed, this is a data-unavailable error, not an empty slate —
-  // throw so the UI shows the retryable ErrorState instead of "no props".
-  if (pickable.length > 0 && failures === pickable.length) {
-    throw new Error("All player-prop requests failed");
-  }
-  return { games: results.filter((r) => r.props.length > 0), total: windowed.length };
+  return { games: results.filter((r) => r.props.length > 0), total: windowed.length, notLoaded };
 }
 
 // Compact search result: one tappable row per player (name + how many markets
@@ -563,7 +559,7 @@ function PropsScreen() {
         queryFn: async ({ signal }: { signal?: AbortSignal }) => {
           const page = await propsBrowseDeadline(child => fetchAllProps(s.id, limit, child), signal);
           // Persist the freshest snapshot so the next open is instant-from-cache.
-          void savePropsSnapshot(s.id, page);
+          if (!page.notLoaded) void savePropsSnapshot(s.id, page);
           return page;
         },
         retry: false, // A page already owns its deadline; never stack automatic retry waits.
@@ -2006,11 +2002,19 @@ function PropsScreen() {
           ) : totalProps === 0 ? (
             <EmptyState
               icon="user"
-              title="No props in the window"
-              subtitle={`No player props are posted for ${SPORTS.find((s) => s.id === sport)?.label ?? sport} games in the ${sport === "soccer" ? "next 2 weeks" : "next 48 hours"}. Try another league.`}
+              title={propsQ.data?.notLoaded ? "Player props not loaded" : "No props in the window"}
+              subtitle={propsQ.data?.notLoaded
+                ? `Props not loaded for ${propsQ.data.notLoaded} ${propsQ.data.notLoaded === 1 ? "game" : "games"}. Pull to refresh.`
+                : `No player props are posted for ${SPORTS.find((s) => s.id === sport)?.label ?? sport} games in the ${sport === "soccer" ? "next 2 weeks" : "next 48 hours"}. Try another league.`}
             />
           ) : (
-            filtered.map((g, gi) => (
+            <>
+              {!!propsQ.data?.notLoaded && (
+                <Text style={{ color: colors.mutedForeground, fontFamily: FONT.medium }}>
+                  {`Props not loaded for ${propsQ.data.notLoaded} ${propsQ.data.notLoaded === 1 ? "game" : "games"}.`}
+                </Text>
+              )}
+              {filtered.map((g, gi) => (
               <View key={`${g.gameLabel}-${gi}`} style={{ gap: 10 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <Text style={{ color: colors.foreground, fontFamily: FONT.displaySemi, fontSize: 15, flex: 1 }} numberOfLines={1}>
@@ -2033,7 +2037,8 @@ function PropsScreen() {
                   />
                 ))}
               </View>
-            ))
+              ))}
+            </>
           )}
           {/* Load-more footer: only in the browse view, when more pickable games
               remain than we've loaded. Tapping (or scrolling near the bottom)

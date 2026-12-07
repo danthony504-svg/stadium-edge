@@ -33,7 +33,7 @@ test("Coach props distinguish an unfilled cache from a cached board without post
   const miss = await send(url + coldEvent);
   assert.equal(miss.status, 409);
   assert.equal(miss.headers.get("x-coach-props-cache"), "miss");
-  assert.deepEqual(await miss.json(), { code: "COACH_PROPS_CACHE_MISS", sport: "nba", eventId: coldEvent, props: [] });
+  assert.deepEqual(await miss.json(), { code: "COACH_PROPS_CACHE_MISS", sport: "nba", eventId: coldEvent, props: [], propsAvailability: "cache_miss" });
   const empty = await send(url + emptyEvent);
   assert.equal(empty.status, 200);
   assert.equal(empty.headers.get("x-coach-props-cache"), "hit");
@@ -192,4 +192,29 @@ test("Browse lists make no provider calls; an open game fetches just its own alt
   assert.match(String(logRateLimits[1]?.clientKey), /^[a-f0-9]{24}$/);
   assert.notEqual(logRateLimits[1]?.clientKey, logRateLimits[0]?.clientKey);
   assert.equal(calls.length, 1);
+});
+
+test("browse props retain their HTTP error and add a not-loaded state when the provider fails", async t => {
+  const priorKey = process.env.ODDS_API_KEY;
+  process.env.ODDS_API_KEY = "fixture-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.ODDS_API_KEY;
+    else process.env.ODDS_API_KEY = priorKey;
+  });
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "fixture unavailable" }, { status: 503 }));
+  const app = express().use((req, _res, next) => { req.log = logger; next(); }).use(propsRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const unresolved = await send(`http://127.0.0.1:${address.port}/sports/props?sport=nba&eventId=espn-fixture`);
+  assert.equal(unresolved.status, 200);
+  const empty = await unresolved.json();
+  assert.deepEqual(empty.props, []);
+  assert.equal(empty.propsAvailability, "not_loaded");
+  const response = await send(`http://127.0.0.1:${address.port}/sports/props?sport=nba&eventId=${"e".repeat(32)}`);
+  assert.equal(response.status, 502);
+  assert.equal((await response.json()).propsAvailability, "not_loaded");
 });

@@ -7,7 +7,7 @@ import { PropRow } from "@/components/PlayerPropRow";
 import { PlayerPropsSheet, type PlayerSheetData } from "@/components/PlayerPropsSheet";
 import { FONT } from "@/components/ui";
 import { useColors } from "@/hooks/useColors";
-import { getProps, PROPS_SPORTS, type OddsGame, type PlayerProp } from "@/lib/api";
+import { getProps, propsNotLoaded, PROPS_SPORTS, type OddsGame, type PlayerProp } from "@/lib/api";
 
 // Player-props section for the game-detail screen. It mirrors the Props tab's
 // real-prices-only rules: every line comes from getProps (real book prices),
@@ -87,7 +87,7 @@ export function GamePropsSection({ game }: { game: OddsGame }) {
         </Text>
       ) : mains.length === 0 ? (
         <Text style={{ color: colors.mutedForeground, fontFamily: FONT.body, fontSize: 13 }}>
-          No player props posted for this game.
+          {propsNotLoaded(q.data) ? "Player props not loaded for this game. Pull to refresh." : "No player props posted for this game."}
         </Text>
       ) : (
         mains.map((p, idx) => (

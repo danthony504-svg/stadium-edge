@@ -13,6 +13,7 @@ import {
   getGames,
   getOdds,
   getProps,
+  propsNotLoaded,
   getTeamDefense,
   getTeamHistory,
   searchTeam,
@@ -409,7 +410,7 @@ export function TeamPropsSheet({
   const errored = focusResolveQ.isError || historyQ.isError;
   const noData = !loading && !errored && (!resolved || n === 0);
 
-  const considerEmpty = emptyConsiderMessage({
+  const considerEmpty = propsNotLoaded(eventPropsQ.data) ? "Player props not loaded for this matchup." : emptyConsiderMessage({
     propsLoaded: eventPropsQ.isFetched,
     propsError: eventPropsQ.isError,
     candidateCount: considerBuilt.candidates.length,

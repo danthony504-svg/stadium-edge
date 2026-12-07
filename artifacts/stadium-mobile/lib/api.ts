@@ -801,7 +801,7 @@ export type PropsResponse = {
   away: string | null;
   bookmaker: string | null;
   props: PlayerProp[];
-  propsAvailability?: "cache_miss" | "no_props_posted";
+  propsAvailability?: "cache_miss" | "not_loaded" | "no_props_posted";
   /** First-class Odds / ESPN event ids (also nested under identity). */
   oddsEventId?: string | null;
   espnEventId?: string | null;
@@ -817,6 +817,10 @@ export type PropsResponse = {
 };
 
 export type CoachPropEventAvailability = NonNullable<PropsResponse["propsAvailability"]> | "loaded" | "unknown";
+
+export function propsNotLoaded(response?: PropsResponse): boolean {
+  return response?.propsAvailability === "not_loaded" || response?.propsAvailability === "cache_miss";
+}
 
 // Sports the props endpoint actually serves (MARKETS_BY_SPORT in props.ts).
 // Tennis/ufc return [] upstream. Soccer serves props ONLY for the FIFA World Cup
@@ -1142,7 +1146,7 @@ export async function getProps(args: GetPropsArgs, signal?: AbortSignal, boardCi
     if (args.fullBoard && error instanceof Error && error.message === "HTTP 409 COACH_PROPS_CACHE_MISS") {
       return { home: args.home ?? null, away: args.away ?? null, bookmaker: null, props: [], propsAvailability: "cache_miss" };
     }
-    return { home: null, away: null, bookmaker: null, props: [] };
+    return { home: null, away: null, bookmaker: null, props: [], propsAvailability: "not_loaded" };
   }
 }
 
