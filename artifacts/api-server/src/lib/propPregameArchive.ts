@@ -23,6 +23,7 @@ export type PropPregameArchiveSelection = {
   meanProjection: number | null;
   confidenceScore: number | null;
   grade: string | null;
+  modelVersion?: string;
   datasetRole: "pregame_research";
 };
 
@@ -132,6 +133,7 @@ export function archiveRecordsFromPropSimRows(input: {
   eventId?: string | null;
   kickoff?: string | null;
   simulations: number;
+  modelVersion?: string;
   rows: ReadonlyArray<{
     player?: string;
     athleteId?: string | null;
@@ -170,6 +172,7 @@ export function archiveRecordsFromPropSimRows(input: {
         kickoff: input.kickoff ?? null,
         now: input.now,
         selection: {
+        modelVersion: input.modelVersion,
           sport: input.sport,
           eventId: input.eventId ?? null,
           athleteId: row.athleteId ?? null,

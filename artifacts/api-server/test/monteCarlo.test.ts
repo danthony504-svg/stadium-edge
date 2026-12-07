@@ -140,11 +140,15 @@ test("sack simulation allows official half-sacks", () => {
   assert.ok(result.lineHitRatesBySide!.Over["0.5"]! + result.lineHitRatesBySide!.Under["0.5"]! < 0.99);
 });
 
-test("low count form shrinks toward a verified non-overlapping sample", () => {
+test("NHL goal draws match the Gamma–Poisson predictive probability", () => {
   const context: PropSimulationContext = {
     sport: "nhl", market: "player_goals", line: 0.5, side: "Over",
-    recentValues: Array(10).fill(1), discrete: true,
+    recentValues: [1, 1, 0, 1, 1, 1, 0, 0, 1, 1], discrete: true,
+    countPosterior: { shape: 32.51566878122704, rate: 74.98575 },
   };
-  assert.equal(buildProjectionMean({ ...context, olderSeasonValues: Array(9).fill(0) }), 1);
-  assert.equal(buildProjectionMean({ ...context, olderSeasonValues: Array(20).fill(0) }), 10 / 22);
+  const { shape, rate } = context.countPosterior!;
+  assert.equal(buildProjectionMean(context), shape / rate);
+  const predictiveHit = 1 - (rate / (rate + 1)) ** shape;
+  const result = runMonteCarloSimulation(context, 100_000, { seed: 46672 });
+  assert.ok(Math.abs(result.hitProbability! - predictiveHit) < 0.01);
 });

@@ -87,7 +87,7 @@ export function propHistoryFingerprint(
   ctx: Pick<
     PropSimulationContext,
     | "recentValues"
-    | "olderSeasonValues"
+    | "countPosterior"
     | "vsOpponentValues"
     | "homeValues"
     | "awayValues"
@@ -104,7 +104,7 @@ export function propHistoryFingerprint(
       .join(",");
   const raw = [
     pack(ctx.recentValues),
-    pack(ctx.olderSeasonValues),
+    ctx.countPosterior ? `${ctx.countPosterior.shape},${ctx.countPosterior.rate}` : "",
     pack(ctx.vsOpponentValues),
     pack(ctx.homeValues),
     pack(ctx.awayValues),
