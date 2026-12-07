@@ -26,3 +26,15 @@ test("daily tournament payloads survive identical event ids", async () => {
  const events=await fetchEspnScoreboardDays("tennis/atp",["20261022","20261023"],async()=>({events:[{id:"tournament", competition:`match-${i++}` }]}));
  assert.equal(events.length,2);
 });
+
+test("men’s college basketball uses the Division I scoreboard group", async () => {
+  const urls: URL[] = [];
+  const load = async (url: string) => {
+    urls.push(new URL(url));
+    return { events: [] };
+  };
+  await fetchEspnScoreboardDays("basketball/mens-college-basketball", ["20261207"], load);
+  await fetchEspnScoreboardDays("basketball/nba", ["20261207"], load);
+  assert.equal(urls[0]!.searchParams.get("groups"), "50");
+  assert.equal(urls[1]!.searchParams.has("groups"), false);
+});
