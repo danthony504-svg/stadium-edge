@@ -88,7 +88,9 @@ export function wouldConflictOppositeSideSamePeriod(
   if (!gameKey || !candSide) return false;
   return ticket.some((leg) => {
     if (!isGameSideMlOrSpread(leg)) return false;
-    if (canonicalGameKey(leg.game) !== gameKey) return false;
+    if (candidate.eventId && leg.eventId && candidate.sport === leg.sport) {
+      if (candidate.eventId !== leg.eventId) return false;
+    } else if (canonicalGameKey(leg.game) !== gameKey) return false;
     if (marketFamily(leg.market) !== fam) return false;
     return pickSideKey(leg.pick) !== candSide;
   });

@@ -540,9 +540,10 @@ export function attachSimAltOptionsToPicks(
     let evaluated = false;
 
     if (isGameLinePick(pick) && !pick.isProp) {
-      const evalLines = evalLinesForGame(pick.game, opts.evalLinesByGame);
-      let sim = opts.gameSimulations.get(pick.game);
-      if (!sim) {
+      const eventKey = pick.eventId ? `${pick.sport}:${pick.eventId}` : null;
+      const evalLines = eventKey ? opts.evalLinesByGame.get(eventKey) ?? [] : evalLinesForGame(pick.game, opts.evalLinesByGame);
+      let sim = opts.gameSimulations.get(eventKey ?? pick.game);
+      if (!sim && !pick.eventId) {
         for (const [k, v] of opts.gameSimulations) {
           if (norm(k) === norm(pick.game)) {
             sim = v;
@@ -553,7 +554,7 @@ export function attachSimAltOptionsToPicks(
       if ((sim?.simulations ?? 0) >= DEEP_SIM_COUNT) {
         evaluated = true;
         tiers = recommendGameAltTiers(pick, evalLines, sim, {
-          realOdds: opts.realOdds,
+          realOdds: eventKey ? evalLines : opts.realOdds,
           matchupHistory: opts.matchupHistory,
           matchupInjuries: opts.matchupInjuries,
         });

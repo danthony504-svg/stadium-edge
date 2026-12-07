@@ -9,6 +9,9 @@ export type PostedGameLine = {
   pick: string;
   odds: number;
   startsAt?: string;
+  eventId?: string | null;
+  espnEventId?: string;
+  espnStartsAt?: string;
   edge?: number | null;
   noVigFair?: number | null;
   bookSpread?: number | null;
@@ -57,23 +60,23 @@ export function augmentEvalLinesWithPostedOdds<T extends PostedGameLine>(
 
   for (const e of realOdds) {
     if (!isGameLevelMarket(e.market)) continue;
-    let targetGame: string | null = null;
-    if (out.has(e.game)) {
-      targetGame = e.game;
-    } else {
-      for (const game of out.keys()) {
-        if (gameLabelsMatch(game, e.game)) {
-          targetGame = game;
-          break;
-        }
-      }
-    }
-    if (!targetGame) continue;
-    const lines = out.get(targetGame) ?? [];
+    const matches = [...out].filter(([key, lines]) => {
+      const first = lines[0];
+      if (!first?.eventId) return gameLabelsMatch(key, e.game);
+      return first.sport === e.sport && (e.eventId
+        ? first.eventId === e.eventId
+        : gameLabelsMatch(first.game, e.game) && !!e.startsAt &&
+          Date.parse(first.startsAt ?? "") === Date.parse(e.startsAt));
+    });
+    if (matches.length !== 1) continue;
+    const [targetGame, lines] = matches[0]!;
     const keys = keysByGame.get(targetGame)!;
     if (keys.has(oddsEntryKey(e))) continue;
     keys.add(oddsEntryKey(e));
-    lines.push(e);
+    const scope = lines[0];
+    lines.push(scope?.eventId
+      ? { ...e, eventId: scope.eventId, espnEventId: scope.espnEventId, espnStartsAt: scope.espnStartsAt }
+      : e);
     out.set(targetGame, lines);
   }
 

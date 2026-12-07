@@ -38,14 +38,15 @@ import {
 } from "./coachBoardScanManifest.ts";
 import { filterBettableOddsGames, filterBettablePropPool } from "./slate.ts";
 import { bindOddsLabelsToTeamIdMap } from "./coachTeamIdResolve.ts";
-import { fetchSlateGameSimulationsWithStatus, type GameTeamIds, type CoachGameSimEntry } from "./coachGameMonteCarlo.ts";
+import { bindCoachOddsEvent } from "./coachTeamIdResolve.ts";
+import { isNameOnlyGameSimSport, fetchSlateGameSimulationsWithStatus, type GameTeamIds, type CoachGameSimEntry } from "./coachGameMonteCarlo.ts";
 import {
   buildEvalLinesForAllGames,
   evaluateGameLines,
   mergeOddsEntries,
   type EvaluatedGameLine,
 } from "./gameLineOptimizer.ts";
-import { gameSimHitForPick, lookupGameSim } from "./gameSimScoring.ts";
+import { gameSimHitForPick } from "./gameSimScoring.ts";
 import {
   deriveCoachScanFailureReason,
   type CoachScanFailureReason,
@@ -1524,11 +1525,27 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
 
   if (oddsBind.unresolved.length) opts.onUnboundGames?.(oddsBind.unresolved);
 
+  const eventTeamIds = new Map(opts.teamIdMap);
   let evalLinesByGame = new Map<string, RealOddsEntry[]>();
   for (const og of oddsGames) {
     const label = `${og.awayTeam} @ ${og.homeTeam}`;
     const ladder = buildEvalLinesForAllGames([og]).get(label) ?? [];
-    evalLinesByGame.set(label, buildFullEvalLinesForGame(og, ladder));
+    const event = bindCoachOddsEvent(og, opts.espnGames ?? []);
+    if (!event && !isNameOnlyGameSimSport(og.sport)) {
+      opts.onUnboundGames?.([label]);
+      opts.propAudit?.recordUnboundEvent(`${og.sport}:${og.id}`);
+      continue;
+    }
+    const eventId = event?.id ?? og.id;
+    if (!eventId) continue;
+    const eventKey = `${og.sport}:${eventId}`;
+    if (event) eventTeamIds.set(eventKey, {
+      sport: og.sport, homeTeamId: event.homeTeamId!, awayTeamId: event.awayTeamId!,
+      homeTeam: event.homeTeam ?? og.homeTeam, awayTeam: event.awayTeam ?? og.awayTeam,
+    });
+    evalLinesByGame.set(eventKey, buildFullEvalLinesForGame(og, ladder).map(line => ({
+      ...line, eventId, espnEventId: event?.id, espnStartsAt: event?.startsAt, startsAt: og.commenceTime,
+    })));
   }
   evalLinesByGame = augmentEvalLinesWithPostedOdds(evalLinesByGame, [
     ...opts.realOdds,
@@ -1686,13 +1703,12 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         }
         continue;
       }
-      // Fuzzy bind — sims may be keyed under ESPN labels while eval uses odds labels.
-      const sim = lookupGameSim(game, gameSimulations);
+      const sim = gameSimulations.get(game);
       const endScore = opts.workPhases?.begin("scoringMs");
       const evaluated = evaluateGameLines({
         lines,
         gameSim: sim,
-        realOdds: mergedOdds,
+        realOdds: evalLinesByGame.get(game) ?? lines,
         matchupHistory: opts.matchupHistory,
         matchupInjuries: opts.matchupInjuries,
       });
@@ -1911,7 +1927,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
       try {
         const simulate = () => fetchSlateGameSimulationsWithStatus(
           new Map(batch),
-          opts.teamIdMap,
+          eventTeamIds,
           opts.signal,
         );
         const batchResult = await (opts.workPhases ? opts.workPhases.measureAsync("simulationMs", simulate) : simulate());

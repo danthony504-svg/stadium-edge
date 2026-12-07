@@ -610,6 +610,15 @@ async function buildCoachParlayImpl(opts: {
   const scanLiveOdds = excludeTotals
     ? inputs.liveOdds.filter((r) => marketFamily(r.market) !== "total")
     : inputs.liveOdds;
+  const postedGameLines = [...scanRealOdds, ...scanLiveOdds];
+  if (gameLinesOnly && postedGameLines.length > 0 &&
+      postedGameLines.every(line => coachLineHoldReason(line) === "check_line")) {
+    return {
+      picks: [], note: "No eligible game lines are posted for this request.",
+      scan: null, timedOut: false, propPoolSize: 0,
+      reliabilityRequestId: coachRelRequestId, timing, perf,
+    };
+  }
   // "10 leg nfl" — not props-only, but props must be scored first and seats reserved.
   const requirePropMix =
     !propsOnly &&
@@ -652,9 +661,11 @@ async function buildCoachParlayImpl(opts: {
   let mlbPlatoon: Record<string, unknown> | undefined;
   let mlbGameEnv: Record<string, unknown> | undefined;
   // Home-run asks want scorers — drop Under/No so MC budget hits Over 0.5.
+  const groundingReasons = new Map<string, string>();
   const activePropPool = filterUngroundedCoachPropPool(
     hrBoardAsk ? filterHrScorerPoolEntries(scopedPropPool) : scopedPropPool,
     inputs.espnGames,
+    opts.propAudit ? (entry, reason) => groundingReasons.set(propAuditKey(parsedPickFromPoolEntry(entry)), reason) : undefined,
   );
   const propPoolSize = activePropPool.length;
   if (opts.propAudit) {
@@ -663,7 +674,7 @@ async function buildCoachParlayImpl(opts: {
     for (const entry of inputs.rawPropPool) {
       const p = parsedPickFromPoolEntry(entry), key = propAuditKey(p);
       opts.propAudit.observe(p, "posted", "posted");
-      const reason = !inputKeys.has(key) ? "slate_day_or_team_scope_excluded" : !marketKeys.has(key) ? "request_market_excluded" : gameLinesOnly ? "game_lines_only_request" : !collegeKeys.has(key) ? "college_player_props_not_requested" : !sportKeys.has(key) ? "request_sport_scope_excluded" : !active.has(key) ? "scorer_side_or_player_game_grounding_gate" : "eligible";
+      const reason = !inputKeys.has(key) ? "slate_day_or_team_scope_excluded" : !marketKeys.has(key) ? "request_market_excluded" : gameLinesOnly ? "game_lines_only_request" : !collegeKeys.has(key) ? "college_player_props_not_requested" : !sportKeys.has(key) ? "request_sport_scope_excluded" : !active.has(key) ? groundingReasons.get(key) ?? "request_scorer_side_excluded" : "eligible";
       opts.propAudit.observe(p, reason === "eligible" ? "eligible" : "scope_excluded", reason);
     }
   }
@@ -1223,9 +1234,14 @@ async function buildCoachParlayImpl(opts: {
     // Delivery grounding — remove proven player/team/game mismatches; refill
     // only from qualified leftovers. Unknown identity stays on the ticket.
     // Props-only has no leftover pool → strip + honest shortfall (no refill).
+    const rejectedAtDelivery = new Set<string>();
     const deliveryGrounding = applyDeliveryGroundingGate({
       picks,
       qualifiedCandidates: [],
+      onRejected: (pick, reason) => {
+        rejectedAtDelivery.add(reason);
+        opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
+      },
       target,
       legsPerGameCap: terminalSeatCaps?.maxGameEventLines ?? legsPerGameCap,
       maxPropsPerGameCap: terminalSeatCaps?.maxProps,
@@ -1272,9 +1288,15 @@ async function buildCoachParlayImpl(opts: {
                 : undefined,
           })
         : "";
+    const deliveryReasons = [
+      rejectedAtDelivery.has("same_game_prop_cap") ? "the per-game prop limit was reached" : null,
+      rejectedAtDelivery.has("same_player_exposure") ? "some candidates repeated a player" : null,
+      rejectedAtDelivery.has("duplicate_market_ladder") ? "some candidates were alternate lines for the same selection" : null,
+      rejectedAtDelivery.has("player_game_grounding") ? "some candidates could not be verified against the matchup" : null,
+    ].filter(Boolean);
     const body =
       picks.length < built.picks.length
-        ? `Returned ${picks.length} of ${target} requested player props after final player, event and exposure checks. Some qualified candidates could not be seated together; no filler was added.`
+        ? `Returned ${picks.length} of ${target} requested player props. ${deliveryReasons.length ? `Final checks found ${deliveryReasons.join(", and ")}.` : "Some candidates did not pass final delivery checks."}`
         : failDiagTerminalBody ||
       recoveredNote ||
       built.note.trim() ||
@@ -1865,7 +1887,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const recordGameLine = (pick: ParsedPick, reason: string) => {
     if (closed) return;
     if (marketFamily(pick.market ?? "").endsWith("moneyline")) moneylinesReached = true;
-    gameLineDecisions.set(JSON.stringify([pick.sport, pick.game, pick.market, pick.pick]), reason);
+    gameLineDecisions.set(JSON.stringify([pick.sport, pick.eventId ?? pick.game, pick.market, pick.pick]), reason);
   };
   const recordGameLineBoard = (eligible: number, held: number, capped: number) => {
     if (!closed) boardCounts = { eligible, held, capped, checked: 0 };
@@ -1926,12 +1948,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     }
     return [
       note,
+      returned < terminalTarget && !terminalConstraint.propsOnly && (terminalConstraint.gameLinesOnly || heldCount > 0)
+        ? "Spread and total legs are held pending calibration. Moneyline model edge is limited to 15 percentage points, or 10 points at plus money."
+        : "",
       returned < terminalTarget && expiredQuotes ? "Some odds were too old or had no verified timestamp. Try again after the board refreshes." : "",
       unboundExample,
       propPause && returned === 0 ? "Try again after player props return." : "",
-      returned < terminalTarget && heldCount > 0
-        ? "Spreads or totals were held out pending calibration, reducing the pool for this ticket."
-        : "",
       returned < terminalTarget && capsHit.size
         ? `Five-leg market limits reached for ${[...capsHit].join(", ")}.`
         : "",
@@ -2102,9 +2124,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       : (mixUnavailable ? [] : scopedPicks);
     reportCandidateTerminal(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed");
     audit.finish(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed", report => { void persistCoachPropAudit(report); });
+    const deliveryReason = expiredQuotes
+      ? "Some candidates had stale odds or lacked a verified quote timestamp."
+      : "Some candidates did not pass final delivery checks.";
     const note = result.timedOut && picks.length < terminalTarget
       ? coachTimeBudgetNote(picks.length, terminalTarget)
-      : mixUnavailable ? `${result.timedOut ? "Scoring reached its time limit before the scan finished. " : ""}The requested game-line/player-prop mix did not produce qualifying picks from both categories. No mixed ticket was built.` : picks.length < result.picks.length ? `Returned ${picks.length} of ${Math.max(1, Math.min(opts.requestedLegs || 6, 15))} requested picks. Some candidates did not pass final delivery checks, so I left them out.` : result.note;
+      : mixUnavailable ? `${result.timedOut ? "Scoring reached its time limit before the scan finished. " : ""}The requested game-line/player-prop mix did not produce qualifying picks from both categories. No mixed ticket was built.` : picks.length < result.picks.length ? `Returned ${picks.length} of ${Math.max(1, Math.min(opts.requestedLegs || 6, 15))} requested picks. ${deliveryReason}` : result.note;
     const endResponse = opts.workPhases?.begin("responseMs");
     const response = {
       ...result,

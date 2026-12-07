@@ -8,7 +8,7 @@ import { marketFamily } from "./altLinePool.ts";
  * must not be removed. Observe-only reliability reporting stays separate.
  */
 
-type GroundablePick = CoachReliabilityGroundingPick & { pick?: string | null; odds?: number | null; startsAt?: string | null };
+type GroundablePick = CoachReliabilityGroundingPick & { eventId?: string | null; pick?: string | null; odds?: number | null; startsAt?: string | null };
 import {
   pickHasPlayerGameGroundingMismatch,
   type CoachReliabilityGroundingPick,

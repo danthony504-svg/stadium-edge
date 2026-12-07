@@ -185,6 +185,9 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 // A single real-odds context entry sent to the chat AI (matches the web app).
 export type RealOddsEntry = {
+  eventId?: string | null;
+  espnEventId?: string;
+  espnStartsAt?: string;
   sourceUpdatedAt?: string | null;
   sport: string;
   game: string;
@@ -2589,6 +2592,8 @@ export async function getLiveOdds(sports: string[], signal?: AbortSignal): Promi
 export async function fetchGameOutcomeSimulation(
   opts: {
     sport: string;
+    eventId?: string;
+    startsAt?: string;
     /** Required for team sports; optional for UFC/MMA/tennis (name-only). */
     homeTeamId?: string;
     awayTeamId?: string;
@@ -2609,6 +2614,8 @@ export async function fetchGameOutcomeSimulation(
 async function fetchGameOutcomeSimulationUnlim(
   opts: {
     sport: string;
+    eventId?: string;
+    startsAt?: string;
     homeTeamId?: string;
     awayTeamId?: string;
     homeTeam?: string;
@@ -2630,6 +2637,8 @@ async function fetchGameOutcomeSimulationUnlim(
     weatherImpact: opts.weatherImpact,
     coverQueries: opts.coverQueries,
     retainOutcomes: opts.retainOutcomes,
+    eventId: opts.eventId,
+    startsAt: opts.startsAt,
   };
   // Omit blank ids so name-only combat/tennis requests match the server contract
   // (homeTeam + awayTeam required; team ids optional).

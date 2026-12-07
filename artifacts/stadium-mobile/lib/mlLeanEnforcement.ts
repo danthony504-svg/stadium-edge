@@ -116,7 +116,7 @@ function findQualifiedLeanReplacement(
   const fam = marketFamily(pick.market);
   const onLean = qualifiedCandidates.filter((q) => {
     if (!isGameSideMlOrSpread(q)) return false;
-    if (!gameLabelsMatch(q.game, pick.game)) return false;
+    if (pick.eventId ? q.eventId !== pick.eventId || q.sport !== pick.sport : !gameLabelsMatch(q.game, pick.game)) return false;
     if (marketFamily(q.market) !== fam) return false;
     if (!isLeanQualifiedSubstitute(q)) return false;
     // Same FG/period ladder already seated → not a valid substitute.

@@ -3,12 +3,13 @@ import { preparedContextRejectsProp } from "./preparedGameContext.ts";
 import type { EspnGame, PropPoolEntry } from "./api.ts";
 import { pickHasPlayerGameGroundingMismatch } from "./coachReliabilityGrounding.ts";
 
-export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: readonly T[], games: readonly EspnGame[] = []): T[] {
+export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: readonly T[], games: readonly EspnGame[] = [], onRejected?: (entry: T, reason: string) => void): T[] {
   return entries.filter((entry) => {
-    if (preparedContextRejectsProp(entry, games)) return false;
+    const reject = (reason: string) => { onRejected?.(entry, reason); return false; };
+    if (preparedContextRejectsProp(entry, games)) return reject("confirmed_lineup_exclusion");
     // Never simulate a named player against a known game if their team is unknown.
     // The final ticket belt remains an independent defense.
-    if (entry.player?.trim() && entry.game?.trim() && !entry.teamAbbr?.trim()) return false;
+    if (entry.player?.trim() && entry.game?.trim() && !entry.teamAbbr?.trim()) return reject("missing_player_team");
     // Authoritative ESPN game team IDs, when available, outrank the display
     // abbreviation. Ambiguous game labels are not used for identity inference.
     const matchingGames = games.filter((g) =>
@@ -20,7 +21,7 @@ export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: 
       const game = matchingGames[0]!;
       const home = String(game.homeTeamId ?? "").trim();
       const away = String(game.awayTeamId ?? "").trim();
-      if (home && away && ownTeamId !== home && ownTeamId !== away) return false;
+      if (home && away && ownTeamId !== home && ownTeamId !== away) return reject("espn_player_team_mismatch");
     }
     return !pickHasPlayerGameGroundingMismatch({
       game: entry.game,
@@ -29,6 +30,6 @@ export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: 
       sport: entry.sport,
       isProp: true,
       propMarketKey: entry.marketKey,
-    });
+    }) || reject("player_team_label_mismatch");
   });
 }

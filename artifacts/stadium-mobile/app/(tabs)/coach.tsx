@@ -1,3 +1,4 @@
+import { coachTicketCardSummary } from "@/lib/coachTicketCardSummary";
 import { createCoachWorkPhases, type CoachWorkPhases } from "@/lib/coach/coachWorkPhases";
 import type { CoachRequestTiming } from "@/lib/coach/coachRequestDeadline";
 /**
@@ -1248,6 +1249,12 @@ export default function CoachScreen() {
                     </View>
                   </View>
                 ) : null}
+                {!item.building && (item.requestedLegs || item.responseKind === "nleg_ticket") &&
+                  item.picks?.length && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).revealPick ? (
+                    <Text style={{ paddingHorizontal: 16, color: colors.text, fontSize: 13 }}>
+                      {coachTicketCardSummary(item.picks)}
+                    </Text>
+                  ) : null}
                 {item.picks?.map((pick, idx) => {
                   const displayPick = freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).revealPick
                     ? pick
