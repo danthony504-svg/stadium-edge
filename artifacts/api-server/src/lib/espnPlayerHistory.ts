@@ -33,7 +33,7 @@ async function loadNhlPriors(athleteId: string): Promise<NhlCountPriors | undefi
   try {
     const stats = await cachedJson<NhlCareerStats>(`nhl-count-prior:v1:${athleteId}:${season}`, 86_400_000, async () => {
       const url = `https://site.web.api.espn.com/apis/common/v3/sports/hockey/nhl/athletes/${athleteId}/stats?seasontype=2`;
-      const response = await fetch(url, { signal: AbortSignal.timeout(1_500) });
+      const response = await fetch(url, { signal: AbortSignal.timeout(4_000) });
       if (!response.ok) throw new Error("NHL regular-season career stats unavailable");
       return await response.json() as NhlCareerStats;
     });
