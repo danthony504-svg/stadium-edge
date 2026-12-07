@@ -1,3 +1,4 @@
+import type { CountRatePrior } from "./nhlPropCountPrior.js";
 // Monte Carlo prop simulator — 10,000 draws per prop using real game-log samples,
 // pace, minutes, injuries, matchup splits, weather (MLB), and recent form.
 // Outputs hit probability, most-likely stat line, and a confidence score.
@@ -20,8 +21,7 @@ import { isMultiTdOverLine } from "./propStatValue.js";
 export const QUICK_SIMULATIONS = 1_000;
 export const DEEP_SIMULATIONS = 10_000;
 export const DEFAULT_SIMULATIONS = DEEP_SIMULATIONS;
-export const PROP_SIM_MODEL_VERSION = "count-distribution-v3";
-export const PROP_COUNT_PRIOR_GAMES = 12;
+export const PROP_SIM_MODEL_VERSION = "count-distribution-v4";
 export const PROP_RECENT_HISTORY_WEIGHTS = { latestFive: 0.7, precedingFive: 0.3 } as const;
 
 export type PropSimSide = "Over" | "Under";
@@ -33,8 +33,7 @@ export type PropSimulationContext = {
   side: PropSimSide;
   /** Per-game stat values, newest first. */
   recentValues: number[];
-  /** Verified current-season games preceding the recent window. */
-  olderSeasonValues?: number[];
+  countPosterior?: CountRatePrior;
   vsOpponentValues?: number[];
   homeValues?: number[];
   awayValues?: number[];
@@ -153,6 +152,21 @@ function normalSample(mean: number, std: number, rng: () => number): number {
   return mean + z * std;
 }
 
+// Gamma(shape, scale=1), using Marsaglia–Tsang. The recursion lifts
+// shape below one, which is possible for a low-rate debuting player.
+function gammaUnitSample(shape: number, rng: () => number): number {
+  if (shape < 1) return gammaUnitSample(shape + 1, rng) * rng() ** (1 / shape);
+  const d = shape - 1 / 3;
+  const c = 1 / Math.sqrt(9 * d);
+  for (;;) {
+    const x = normalSample(0, 1, rng);
+    const v = (1 + c * x) ** 3;
+    if (v <= 0) continue;
+    const u = rng();
+    if (u < 1 - 0.0331 * x ** 4 || Math.log(u) < x * x / 2 + d * (1 - v + Math.log(v))) return d * v;
+  }
+}
+
 function poissonSample(lambda: number, rng: () => number): number {
   const L = Math.exp(-Math.max(lambda, 0.01));
   let k = 0;
@@ -236,16 +250,8 @@ export function buildProjectionMean(ctx: PropSimulationContext): number | null {
     return weightedRecentPropMean(rawVals);
   }
 
-  let mean = weightedRecentPropMean(rawVals);
-  const olderValues = ctx.olderSeasonValues?.filter(v => Number.isFinite(v) && v >= 0) ?? [];
-  if (ctx.discrete && mean < 4 && olderValues.length >= 10) {
-    // A Gamma-Poisson prior supplies at most 12 game-equivalents from
-    // non-overlapping, verified older games. Keep special binary models above
-    // on their own evidence policies.
-    const recentGames = Math.min(rawVals.length, 10);
-    const priorGames = Math.min(olderValues.length, PROP_COUNT_PRIOR_GAMES);
-    mean = (mean * recentGames + avg(olderValues) * priorGames) / (recentGames + priorGames);
-  }
+  const posterior = ctx.countPosterior;
+  let mean = posterior ? posterior.shape / posterior.rate : weightedRecentPropMean(rawVals);
 
   // Soft vsOpponent / venue blends are suppressed when formal Venue/Matchup
   // shifts already encode those series (prevents double-counting).
@@ -379,7 +385,10 @@ export function drawPropStatSamples(
   const samples: number[] = new Array(simulations);
   for (let i = 0; i < simulations; i++) {
     let draw: number;
-    if (discrete && mean < 4) {
+    if (ctx.countPosterior) {
+      const shape = ctx.countPosterior.shape;
+      draw = poissonSample(gammaUnitSample(shape, rng) * mean / shape, rng);
+    } else if (discrete && mean < 4) {
       draw = countStep * poissonSample(mean / countStep, rng);
     } else if (discrete) {
       draw = Math.max(0, countStep * Math.round(normalSample(mean, std, rng) / countStep));

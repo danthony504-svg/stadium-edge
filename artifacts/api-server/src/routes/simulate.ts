@@ -466,6 +466,10 @@ router.post("/sports/simulate/props", async (req, res): Promise<void> => {
     propsResearch,
   });
 
+  if (tier === "deep") {
+    req.log.info({ sport, modelVersion: PROP_SIM_MODEL_VERSION, simulations: simCount, rows: rows.length }, "prop simulation completed");
+  }
+
   // Research archive after response — never blocks Coach latency.
   if (tier === "deep") {
     const eventId =
@@ -476,6 +480,7 @@ router.post("/sports/simulate/props", async (req, res): Promise<void> => {
         eventId,
         kickoff: req.body?.startsAt ? String(req.body.startsAt) : null,
         simulations: simCount,
+        modelVersion: PROP_SIM_MODEL_VERSION,
         rows,
       }),
     );

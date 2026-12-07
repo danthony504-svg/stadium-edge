@@ -1,3 +1,4 @@
+import { nhlCountPriorMarket } from "./nhlPropCountPrior.js";
 import { cachedScoringSignals, type FootballTdSignal } from "./footballScoringOpportunities.js";
 import type { PreparedGameContext } from "./preparedGameContext.js";
 import { propHasConfirmedAbsence, propHasConfirmedNonstarter } from "./propAvailability.js";
@@ -225,7 +226,8 @@ async function loadPropHistory(
 ): Promise<Awaited<ReturnType<typeof fetchEspnPlayerHistory>> | null> {
   const sportKey = propSport(p, gameCtx);
   const athleteId = p.athleteId ?? "";
-  const histKey = `${sportKey}:${athleteId}:${p.opponentTeamId ?? ""}`;
+  const includeNhlPrior = sportKey === "nhl" && !!nhlCountPriorMarket(p.market);
+  const histKey = `${sportKey}:${athleteId}:${p.opponentTeamId ?? ""}${includeNhlPrior ? ":prior" : ""}`;
   const cached = historyCache.get(histKey);
   if (cached !== undefined) return cached;
 
@@ -234,7 +236,7 @@ async function loadPropHistory(
     const again = historyCache.get(histKey);
     if (again !== undefined) return again;
     const history = athleteId
-      ? await fetchEspnPlayerHistory(sportKey, athleteId, p.opponentTeamId ?? undefined)
+      ? await fetchEspnPlayerHistory(sportKey, athleteId, p.opponentTeamId ?? undefined, includeNhlPrior)
       : null;
     historyCache.set(histKey, history);
     return history;
