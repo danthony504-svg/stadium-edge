@@ -1,10 +1,16 @@
-/** Counts are provided by gate instrumentation, never inferred from sampled rows. */
+/**
+ * Reconciliation uses exact posted quote lines, including their event, selection,
+ * threshold, side, book and price. A shared draw counts once in simulationDraws
+ * and once in simulated for each distinct quote line it successfully scores.
+ * Draws, ladder rungs and player/market/side groups are diagnostic counts and
+ * do not enter the reconciliation equation.
+ */
 export const coachFunnelCounters = [
   "rawLinesLoaded", "linesScreened", "distinctPlayerMarketSideGroups",
   "registrySupported", "sufficientHistory", "simulated", "passEdge",
   "passGradingSignals", "removedByDedup", "removedByQuoteAge",
   "removedByCorrelation", "removedByPlayerCap", "removedByGameCap",
-  "qualified", "finalLegs", "ladderRungs", "rungsSharingDraw",
+  "qualified", "finalLegs", "ladderRungs", "rungsSharingDraw", "simulationDraws",
 ] as const;
 
 export const coachFunnelExclusionReasons = [
@@ -17,6 +23,7 @@ export const coachFunnelExclusionReasons = [
 type Counts = Record<typeof coachFunnelCounters[number], number>;
 type Reasons = Partial<Record<typeof coachFunnelExclusionReasons[number], number>>;
 export type CoachFunnelCohort = Counts & {
+  unit: "quote_line";
   sport: string;
   marketType: string;
   lineKind: "main" | "alternate";
@@ -32,8 +39,8 @@ const reasonSet = new Set<string>(coachFunnelExclusionReasons);
 export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const row = input as Record<string, unknown>;
-  const { sport, marketType, lineKind, simulatedExclusions } = row;
-  if (!isKey(sport) || !isKey(marketType) || (lineKind !== "main" && lineKind !== "alternate")
+  const { unit, sport, marketType, lineKind, simulatedExclusions } = row;
+  if (unit !== "quote_line" || !isKey(sport) || !isKey(marketType) || (lineKind !== "main" && lineKind !== "alternate")
       || !simulatedExclusions || typeof simulatedExclusions !== "object" || Array.isArray(simulatedExclusions)) return null;
   const reasonEntries = Object.entries(simulatedExclusions);
   if (reasonEntries.some(([reason, count]) => !reasonSet.has(reason) || !isCount(count))) return null;
@@ -44,5 +51,5 @@ export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null
   if (counts.simulated !== counts.qualified + excluded
       || counts.linesScreened > counts.rawLinesLoaded
       || counts.rungsSharingDraw > counts.ladderRungs) return null;
-  return { ...counts, sport, marketType, lineKind, simulatedExclusions: Object.fromEntries(reasonEntries) as Reasons };
+  return { ...counts, unit, sport, marketType, lineKind, simulatedExclusions: Object.fromEntries(reasonEntries) as Reasons };
 }

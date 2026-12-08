@@ -5,7 +5,7 @@ import { coachFunnelCounters, parseCoachFunnelCohort } from "../src/lib/coachFun
 function fixture() {
   return {
     ...Object.fromEntries(coachFunnelCounters.map(key => [key, 0])),
-    sport: "nba", marketType: "player_points", lineKind: "alternate",
+    unit: "quote_line", sport: "nba", marketType: "player_points", lineKind: "alternate",
     rawLinesLoaded: 40, linesScreened: 35,
     simulated: 21, qualified: 3, finalLegs: 3,
     simulatedExclusions: { quote_expired: 4, dedup: 4, grading_signals: 10 },
@@ -27,4 +27,11 @@ test("rejects a missing disposition, a double count, and an unclassified bucket"
 test("rejects missing counters and screened lines exceeding loaded lines", () => {
   assert.equal(parseCoachFunnelCohort({ ...fixture(), sufficientHistory: undefined }), null);
   assert.equal(parseCoachFunnelCohort({ ...fixture(), linesScreened: 41 }), null);
+});
+
+test("a shared draw is separate from every quote line it scores", () => {
+  const input = { ...fixture(), simulationDraws: 1, ladderRungs: 21, rungsSharingDraw: 21 };
+  assert.ok(parseCoachFunnelCohort(input));
+  assert.equal(parseCoachFunnelCohort({ ...input, simulated: input.simulationDraws }), null);
+  assert.equal(parseCoachFunnelCohort({ ...input, unit: "draw" }), null);
 });
