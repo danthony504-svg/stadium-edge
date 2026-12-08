@@ -100,7 +100,9 @@ test("Postgres persists once per request and counts unreconciled writes on their
   const daily = await pool.query("SELECT value FROM public.app_kv WHERE key = $1",
     ["ops:odds-daily:2026-12-08:unreconciledCoachFunnels"]);
   assert.equal(daily.rows[0].value, 2);
-  const childEnv = { ...process.env, EXPO_PUBLIC_DOMAIN: "fixture.invalid" };\n  delete childEnv.NODE_TEST_CONTEXT;\n  const { stdout } = await promisify(execFile)(process.execPath, [
+  const childEnv = { ...process.env, EXPO_PUBLIC_DOMAIN: "fixture.invalid" };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const { stdout } = await promisify(execFile)(process.execPath, [
     "--import", "./test/register-hooks.mjs", "--test", "--test-reporter=spec", "lib/coachPropSimCoverage.test.ts",
   ], {
     cwd: new URL("../../stadium-mobile/", import.meta.url),
