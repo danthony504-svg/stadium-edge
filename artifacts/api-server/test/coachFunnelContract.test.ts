@@ -59,3 +59,10 @@ test("accepts reconciled records and rejects duplicate cohorts", () => {
   assert.equal(parseCoachFunnelRecord({ requestId: "fixture-2", cohorts: [fixture()] })?.reconciled, true);
   assert.equal(parseCoachFunnelRecord({ requestId: "fixture-3", cohorts: [fixture(), fixture()] }), null);
 });
+
+test("calibration holds and grade-floor rejections are separate exclusion reasons", () => {
+  const row = parseCoachFunnelCohort({
+    ...fixture(), simulated: 5, simulatedExclusions: { calibration_hold: 1, grade_floor: 1 },
+  });
+  assert.deepEqual(row?.simulatedExclusions, { calibration_hold: 1, grade_floor: 1 });
+});

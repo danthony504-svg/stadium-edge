@@ -1146,6 +1146,23 @@ function recordScanRemovals(
   }
 }
 
+function collapseScanLadders(scored: BoardScoredLeg[], ledger?: CoachQuoteLedger): BoardScoredLeg[] {
+  if (!ledger) return collapseScoredLegsByMarketLadder(scored);
+  const qualityDrops = new Set<string>();
+  const pass = ledger.nextPass();
+  const collapsed = collapseScoredLegsByMarketLadder(scored, ({ pick }, reason) => {
+    if (!pick.coachQuoteId) return;
+    if (reason === "quality_grade_floor") {
+      qualityDrops.add(pick.coachQuoteId);
+      ledger.recordGate(pick.coachQuoteId, "grading", reason);
+      ledger.propose(pick.coachQuoteId, pass, "grade_floor");
+    }
+  });
+  recordScanRemovals(ledger, scored.filter(({ pick }) => !qualityDrops.has(pick.coachQuoteId ?? "")),
+    collapsed, "duplicate_market_ladder");
+  return collapsed;
+}
+
 export function buildScanResult(
   scored: BoardScoredLeg[],
   opts: {
@@ -1209,7 +1226,7 @@ export function buildScanResult(
   // Preview + final: collapse ladder rungs before staging so Colts +4.5 / +3.5
   // cannot both land on the hang-guard buffer or the terminal ticket.
   // Prefer scopeSafe (#712 include-scope) over exclusionSafe alone.
-  const ladderCollapsed = collapseScoredLegsByMarketLadder(scopeSafe);
+  const ladderCollapsed = collapseScanLadders(scopeSafe, opts.quoteLedger);
   const stagePoolRaw = opts.propsOnly
     ? ladderCollapsed.filter((leg) => !!leg.pick.isProp)
     : opts.gameLinesOnly
@@ -1461,12 +1478,19 @@ export function buildScanResult(
 
   recordScanRemovals(opts.quoteLedger, scored, exclusionSafe, "excluded_team");
   recordScanRemovals(opts.quoteLedger, exclusionSafe, scopeSafe, "request_team_scope");
-  recordScanRemovals(opts.quoteLedger, scopeSafe, ladderCollapsed, "duplicate_market_ladder");
   recordScanRemovals(opts.quoteLedger, ladderCollapsed, stagePool, "request_market_type");
   const qualifiedCandidates = stagePool
     .filter((leg) => {
       const role = boardLegPoolRole(leg.pick, leg.pick.finalAiScore, {
-        onRejected: reason => opts.propAudit?.observe(leg.pick, "grading", reason),
+        onRejected: reason => {
+          opts.propAudit?.observe(leg.pick, "grading", reason);
+          const ledger = opts.quoteLedger;
+          const quoteId = leg.pick.coachQuoteId;
+          if (ledger && quoteId && (reason === "quality_grade_floor" || reason === "quality_prop_edge_outlier")) {
+            ledger.recordGate(quoteId, "grading", reason);
+            ledger.propose(quoteId, ledger.nextPass(), reason === "quality_grade_floor" ? "grade_floor" : "edge");
+          }
+        },
       });
       if (role != null) {
         opts.propAudit?.observe(leg.pick, "grading", "graded");
@@ -1658,7 +1682,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     heldGameLines += held.length;
     cappedGameLines += capped.length;
     for (const line of held) {
-      proposeLine(line, "grading_signals");
+      proposeLine(line, "calibration_hold");
       opts.onCheckLine?.(line as ParsedPick);
       opts.propAudit?.observe(line as ParsedPick, "grading", "check_line");
     }
@@ -1816,7 +1840,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         if (sim) manifestRecorder.recordGameLineSimulated();
         const lineHold = coachLineHoldReason({ ...row.pick, edgePct: row.edgePct, finalAiScore: row.finalAiScore });
         if (lineHold) {
-          proposeLine(row.pick, lineHold === "moneyline_edge_outlier" ? "edge" : "grading_signals");
+          proposeLine(row.pick, lineHold === "check_line" ? "calibration_hold" : lineHold === "moneyline_edge_outlier" ? "edge" : "grading_signals");
           opts.onGameLineEvaluated?.(row.pick, lineHold);
           if (lineHold === "check_line") opts.onCheckLine?.(row.pick);
           opts.propAudit?.observe(row.pick, "grading", lineHold);
@@ -2141,7 +2165,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
 
   totalScanned += pool.length;
   simulateSession?.markFinalizationStart();
-  const collapsed = collapseScoredLegsByMarketLadder(scored);
+  const collapsed = collapseScanLadders(scored, opts.quoteLedger);
   collapsed.sort((a, b) => compareBoardLegsForRank(a, b, opts.varietySeed));
   manifestRecorder.recomputeQualificationFromScored(collapsed);
   const propLegsScored = collapsed.filter((leg) => !!leg.pick.isProp).length;
@@ -2167,7 +2191,6 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     ...(gameSimMs != null ? { gameSimMs } : {}),
   };
   const endOptimizer = opts.workPhases?.begin("optimizerMs");
-  recordScanRemovals(opts.quoteLedger, scored, collapsed, "duplicate_market_ladder");
   const result = buildScanResult(collapsed, {
     quoteLedger: opts.quoteLedger,
     propAudit: opts.propAudit,

@@ -15,7 +15,7 @@ export const coachFunnelCounters = [
 
 export const coachFunnelExclusionReasons = [
   "dedup", "quote_expired", "quote_timestamp_unverified", "correlation",
-  "player_cap", "game_cap", "edge", "grading_signals", "binding",
+  "player_cap", "game_cap", "edge", "calibration_hold", "grade_floor", "grading_signals", "binding",
   "grounding", "confidence", "exposure", "unsupported_market",
   "insufficient_history", "evidence_not_loaded", "scoring_failed", "deadline",
   "out_of_scope_sport", "excluded_team", "request_team_scope", "request_market_type", "duplicate_market_ladder",

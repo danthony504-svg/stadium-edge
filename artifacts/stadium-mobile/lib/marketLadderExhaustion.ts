@@ -65,7 +65,10 @@ function comparePropLadderRungs(a: BoardScoredLeg, b: BoardScoredLeg): number {
  * {@link wouldRepeatMarketLadder} / {@link dedupePicksByMarketLadder} so only
  * one correlated rung per side seats.
  */
-export function collapseScoredLegsByMarketLadder(scored: BoardScoredLeg[]): BoardScoredLeg[] {
+export function collapseScoredLegsByMarketLadder(
+  scored: BoardScoredLeg[],
+  onRejected?: (leg: BoardScoredLeg, reason: string) => void,
+): BoardScoredLeg[] {
   const byScoreKey = new Map<string, BoardScoredLeg[]>();
   for (const leg of scored) {
     const key = marketLadderScoreKey(leg.pick);
@@ -89,7 +92,9 @@ export function collapseScoredLegsByMarketLadder(scored: BoardScoredLeg[]): Boar
       return ladderSortRank(a) - ladderSortRank(b);
     });
     for (const leg of ladder) {
-      const role = boardLegPoolRole(leg.pick, leg.pick.finalAiScore);
+      const role = boardLegPoolRole(leg.pick, leg.pick.finalAiScore, {
+        onRejected: reason => onRejected?.(leg, reason),
+      });
       if (role === "main" || role === "alt") {
         out.push(leg);
         break;

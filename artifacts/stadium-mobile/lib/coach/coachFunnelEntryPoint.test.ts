@@ -4,7 +4,6 @@ import { registerHooks } from "node:module";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { clearCoachContextCache } from "../coachContextCache.ts";
-import { AUTO_FREE_COACH_ASK } from "../coachAutoFreePreview.ts";
 
 const skipSettlement = process.env.COACH_FIXTURE_SKIP_SETTLEMENT === "1";
 const collected: Array<Array<{ quoteId: string; disposition: string }>> = [];
@@ -52,6 +51,8 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       id: "990102", sport: "nba", homeTeam: "Houston Rockets", awayTeam: "Phoenix Suns",
       homeTeamId: "10", awayTeamId: "21", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
     };
+    const stale = { ...nba, id: "990103", homeTeam: "Boston Celtics", awayTeam: "New York Knicks",
+      homeTeamId: "2", awayTeamId: "18" };
     const quote = { player: "Runner", market: "player_rush_yds", line: 45.5, overPrice: -110,
       overBook: "Fixture Book", athleteId: "runner", playerTeamId: "99" };
     const receiver = {
@@ -88,18 +89,23 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         return Response.json({ accepted: true }, { status: 202 });
       }
       const sport = url.searchParams.get("sport");
-      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game] : sport === "nba" ? [nba] : []);
+      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game] : sport === "nba" ? [nba, stale] : []);
       if (url.pathname.endsWith("/sports/odds")) return Response.json(url.searchParams.get("sport") === "nfl" ? [
         { ...game, id: "odds-fixture", commenceTime: game.startsAt, markets: [] },
       ] : sport === "nba" ? [{
         ...nba, id: "odds-nba", commenceTime: nba.startsAt,
         markets: [{ key: "h2h", outcomes: [nba.homeTeam, nba.awayTeam].map(name => ({
-          name, price: -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: new Date().toISOString(),
+          name, price: name === nba.awayTeam ? 1000 : -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: new Date().toISOString(),
         })) }, { key: "spreads", outcomes: [
           { name: nba.homeTeam, point: -3.5, price: -110 }, { name: nba.awayTeam, point: 3.5, price: -110 },
         ] }, { key: "totals", outcomes: [
           { name: "Over", point: 221.5, price: -110 }, { name: "Under", point: 221.5, price: -110 },
         ] }],
+      }, {
+        ...stale, id: "odds-nba-stale", commenceTime: stale.startsAt,
+        markets: [{ key: "h2h", outcomes: [stale.homeTeam, stale.awayTeam].map(name => ({
+          name, price: -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: "2026-12-07T14:00:00Z",
+        })) }],
       }] : []);
       if (url.pathname.endsWith("/sports/simulate/game-outcome")) {
         const { coverQueries } = JSON.parse(String(init?.body));
@@ -155,7 +161,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     });
     process.env.CRASH_REPORTING_DISABLED = "0";
     const result = await buildCoachParlay({
-      requestedLegs: 2, askText: AUTO_FREE_COACH_ASK, signal: AbortSignal.timeout(10_000), reliabilityRequestId: requestId,
+      requestedLegs: 3, askText: "3 leg", signal: AbortSignal.timeout(10_000), reliabilityRequestId: requestId,
     });
     const record = await new Promise<unknown>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Coach did not submit a funnel")), 1500);
@@ -168,17 +174,19 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     assert.ok(result.picks.some(pick => pick.isProp && pick.sport === "nfl"));
     assert.ok(result.picks.some(pick => !pick.isProp && pick.sport === "nba"));
     assert.equal(propsRequests, 2);
-    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 17);
+    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 19);
     assert.deepEqual(record.delivery, {
       returnedLegs: 2, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
     });
-    assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:7`, stage: "board_fetch" }] : []);
+    assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:9`, stage: "board_fetch" }] : []);
     assert.equal(collected.length, 1);
-    assert.equal(collected[0]?.length, skipSettlement ? 16 : 17);
+    assert.equal(collected[0]?.length, skipSettlement ? 18 : 19);
     const dispositions = new Map(collected[0]?.map(row => [row.quoteId, row.disposition]));
     for (const [suffix, disposition] of [
-      [13, "scoring_failed"], [14, "opponent_history_too_short"], [15, "evidence_not_loaded"],
-      [16, "opponent_model_unsupported"], [17, "opponent_evidence_warming"],
+      [3, "calibration_hold"], [4, "calibration_hold"], [5, "calibration_hold"], [6, "calibration_hold"],
+      [2, "edge"], [7, "quote_expired"], [15, "scoring_failed"],
+      [16, "opponent_history_too_short"], [17, "evidence_not_loaded"],
+      [18, "opponent_model_unsupported"], [19, "opponent_evidence_warming"],
     ] as const) {
       assert.equal(dispositions.get(`${requestId}:${suffix}`), disposition);
     }

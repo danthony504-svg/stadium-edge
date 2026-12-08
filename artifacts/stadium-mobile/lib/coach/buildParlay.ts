@@ -2095,8 +2095,8 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       proposed(p, "qualified_not_seated");
       return true;
     }
-    proposed(p, freshnessFailure ?? (quality.status !== "qualified"
-      ? quality.reason.includes("edge") ? "edge" : "grading_signals"
+    proposed(p, freshnessFailure ?? (lineHold === "check_line" ? "calibration_hold" : quality.status !== "qualified"
+      ? quality.reason.includes("edge") ? "edge" : quality.reason === "grade_floor" ? "grade_floor" : "grading_signals"
       : "grounding"));
     const updatedAt = Date.parse(p.sourceUpdatedAt ?? "");
     const kickoffAt = Date.parse(p.startsAt ?? "");

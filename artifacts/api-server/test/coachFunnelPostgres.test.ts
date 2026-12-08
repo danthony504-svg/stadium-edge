@@ -172,10 +172,10 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(routed.rows[0].value.reconciled, true);
   assert.equal(routed.rows[0].value.remainder, 0);
   assert.deepEqual(routed.rows[0].value.delivery, {
-    returnedLegs: 2, seatedQuoteIds: ["coach-entry-retry:8", "coach-entry-retry:1"], missingDeliveredLegs: [],
+    returnedLegs: 2, seatedQuoteIds: ["coach-entry-retry:1", "coach-entry-retry:10"], missingDeliveredLegs: [],
   });
   assert.equal(routed.rows[1].value.reconciled, false);
-  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:7", stage: "board_fetch" }]);
+  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:9", stage: "board_fetch" }]);
   const dailyKey = `ops:odds-daily:${routed.rows[1].value.receivedAt.slice(0, 10)}:unreconciledCoachFunnels`;
   const currentCounter = await pool.query("SELECT value FROM public.app_kv WHERE key = $1", [dailyKey]);
   assert.equal(dailyKey, seededKey);
