@@ -22,6 +22,34 @@ jobs:
         working-directory: artifacts/api-server
         run: node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test --test-concurrency=1 'test/**/*.test.ts'
 
+  funnel-postgres:
+    name: Coach funnel Postgres integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: coach_funnel_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Test on disposable Postgres
+        working-directory: artifacts/api-server
+        env:
+          COACH_FUNNEL_EPHEMERAL_PG: "1"
+          DATABASE_URL: postgresql://postgres:fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/coach_funnel_test
+        run: node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test test/coachFunnelPostgres.test.ts
+
   mobile-offline:
     runs-on: ubuntu-latest
     env:

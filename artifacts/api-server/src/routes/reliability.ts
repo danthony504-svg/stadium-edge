@@ -212,6 +212,9 @@ router.post("/reliability/coach-candidates", candidateTrackingLimiter, (req, res
 });
 
 router.post("/reliability/coach-funnel", candidateTrackingLimiter, async (req, res) => {
+  if (process.env.COACH_FUNNEL_WRITES_ENABLED !== "1") {
+    res.status(404).json({ error: "Coach funnel intake disabled" }); return;
+  }
   if (rawBodyTooLarge(req, 100_000)) {
     res.status(413).json({ error: "payload too large" }); return;
   }
