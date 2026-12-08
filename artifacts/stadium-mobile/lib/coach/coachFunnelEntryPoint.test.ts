@@ -7,9 +7,9 @@ import { clearCoachContextCache } from "../coachContextCache.ts";
 import { AUTO_FREE_COACH_ASK } from "../coachAutoFreePreview.ts";
 
 const skipSettlement = process.env.COACH_FIXTURE_SKIP_SETTLEMENT === "1";
-const collected: unknown[][] = [];
+const collected: Array<Array<{ quoteId: string; disposition: string }>> = [];
 const captureKey = Symbol.for("coach-funnel-fixture-terminal-rows");
-Object.defineProperty(globalThis, captureKey, { configurable: true, value: (rows: unknown[]) => collected.push(rows) });
+Object.defineProperty(globalThis, captureKey, { configurable: true, value: (rows: Array<{ quoteId: string; disposition: string }>) => collected.push(rows) });
 registerHooks({
   load(url, context, nextLoad) {
     const result = nextLoad(url, context);
@@ -60,6 +60,12 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       overSourceUpdatedAt: new Date().toISOString(), underSourceUpdatedAt: new Date().toISOString(),
     };
     const alt = { ...receiver, line: 80.5, overPrice: 500, underPrice: 500, alt: true };
+    const evidenceQuotes = [
+      { player: "Too few games", athleteId: "4050002", market: "player_receptions", line: 3.5, playerTeamId: "28" },
+      { player: "Awaiting source", athleteId: "4050003", market: "player_rush_yds", line: 45.5, playerTeamId: "28" },
+      { player: "Unmodeled", athleteId: "4050004", market: "player_pass_yds", line: 220.5, playerTeamId: "28" },
+      { player: "Warming up", athleteId: "4050005", market: "player_receptions", line: 3.5, playerTeamId: "25" },
+    ].map(row => ({ ...row, overBook: "Fixture Book", overPrice: -110, overSourceUpdatedAt: new Date().toISOString() }));
     let propSimulations = 0;
     let propsRequests = 0;
     const originalFetch = globalThis.fetch;
@@ -107,11 +113,22 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         });
       }
       if (url.pathname.endsWith("/sports/live-odds")) return Response.json({ games: [], odds: [] });
-      if (url.pathname.endsWith("/sports/team-defense")) return Response.json({
-        sport, teamId: url.searchParams.get("teamId"),
-        opponentMarkets: [{ market: receiver.market, perGame: 220, sampleSize: 8,
-          firstGame: "2026-11-01", lastGame: "2026-12-01", scope: "team_allowed", source: "fixture" }],
-      });
+      if (url.pathname.endsWith("/sports/team-defense")) {
+        const teamId = url.searchParams.get("teamId");
+        const warm = teamId === "28";
+        const row = { perGame: 220, sampleSize: 8, firstGame: "2026-11-01", lastGame: "2026-12-01",
+          scope: "team_allowed", source: "fixture" };
+        return Response.json({
+          sport, teamId, opponentEvidence: {
+            status: warm ? "warming" : "loaded",
+            supportedMarkets: ["player_reception_yds", "player_receptions", "player_rush_yds"],
+          },
+          opponentMarkets: warm ? [] : [
+            { ...row, market: receiver.market },
+            { ...row, market: "player_receptions", sampleSize: 2, perGame: 4 },
+          ],
+        });
+      }
       if (url.pathname.endsWith("/sports/player-history")) return Response.json({
         labels: ["receivingYards"],
         recent: Array.from({ length: 10 }, (_, index) => ({
@@ -132,7 +149,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         if (sport !== "nfl") return Response.json({ props: [], propsAvailability: "no_props_posted" });
         propsRequests++;
         if (propsRequests === 1) return new Response(null, { status: 503 });
-        return Response.json({ props: [quote, receiver, receiver, alt], propsAvailability: "loaded" });
+        return Response.json({ props: [quote, receiver, receiver, alt, ...evidenceQuotes], propsAvailability: "loaded" });
       }
       return Response.json([]);
     });
@@ -151,11 +168,19 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     assert.ok(result.picks.some(pick => pick.isProp && pick.sport === "nfl"));
     assert.ok(result.picks.some(pick => !pick.isProp && pick.sport === "nba"));
     assert.equal(propsRequests, 2);
-    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 13);
+    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 17);
     assert.deepEqual(record.delivery, {
       returnedLegs: 2, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
     });
     assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:7`, stage: "board_fetch" }] : []);
     assert.equal(collected.length, 1);
-    assert.equal(collected[0]?.length, skipSettlement ? 12 : 13);
+    assert.equal(collected[0]?.length, skipSettlement ? 16 : 17);
+    const dispositions = new Map(collected[0]?.map(row => [row.quoteId, row.disposition]));
+    for (const [suffix, disposition] of [
+      [13, "scoring_failed"], [14, "opponent_history_too_short"], [15, "evidence_not_loaded"],
+      [16, "opponent_model_unsupported"], [17, "opponent_evidence_warming"],
+    ] as const) {
+      assert.equal(dispositions.get(`${requestId}:${suffix}`), disposition);
+    }
+    for (const quoteId of record.delivery.seatedQuoteIds) assert.equal(dispositions.get(quoteId), "seated");
 });

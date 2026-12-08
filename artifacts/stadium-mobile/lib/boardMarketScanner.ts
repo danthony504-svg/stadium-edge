@@ -933,6 +933,9 @@ export async function simPropPoolUntilQualified(
       const evidence = evidenceReady(pick);
       opts.quoteLedger?.recordGate(pick.coachQuoteId, "evidence", evidence);
       if (evidence === "supported") return true;
+      if (pick.coachQuoteId && opts.quoteLedger) {
+        opts.quoteLedger.propose(pick.coachQuoteId, opts.quoteLedger.nextPass(), evidence);
+      }
       opts.propAudit?.observe(pick, "grading", evidence);
       return false;
     });
