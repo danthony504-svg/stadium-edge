@@ -153,8 +153,12 @@ test("Postgres persists once per request and counts unreconciled writes on their
     "SELECT key, value FROM public.app_kv WHERE key LIKE 'ops:odds-daily:%:unreconciledCoachFunnels'",
   )).rows.map(row => [row.key, row.value]));
   const sizedRequests = [2, 4, 6, 8, 10].map(rungs => ({ requestId: `coach-wide-size-${rungs}`, rungs }));
-  for (const { requestId, rungs } of [
-    { requestId: "coach-entry-retry", rungs: 0 }, { requestId: "coach-entry-unsettled", rungs: 0 }, ...sizedRequests,
+  const volumeRequests = [465, 475, 485].map(volumeRows => ({
+    requestId: `coach-volume-${volumeRows}`, rungs: 4, volumeRows,
+  }));
+  for (const { requestId, rungs, volumeRows } of [
+    { requestId: "coach-entry-retry", rungs: 0 }, { requestId: "coach-entry-unsettled", rungs: 0 },
+    ...sizedRequests, ...volumeRequests,
   ]) {
     const skipSettlement = requestId === "coach-entry-unsettled" ? "1" : "0";
     const { stdout } = await promisify(execFile)(process.execPath, [
@@ -163,6 +167,7 @@ test("Postgres persists once per request and counts unreconciled writes on their
       cwd: new URL("../../stadium-mobile/", import.meta.url),
       env: { ...childEnv, COACH_FIXTURE_SKIP_SETTLEMENT: skipSettlement, COACH_FIXTURE_REQUEST_ID: requestId,
         COACH_FIXTURE_WIDE_RUNGS: String(rungs),
+        COACH_FIXTURE_VOLUME_ROWS: String(volumeRows ?? 0),
         COACH_FUNNEL_FIXTURE_ENDPOINT: `http://127.0.0.1:${address.port}/api/reliability/coach-funnel` },
     });
     const trace = stdout.split("\n").find(line => line.includes("coach_entry "));
@@ -196,6 +201,31 @@ test("Postgres persists once per request and counts unreconciled writes on their
   t.diagnostic(`wide_mixed_funnel_size ${JSON.stringify({
     bytes, median: bytes[2], max: bytes[4], dailyAt100: bytes[2]! * 100,
     dailyMaxAt100: bytes[4]! * 100,
+  })}`);
+  const volume = await pool.query<{
+    request_id: string;
+    bytes: number;
+    cohorts: Array<{ sport: string; linesScreened: number; quoteSidesReceivedByCoach: number }>;
+  }>(
+    `SELECT value->>'requestId' AS request_id, pg_column_size(value) AS bytes, value->'cohorts' AS cohorts
+     FROM public.app_kv WHERE key = ANY($1) AND value->>'reconciled' = 'true' AND value->>'remainder' = '0'
+     ORDER BY bytes, key`,
+    [volumeRequests.map(({ requestId }) => `ops:coach-funnel:${requestId}`)],
+  );
+  assert.equal(volume.rows.length, volumeRequests.length);
+  const samples = volume.rows.map(({ request_id, bytes, cohorts }) => ({
+    requestId: request_id, bytes, cohorts: cohorts.length, sports: new Set(cohorts.map(row => row.sport)).size,
+    received: cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0),
+    screened: cohorts.reduce((sum, row) => sum + row.linesScreened, 0),
+  }));
+  for (const sample of samples) {
+    assert.ok(sample.screened >= 3700 && sample.screened <= 3950);
+  }
+  const [, median, max] = samples;
+  assert.ok(median && max);
+  t.diagnostic(`coach_volume_size ${JSON.stringify({
+    samples, median: median.bytes, max: max.bytes, dailyAt100: median.bytes * 100,
+    dailyMaxAt100: max.bytes * 100,
   })}`);
   const missingDelivery = await fetch(`http://127.0.0.1:${address.port}/api/reliability/coach-funnel`, {
     method: "POST", headers: { "Content-Type": "application/json" },

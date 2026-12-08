@@ -51,7 +51,8 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       homeTeamId: null, awayTeamId: "21", homeAbbr: "DAL", awayAbbr: "PHI" };
     const nba = {
       id: "990102", sport: "nba", homeTeam: "Houston Rockets", awayTeam: "Phoenix Suns",
-      homeTeamId: "10", awayTeamId: "21", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
+      homeTeamId: "10", awayTeamId: "21", homeAbbr: "HOU", awayAbbr: "PHX",
+      state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
     };
     const stale = { ...nba, id: "990103", homeTeam: "Boston Celtics", awayTeam: "New York Knicks",
       homeTeamId: "2", awayTeamId: "18" };
@@ -60,13 +61,14 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     const conflict = { ...nba, id: "990105", homeTeam: "Miami Heat", awayTeam: "Indiana Pacers",
       homeTeamId: "14", awayTeamId: "11" };
     const wideRungs = Number(process.env.COACH_FIXTURE_WIDE_RUNGS ?? 0);
+    const volumeRows = Number(process.env.COACH_FIXTURE_VOLUME_ROWS ?? 0);
     const sizingGames = new Map<string, typeof nba>(wideRungs ? [
-      ["nhl", { ...nba, id: "990106", sport: "nhl", homeTeam: "New York Rangers", awayTeam: "New Jersey Devils",
-        homeTeamId: "13", awayTeamId: "11" }],
+      ["nhl", { ...nba, id: "990106", sport: "nhl", homeTeam: "New York Rangers", awayTeam: "Carolina Hurricanes",
+        homeTeamId: "13", awayTeamId: "7", homeAbbr: "NYR", awayAbbr: "CAR" }],
       ["ncaab", { ...nba, id: "990107", sport: "ncaab", homeTeam: "Duke Blue Devils", awayTeam: "North Carolina Tar Heels",
         homeTeamId: "150", awayTeamId: "153" }],
       ["wnba", { ...nba, id: "990108", sport: "wnba", homeTeam: "Indiana Fever", awayTeam: "Chicago Sky",
-        homeTeamId: "5", awayTeamId: "19" }],
+        homeTeamId: "5", awayTeamId: "19", homeAbbr: "IND", awayAbbr: "CHI" }],
       ["mlb", { ...nba, id: "990109", sport: "mlb", homeTeam: "New York Yankees", awayTeam: "Boston Red Sox",
         homeTeamId: "10", awayTeamId: "2" }],
     ] as const : []);
@@ -78,6 +80,14 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       overSourceUpdatedAt: new Date().toISOString(), underSourceUpdatedAt: new Date().toISOString(),
     };
     const alt = { ...receiver, line: 80.5, overPrice: 500, underPrice: 500, alt: true };
+    function volumeProps(sport: string, teamId: string) {
+      const [market, line] = sport === "nfl" ? ["player_rush_yds", 45.5] as const
+        : sport === "nhl" ? ["player_shots_on_goal", 2.5] as const : ["player_points", 18.5] as const;
+      return Array.from({ length: volumeRows }, (_, index) => ({
+        ...receiver, player: `Volume ${sport} Player ${index + 1}`, athleteId: String(7000001 + index),
+        market, line, playerTeamId: teamId,
+      }));
+    }
     const evidenceQuotes = [
       { player: "Too few games", athleteId: "4050002", market: "player_receptions", line: 3.5, playerTeamId: "28" },
       { player: "Awaiting source", athleteId: "4050003", market: "player_rush_yds", line: 45.5, playerTeamId: "28" },
@@ -208,6 +218,12 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         })) });
       }
       if (url.pathname.endsWith("/sports/props")) {
+        if (volumeRows && sport === "nba" && url.searchParams.get("eventId") === "odds-nba") {
+          return Response.json({ props: volumeProps(sport, nba.homeTeamId), propsAvailability: "loaded" });
+        }
+        if (volumeRows && sizingGame && (sport === "wnba" || sport === "nhl")) {
+          return Response.json({ props: volumeProps(sport, sizingGame.awayTeamId), propsAvailability: "loaded" });
+        }
         if (sport !== "nfl") return Response.json({ props: [], propsAvailability: "no_props_posted" });
         if (url.searchParams.get("eventId") === "odds-no-opponent") {
           return Response.json({ props: [{ ...receiver, player: "Philadelphia Receiver", athleteId: "4050021",
@@ -215,7 +231,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         }
         propsRequests++;
         if (propsRequests === 1) return new Response(null, { status: 503 });
-        return Response.json({ props: [quote, receiver, receiver, alt, ...evidenceQuotes, ...capQuotes], propsAvailability: "loaded" });
+        return Response.json({ props: [quote, receiver, receiver, alt, ...evidenceQuotes, ...capQuotes, ...volumeProps(sport, game.awayTeamId)], propsAvailability: "loaded" });
       }
       return Response.json([]);
     });
@@ -226,8 +242,9 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     const record = await new Promise<unknown>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Coach did not submit a funnel")), 1500);
       void submitted.then(value => { clearTimeout(timeout); resolve(value); });
-    }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; marketType: string; sport: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
-    t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length, propSimulations, terminalRows: collected[0] })}`);
+    }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; linesScreened: number; marketType: string; sport: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
+    t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length, propSimulations,
+      terminalRows: volumeRows ? undefined : collected[0] })}`);
     assert.equal(record.requestId, requestId);
     assert.equal(result.picks.length, 3);
     assert.equal(propSimulations, 1);
@@ -236,8 +253,15 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     assert.equal(propsRequests, 2);
     if (wideRungs) {
       const received = record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0);
-      assert.equal(received, 27 + sizingGames.size * (4 + 4 * wideRungs));
-      assert.equal(record.cohorts.length, 25);
+      assert.equal(received, 27 + sizingGames.size * (4 + 4 * wideRungs) + 8 * volumeRows);
+      assert.equal(record.cohorts.length, volumeRows ? 28 : 25);
+      if (volumeRows) {
+        for (const sport of ["nfl", "nba", "wnba", "nhl"]) {
+          const screened = record.cohorts.filter(row => row.sport === sport)
+            .reduce((sum, row) => sum + row.linesScreened, 0);
+          assert.ok(screened >= 2 * volumeRows, `${sport} screened only ${screened} quote sides`);
+        }
+      }
       assert.equal(new Set(record.cohorts.map(row => row.sport)).size, 6);
       assert.deepEqual(record.unsettledQuotes, []);
       assert.equal(collected[0]?.length, received);
