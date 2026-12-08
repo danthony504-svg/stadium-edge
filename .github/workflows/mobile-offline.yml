@@ -9,6 +9,21 @@ permissions:
   contents: read
 
 jobs:
+  api-offline:
+    name: API offline suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: '10.34.9' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck:libs
+      - name: Run guarded API tests without parallel workers
+        working-directory: artifacts/api-server
+        run: node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test --test-concurrency=1 'test/**/*.test.ts'
+
   mobile-typecheck:
     name: Mobile typecheck
     runs-on: ubuntu-latest
