@@ -60,7 +60,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     const conflict = { ...nba, id: "990105", homeTeam: "Miami Heat", awayTeam: "Indiana Pacers",
       homeTeamId: "14", awayTeamId: "11" };
     const wideRungs = Number(process.env.COACH_FIXTURE_WIDE_RUNGS ?? 0);
-    const sizingGames = new Map(wideRungs ? [
+    const sizingGames = new Map<string, typeof nba>(wideRungs ? [
       ["nhl", { ...nba, id: "990106", sport: "nhl", homeTeam: "New York Rangers", awayTeam: "New Jersey Devils",
         homeTeamId: "13", awayTeamId: "11" }],
       ["ncaab", { ...nba, id: "990107", sport: "ncaab", homeTeam: "Duke Blue Devils", awayTeam: "North Carolina Tar Heels",
