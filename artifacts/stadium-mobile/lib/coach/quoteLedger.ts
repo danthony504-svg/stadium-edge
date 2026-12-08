@@ -117,6 +117,43 @@ export function createCoachQuoteLedger(requestId: string) {
         quote.terminal ? [] : [{ quoteId: quote.quoteId, stage: quote.stage }],
       );
     },
+    snapshotFunnel() {
+      const cohorts = new Map<string, ReturnType<typeof newFunnelCohort>>();
+      const unsettledQuotes: Array<{ quoteId: string; stage: string }> = [];
+      for (const quote of quotes.values()) {
+        const key = JSON.stringify(quote.line);
+        let cohort = cohorts.get(key);
+        if (!cohort) cohorts.set(key, cohort = newFunnelCohort(quote.line));
+        const { gates, terminal } = quote;
+        const disposition = terminal?.disposition;
+        cohort.quoteSidesReceivedByCoach++;
+        if (gates.has("screening")) cohort.linesScreened++;
+        if (gates.get("evidence") === "supported") cohort.registrySupported++;
+        if (gates.get("evidence") === "supported") cohort.sufficientHistory++;
+        if (gates.has("edge") || gates.get("grading") === "qualified") {
+          if (!gates.has("edge")) cohort.passEdge++;
+          if (gates.get("grading") === "qualified") cohort.passGradingSignals++;
+        }
+        if (disposition === "dedup" || disposition === "duplicate_quote") cohort.removedByDedup++;
+        if (disposition === "quote_expired" || disposition === "quote_timestamp_unverified") cohort.removedByQuoteAge++;
+        if (disposition === "correlation") cohort.removedByCorrelation++;
+        if (disposition === "player_cap") cohort.removedByPlayerCap++;
+        if (disposition === "game_cap") cohort.removedByGameCap++;
+        if (quote.line.lineKind === "alternate") cohort.ladderRungs++;
+        const simulated = gates.get("simulation") === "completed";
+        if (simulated) cohort.simulated++;
+        if (!disposition) {
+          unsettledQuotes.push({ quoteId: quote.quoteId, stage: quote.stage });
+        } else if (disposition === "seated" || disposition === "qualified_not_seated") {
+          if (simulated) cohort.qualified++;
+          if (disposition === "seated") cohort.finalLegs++;
+        } else if (simulated) {
+          cohort.simulatedExclusions[disposition] = (cohort.simulatedExclusions[disposition] ?? 0) + 1;
+        }
+      }
+      closed = true;
+      return { requestId, cohorts: [...cohorts.values()], unsettledQuotes };
+    },
     finish() {
       if (closed) throw new Error("Coach quote ledger is closed");
       const rows = [...quotes.values()].map(quote => {
@@ -130,3 +167,14 @@ export function createCoachQuoteLedger(requestId: string) {
 }
 
 export type CoachQuoteLedger = ReturnType<typeof createCoachQuoteLedger>;
+
+function newFunnelCohort(line: QuoteLine) {
+  return {
+    unit: "quote_line" as const, ...line,
+    quoteSidesReceivedByCoach: 0, linesScreened: 0, distinctPlayerMarketSideGroups: 0,
+    registrySupported: 0, sufficientHistory: 0, simulated: 0, passEdge: 0, passGradingSignals: 0,
+    removedByDedup: 0, removedByQuoteAge: 0, removedByCorrelation: 0, removedByPlayerCap: 0,
+    removedByGameCap: 0, qualified: 0, finalLegs: 0, ladderRungs: 0, rungsSharingDraw: 0,
+    simulationDraws: 0, simulatedExclusions: {} as Record<string, number>,
+  };
+}

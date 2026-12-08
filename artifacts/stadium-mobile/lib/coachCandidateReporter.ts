@@ -21,3 +21,14 @@ async function send(report: CandidateReport) {
     } catch { return; } finally { clearTimeout(timer); }
   }
 }
+
+export function reportCoachFunnel(record: ReturnType<import("./coach/quoteLedger.ts").CoachQuoteLedger["snapshotFunnel"]>): void {
+  const domain = process.env.EXPO_PUBLIC_DOMAIN;
+  if (!domain || !shouldSendCrashReports()) return;
+  setTimeout(() => {
+    void fetch(`https://${domain}/api/reliability/coach-funnel`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(record), signal: AbortSignal.timeout(4000),
+    }).catch(() => {});
+  }, 0);
+}

@@ -8,8 +8,7 @@ import { propBoardPauseMessage, type CoachPropBoardHealth } from "../coachPropBo
 import { recordCoachTimingBoard, type CoachTimingBoard } from "../coachTimingBoardStore.ts";
 import { capCoachMoneylineGrade, capCoachPropGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
 import { confirmedSingleGameAsk } from "../coachConfirmedSingleGame.ts";
-import { createCandidateTracking, trackCandidateAudit } from "../coachCandidateTracking.ts";
-import { reportCoachCandidates } from "../coachCandidateReporter.ts";
+import { reportCoachFunnel } from "../coachCandidateReporter.ts";
 import { pendingPropPreview } from "../coachPendingPropPreview.ts";
 import { CoachWorkTimeout, runCoachBounded } from "../coachAbortable.ts";
 import { satisfiesExplicitGamePropMix } from "../slate.ts";
@@ -1877,11 +1876,20 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const releaseAudit = beginCoachPropAuditForeground();
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `candidate-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
   opts.quoteLedger = createCoachQuoteLedger(opts.reliabilityRequestId!);
-  const tracking = createCandidateTracking(opts.reliabilityRequestId!, Math.max(1, Math.min(opts.requestedLegs || 6, 15)));
-  const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!), tracking);
-  const reportCandidateTerminal = (picks: readonly ParsedPick[], terminal: "completed" | "timed_out" | "cancelled" | "error") => {
-    for (const pick of picks) opts.quoteLedger?.recordGate(pick.coachQuoteId, "final", "seated");
-    try { reportCoachCandidates(tracking.finish(picks, terminal)); } catch { /* Observability cannot break delivery. */ }
+  const quoteLedger = opts.quoteLedger;
+  const audit = createCoachPropAudit(opts.reliabilityRequestId!);
+  let deliveryPass = 0;
+  let funnelSubmitted = false;
+  const reportCandidateTerminal = (picks: readonly ParsedPick[]) => {
+    if (funnelSubmitted) return;
+    funnelSubmitted = true;
+    for (const pick of picks) {
+      if (!pick.coachQuoteId) continue;
+      quoteLedger.recordGate(pick.coachQuoteId, "final", "seated");
+      quoteLedger.propose(pick.coachQuoteId, ++deliveryPass, "seated");
+    }
+    quoteLedger.settleProposals();
+    reportCoachFunnel(quoteLedger.snapshotFunnel());
   };
   const terminalTarget = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
   const terminalConstraint = parseCoachAskMarketConstraint(opts.askText);
@@ -2030,7 +2038,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     return { ...pick, espnEventId, selectedQuoteId, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
       simAltLines: pick.simAltLines?.filter(freshRung) };
   }
-  const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({
+  const safePicks = (picks: ParsedPick[]) => {
+    const pass = ++deliveryPass;
+    const proposed = (pick: ParsedPick, disposition: Parameters<typeof quoteLedger.propose>[2]) => {
+      if (pick.coachQuoteId) quoteLedger.propose(pick.coachQuoteId, pass, disposition);
+    };
+    return applyDeliveryGroundingGate({
     enforceLongTicketLimits: terminalTarget >= 15,
     target: terminalTarget, legsPerGameCap: terminalCaps?.maxGameEventLines ?? terminalGameCap,
     maxPropsPerGameCap: terminalCaps?.maxProps,
@@ -2043,6 +2056,10 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       } else if (reason === "same_team_total_stack" || reason === "opposite_side_same_period") {
         opts.quoteLedger?.recordGate(pick.coachQuoteId, "correlation", reason);
       }
+      proposed(pick, reason === "duplicate_market_ladder" ? "dedup"
+        : reason === "same_player_exposure" ? "player_cap"
+          : reason.includes("_cap") ? "game_cap"
+            : reason === "same_team_total_stack" || reason === "opposite_side_same_period" ? "correlation" : "grounding");
       audit.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
@@ -2067,7 +2084,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     } else opts.quoteLedger?.recordGate(p.coachQuoteId, "grading", "qualified");
     if (p0UnvalidatedSimDecision(p)) issues.push("unvalidated_market");
     if (!Number.isFinite(p.odds) || p.odds === 0) issues.push("invalid_price");
-    if (!issues.length) return true;
+    if (!issues.length) {
+      proposed(p, "qualified_not_seated");
+      return true;
+    }
+    proposed(p, freshnessFailure ?? (quality.status !== "qualified"
+      ? quality.reason.includes("edge") ? "edge" : "grading_signals"
+      : "grounding"));
     const updatedAt = Date.parse(p.sourceUpdatedAt ?? "");
     const kickoffAt = Date.parse(p.startsAt ?? "");
     audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`, freshnessFailure ? {
@@ -2080,7 +2103,8 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     } : undefined);
     return false;
   })),
-  }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));
+    }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));
+  };
   const limitPartialMix = (picks: ParsedPick[]) => !satisfiesExplicitGamePropMix(opts.askText, picks)
     ? picks.slice(0, terminalTarget - 1)
     : picks;
@@ -2182,7 +2206,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     const picks = result.timedOut
       ? limitPartialMix(buffered.length > scopedPicks.length ? buffered : scopedPicks)
       : (mixUnavailable ? [] : scopedPicks);
-    reportCandidateTerminal(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed");
+    reportCandidateTerminal(picks);
     audit.finish(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed", report => { void persistCoachPropAudit(report); });
     const deliveryReason = expiredQuotes
       ? "Some candidates had stale odds or lacked a verified quote timestamp."
@@ -2209,7 +2233,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       timing.timedOut = true;
       timing.timeoutReason = "absolute_budget";
       finalizeCoachRequestTiming(timing);
-      reportCandidateTerminal(picks, "timed_out");
+      reportCandidateTerminal(picks);
       audit.finish(picks, "timed_out", report => { void persistCoachPropAudit(report); });
       const timeoutNote = picks.length < terminalTarget ? coachTimeBudgetNote(picks.length, terminalTarget) : "";
       const endResponse = opts.workPhases?.begin("responseMs");
@@ -2240,7 +2264,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       });
       return response;
     }
-    reportCandidateTerminal([], opts.signal.aborted ? "cancelled" : "error");
+    reportCandidateTerminal([]);
     audit.finish([], opts.signal.aborted ? "cancelled" : "error", report => { void persistCoachPropAudit(report); });
     throw e;
   } finally { closed = true; releaseAudit(); release(); }

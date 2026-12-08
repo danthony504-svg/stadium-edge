@@ -58,3 +58,16 @@ test("the request settles an early exit and uses the latest proposed final-pass 
     [1, "opponent_history_too_short"], [2, "game_cap"],
   ]);
 });
+
+test("snapshot preserves unresolved quotes and the simulated cohort remainder", () => {
+  const ledger = createCoachQuoteLedger("snapshot");
+  const seat = ledger.ingest(main);
+  const unresolved = ledger.ingest(main);
+  for (const id of [seat, unresolved]) ledger.recordGate(id, "simulation", "completed");
+  ledger.propose(seat, 1, "seated");
+  ledger.settleProposals();
+  const record = ledger.snapshotFunnel();
+  assert.deepEqual(record.unsettledQuotes, [{ quoteId: unresolved, stage: "simulation" }]);
+  assert.equal(record.cohorts[0]?.simulated, 2);
+  assert.equal(record.cohorts[0]?.qualified, 1);
+});
