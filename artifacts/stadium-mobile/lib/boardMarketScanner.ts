@@ -4,7 +4,7 @@ import { evaluateCoachQualification } from "./coach/qualifyCoachCandidate.ts";
 import { capCoachMoneylineGrade, coachLineHoldReason } from "./coachSpreadPolicy.ts";
 import { applyDeliveryGroundingGate } from "./coachDeliveryGrounding.ts";
 import { propRequestCooldown } from "./propRequestCooldown.ts";
-import { prioritizeUnscannedPropSeeds, distinctPropSimSeeds, postedPropCoverageForBatch, propDistributionIdentity, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
+import { prioritizeUnscannedPropSeeds, postedPropCoverageForBatch, propDistributionIdentity, rankPropDrawRepresentatives, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
 import { runCoachBounded } from "./coachAbortable.ts";
 import { filterGameLinesForCoachSimulation, parseCoachAskMarketConstraint } from "./coachAskMarketFilter.ts";
 import { bestPostedPropQuoteCandidates } from "./coachPropQuoteCandidates.ts";
@@ -887,13 +887,19 @@ export async function simPropPoolUntilQualified(
       opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
       return false;
     });
-  const limit = boardScanMaxPropsToSim(opts.target, screened.length);
-  const cheapRanked = screened.sort((a, b) => b.rank - a.rank).map(row => row.pick);
-  const { selected: shortlist } = footballSkill
+  const cheapRanked = rankPropDrawRepresentatives(screened, row => row.pick, (a, b) => b.rank - a.rank)
+    .map(row => row.pick);
+  const limit = boardScanMaxPropsToSim(opts.target, cheapRanked.length);
+  const { selected: shortlistedSeeds } = footballSkill
     ? selectFootballMixPropSimCandidates(cheapRanked, limit)
     : selectBoardPropSimCandidates(cheapRanked, limit);
+  const kept = new Set(shortlistedSeeds);
+  const keptDraws = new Set(shortlistedSeeds.map(propDistributionIdentity).filter(Boolean));
+  const shortlist = screened.map(row => row.pick).filter(pick => {
+    const identity = propDistributionIdentity(pick);
+    return kept.has(pick) || (identity != null && keptDraws.has(identity));
+  });
   if (opts.propAudit) {
-    const kept = new Set(shortlist);
     for (const pick of cheapRanked) {
       if (!kept.has(pick)) opts.propAudit.observe(pick, "not_evaluated", "scan_distribution_budget");
     }
@@ -917,7 +923,7 @@ export async function simPropPoolUntilQualified(
     !!opts.exhaustPropBoard ||
     (prescorePool.length > 0 &&
       prescorePool.every((p) => isBatterHomeRunPick(p)));
-  const rankedAll = [...prescorePool].sort((a, b) => {
+  const seeds = rankPropDrawRepresentatives(prescorePool, pick => pick, (a, b) => {
       if (footballSkill) {
         const skill =
           footballSkillPropRank(b.propMarketKey ?? b.market) -
@@ -930,12 +936,12 @@ export async function simPropPoolUntilQualified(
         prescorePropRank(b, { hrBoard }) - prescorePropRank(a, { hrBoard })
       );
     });
+  const rankedAll = prescorePool;
   const maxToSim = footballSkill
-    ? boardScanMaxPropsToSimForMix(opts.target, rankedAll.length)
-    : boardScanMaxPropsToSim(opts.target, rankedAll.length);
+    ? boardScanMaxPropsToSimForMix(opts.target, seeds.length)
+    : boardScanMaxPropsToSim(opts.target, seeds.length);
   // Football skill (mix OR props-only NFL): finishable yards/TD quota set.
   // Generic 500-row board path → phone PROP_ALL_NO_SIM_GRADE (0 grades).
-  const seeds = distinctPropSimSeeds(rankedAll);
   const { selected } = footballSkill
     ? selectFootballMixPropSimCandidates(seeds, maxToSim)
     : selectBoardPropSimCandidates(seeds, maxToSim);

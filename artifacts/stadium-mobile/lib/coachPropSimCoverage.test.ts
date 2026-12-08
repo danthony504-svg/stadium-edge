@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { distinctPropSimSeeds, postedPropCoverageForBatch, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
+import { distinctPropSimSeeds, postedPropCoverageForBatch, rankPropDrawRepresentatives, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
 import { buildFootballPropsOnlyTicket } from "./coachFootballPropsOnlyTicket.ts";
 import { propsOnlySimLookupKey } from "./coachFootballPropsOnlyGrade.ts";
 import { propProvenanceAllowsSeating } from "./coachPropProbabilityProvenance.ts";
@@ -33,6 +33,17 @@ test("the unchanged seed cap covers more distinct players instead of repeated th
   const seeds = selectFootballPropsOnlyFromPicks(rows, 5, rows);
   assert.equal(new Set(seeds.map(p => p.athleteId)).size, 20);
   assert.equal(seeds.length, 20);
+});
+
+test("ten rungs occupy one ranked draw slot and leave room for other players", () => {
+  const rows = [
+    ...Array.from({ length: 10 }, (_, rung) => ({ pick: pick({ propLine: rung + 0.5 }), rank: 100 + rung })),
+    { pick: pick({ athleteId: "other-1" }), rank: 21 },
+    { pick: pick({ athleteId: "other-2" }), rank: 20 },
+  ];
+  const ranked = rankPropDrawRepresentatives(rows, row => row.pick, (a, b) => b.rank - a.rank);
+  assert.deepEqual(ranked.map(row => row.rank), [109, 21, 20]);
+  assert.equal(rows.length, 12, "all quote rungs remain available for exact-line scoring");
 });
 
 test("shared-draw coverage qualifies every posted rung before ladder seating without extra requests", async () => {

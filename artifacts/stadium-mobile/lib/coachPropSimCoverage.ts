@@ -21,6 +21,24 @@ export function distinctPropSimSeeds<T extends ParsedPick>(picks: readonly T[]):
   });
 }
 
+/** Rank one representative per draw; keep exact quote rungs for later scoring. */
+export function rankPropDrawRepresentatives<T>(
+  rows: readonly T[], pickOf: (row: T) => ParsedPick, compare: (a: T, b: T) => number,
+): T[] {
+  const best = new Map<string, T>();
+  const unbound: T[] = [];
+  for (const row of rows) {
+    const identity = propDistributionIdentity(pickOf(row));
+    if (!identity) {
+      unbound.push(row);
+      continue;
+    }
+    const existing = best.get(identity);
+    if (existing === undefined || compare(row, existing) < 0) best.set(identity, row);
+  }
+  return [...best.values(), ...unbound].sort(compare);
+}
+
 /** Legacy response keys lack event id. Ambiguous keys must never bind evidence. */
 export function postedPropCoverageForBatch<T extends ParsedPick>(
   posted: readonly T[], seeds: readonly ParsedPick[],
