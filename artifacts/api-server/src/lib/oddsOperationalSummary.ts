@@ -1,4 +1,3 @@
-import { pruneCoachFunnels } from "./coachFunnelPersistence.js";
 import { logger } from "./logger.js";
 
 const prefix = "ops:odds-daily:";
@@ -28,7 +27,6 @@ export async function logDailyOddsOperationalSummary(now = new Date()): Promise<
        ON CONFLICT(key) DO NOTHING RETURNING value`,
       [`${key}summary`, key, counters],
     );
-    if (process.env.COACH_FUNNEL_WRITES_ENABLED === "1") await pruneCoachFunnels(now);
     if (!rows[0]) return;
     logger.info({ utcDay: day, ...rows[0].value }, "odds operational daily summary");
     await pool.query("DELETE FROM public.app_kv WHERE key >= $1 AND key < $2", [

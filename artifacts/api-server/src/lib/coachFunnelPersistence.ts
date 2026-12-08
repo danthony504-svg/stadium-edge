@@ -2,6 +2,9 @@ import { logger } from "./logger.js";
 import type { parseCoachFunnelRecord } from "./coachFunnelContract.js";
 
 const FUNNEL_MAX_ROWS = 10_000;
+const FUNNEL_RETENTION_DAYS = 7;
+const retentionCutoff = (now: Date, maxAgeDays = FUNNEL_RETENTION_DAYS) =>
+  new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString();
 
 export async function persistCoachFunnel(
   record: NonNullable<ReturnType<typeof parseCoachFunnelRecord>>,
@@ -17,6 +20,13 @@ export async function persistCoachFunnel(
     // Serialize capacity admission across API instances. Count after acquiring
     // the lock so each transaction sees the preceding committed insert.
     await client.query("SELECT pg_advisory_xact_lock(641018, 1)");
+    // Expire before admission so stale requests cannot exhaust the row cap,
+    // even when the notification service has been down.
+    await client.query(
+      `DELETE FROM public.app_kv
+       WHERE starts_with(key, 'ops:coach-funnel:') AND value->>'receivedAt' < $1`,
+      [retentionCutoff(now)],
+    );
     const key = `ops:coach-funnel:${record.requestId}`;
     const { rows: [state] } = await client.query<{ duplicate: boolean; full: boolean }>(
       `SELECT EXISTS (SELECT 1 FROM public.app_kv WHERE key = $1) AS duplicate,
@@ -61,10 +71,10 @@ export async function persistCoachFunnel(
 // Provisional retention for review. The cap is enforced on each cleanup run.
 export async function pruneCoachFunnels(
   now = new Date(),
-  { maxAgeDays = 7, maxRows = FUNNEL_MAX_ROWS } = {},
+  { maxAgeDays = FUNNEL_RETENTION_DAYS, maxRows = FUNNEL_MAX_ROWS } = {},
 ): Promise<number> {
   const { pool } = await import("@workspace/db");
-  const cutoff = new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString();
+  const cutoff = retentionCutoff(now, maxAgeDays);
   const result = await pool.query(
     `WITH ranked AS (
        SELECT key, value->>'receivedAt' AS received_at,

@@ -152,12 +152,14 @@ test("Postgres persists once per request and counts unreconciled writes on their
   const beforeHttp = new Map((await pool.query(
     "SELECT key, value FROM public.app_kv WHERE key LIKE 'ops:odds-daily:%:unreconciledCoachFunnels'",
   )).rows.map(row => [row.key, row.value]));
-  for (const skipSettlement of ["0", "1"]) {
+  const sampledIds = ["coach-entry-retry", ...[2, 3, 4, 5].map(sample => `coach-entry-size-${sample}`)];
+  for (const requestId of [...sampledIds, "coach-entry-unsettled"]) {
+    const skipSettlement = requestId === "coach-entry-unsettled" ? "1" : "0";
     const { stdout } = await promisify(execFile)(process.execPath, [
       "--import", "./test/register-hooks.mjs", "--test", "--test-reporter=spec", "lib/coach/coachFunnelEntryPoint.test.ts",
     ], {
       cwd: new URL("../../stadium-mobile/", import.meta.url),
-      env: { ...childEnv, COACH_FIXTURE_SKIP_SETTLEMENT: skipSettlement,
+      env: { ...childEnv, COACH_FIXTURE_SKIP_SETTLEMENT: skipSettlement, COACH_FIXTURE_REQUEST_ID: requestId,
         COACH_FUNNEL_FIXTURE_ENDPOINT: `http://127.0.0.1:${address.port}/api/reliability/coach-funnel` },
     });
     const trace = stdout.split("\n").find(line => line.includes("coach_entry "));
@@ -172,15 +174,26 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(routed.rows[0].value.reconciled, true);
   assert.equal(routed.rows[0].value.remainder, 0);
   assert.deepEqual(routed.rows[0].value.delivery, {
-    returnedLegs: 3, seatedQuoteIds: ["coach-entry-retry:1", "coach-entry-retry:21", "coach-entry-retry:20"], missingDeliveredLegs: [],
+    returnedLegs: 3, seatedQuoteIds: ["coach-entry-retry:1", "coach-entry-retry:24", "coach-entry-retry:23"], missingDeliveredLegs: [],
   });
   assert.equal(routed.rows[1].value.reconciled, false);
-  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:9", stage: "board_fetch" }]);
+  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:12", stage: "board_fetch" }]);
   const dailyKey = `ops:odds-daily:${routed.rows[1].value.receivedAt.slice(0, 10)}:unreconciledCoachFunnels`;
   const currentCounter = await pool.query("SELECT value FROM public.app_kv WHERE key = $1", [dailyKey]);
   assert.equal(dailyKey, seededKey);
   assert.equal(beforeHttp.get(dailyKey), 7);
   assert.equal(currentCounter.rows[0].value, 8);
+  const sizes = await pool.query<{ bytes: number }>(
+    `SELECT pg_column_size(value) AS bytes FROM public.app_kv
+     WHERE key = ANY($1) AND value->>'reconciled' = 'true' ORDER BY bytes`,
+    [sampledIds.map(requestId => `ops:coach-funnel:${requestId}`)],
+  );
+  const bytes = sizes.rows.map(row => row.bytes);
+  assert.equal(bytes.length, 5);
+  t.diagnostic(`mixed_funnel_size ${JSON.stringify({
+    bytes, median: bytes[2], max: bytes[4], dailyAt100: bytes[2]! * 100,
+    dailyMaxAt100: bytes[4]! * 100,
+  })}`);
   const missingDelivery = await fetch(`http://127.0.0.1:${address.port}/api/reliability/coach-funnel`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ requestId: "missing-delivery", cohorts: [],
@@ -193,4 +206,13 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.deepEqual(deliveryRow.rows[0].value.delivery.missingDeliveredLegs, [1]);
   assert.equal(error.mock.calls.at(-1)?.arguments[0].requestId, "missing-delivery");
   assert.deepEqual(error.mock.calls.at(-1)?.arguments[0].delivery.missingDeliveredLegs, [1]);
+  const newest = await pool.query<{ received_at: string }>(
+    "SELECT max(value->>'receivedAt') AS received_at FROM public.app_kv WHERE starts_with(key, 'ops:coach-funnel:')",
+  );
+  const later = new Date(Date.parse(newest.rows[0]!.received_at) + 8 * 86_400_000);
+  assert.equal(await persistCoachFunnel(run("write-expiry", 2), later, 1), "accepted");
+  const afterExpiry = await pool.query(
+    "SELECT key FROM public.app_kv WHERE starts_with(key, 'ops:coach-funnel:') ORDER BY key",
+  );
+  assert.deepEqual(afterExpiry.rows, [{ key: "ops:coach-funnel:write-expiry" }]);
 });

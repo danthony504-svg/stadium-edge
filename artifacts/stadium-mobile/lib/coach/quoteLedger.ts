@@ -8,7 +8,7 @@ export type CoachQuoteEvidenceFailure =
 export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
   | "out_of_scope_sport" | "excluded_team" | "request_team_scope" | "request_market_type" | "duplicate_market_ladder"
   | "screening" | "duplicate_quote" | "dedup" | "quote_expired" | "quote_timestamp_unverified"
-  | "edge" | "calibration_hold" | "grade_floor" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
+  | "edge" | "calibration_hold" | "grade_floor" | "recommendation_gate" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
   | "binding" | "grounding" | "confidence" | "exposure" | "scoring_failed" | "deadline";
 
 type FetchExclusion = "duplicate_quote" | "wrong_team" | "threshold_unavailable";

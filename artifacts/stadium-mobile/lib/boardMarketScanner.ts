@@ -1152,10 +1152,10 @@ function collapseScanLadders(scored: BoardScoredLeg[], ledger?: CoachQuoteLedger
   const pass = ledger.nextPass();
   const collapsed = collapseScoredLegsByMarketLadder(scored, ({ pick }, reason) => {
     if (!pick.coachQuoteId) return;
-    if (reason === "quality_grade_floor") {
+    if (reason === "quality_grade_floor" || (!pick.isProp && reason === "main_recommendation_gate")) {
       qualityDrops.add(pick.coachQuoteId);
       ledger.recordGate(pick.coachQuoteId, "grading", reason);
-      ledger.propose(pick.coachQuoteId, pass, "grade_floor");
+      ledger.propose(pick.coachQuoteId, pass, reason === "quality_grade_floor" ? "grade_floor" : "recommendation_gate");
     }
   });
   recordScanRemovals(ledger, scored.filter(({ pick }) => !qualityDrops.has(pick.coachQuoteId ?? "")),

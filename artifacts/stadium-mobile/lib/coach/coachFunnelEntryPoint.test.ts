@@ -42,7 +42,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       if (previousOptIn === undefined) delete process.env.EXPO_PUBLIC_CRASH_REPORTING;
       else process.env.EXPO_PUBLIC_CRASH_REPORTING = previousOptIn;
     });
-    const requestId = skipSettlement ? "coach-entry-unsettled" : "coach-entry-retry";
+    const requestId = skipSettlement ? "coach-entry-unsettled" : (process.env.COACH_FIXTURE_REQUEST_ID ?? "coach-entry-retry");
     const game = {
       id: "401-test", sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders",
       homeTeamId: "25", awayTeamId: "28", homeAbbr: "SF", awayAbbr: "WSH", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
@@ -55,6 +55,10 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     };
     const stale = { ...nba, id: "990103", homeTeam: "Boston Celtics", awayTeam: "New York Knicks",
       homeTeamId: "2", awayTeamId: "18" };
+    const lowGrade = { ...nba, id: "990104", homeTeam: "Denver Nuggets", awayTeam: "Utah Jazz",
+      homeTeamId: "7", awayTeamId: "26" };
+    const conflict = { ...nba, id: "990105", homeTeam: "Miami Heat", awayTeam: "Indiana Pacers",
+      homeTeamId: "14", awayTeamId: "11" };
     const quote = { player: "Runner", market: "player_rush_yds", line: 45.5, overPrice: -110,
       overBook: "Fixture Book", athleteId: "runner", playerTeamId: "99" };
     const receiver = {
@@ -97,7 +101,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         return Response.json({ accepted: true }, { status: 202 });
       }
       const sport = url.searchParams.get("sport");
-      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game, unbound] : sport === "nba" ? [nba, stale] : []);
+      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game, unbound] : sport === "nba" ? [nba, stale, lowGrade, conflict] : []);
       if (url.pathname.endsWith("/sports/odds")) return Response.json(url.searchParams.get("sport") === "nfl" ? [
         { ...game, id: "odds-fixture", commenceTime: game.startsAt, markets: [] },
         { ...unbound, id: "odds-no-opponent", commenceTime: unbound.startsAt, markets: [] },
@@ -115,15 +119,26 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         markets: [{ key: "h2h", outcomes: [stale.homeTeam, stale.awayTeam].map(name => ({
           name, price: -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: "2026-12-07T14:00:00Z",
         })) }],
+      }, {
+        ...lowGrade, id: "odds-nba-low-grade", commenceTime: lowGrade.startsAt,
+        markets: [{ key: "h2h", outcomes: [{
+          name: lowGrade.homeTeam, price: -110, bookSpread: 3.3, sourceUpdatedAt: new Date().toISOString(),
+        }] }],
+      }, {
+        ...conflict, id: "odds-nba-conflict", commenceTime: conflict.startsAt,
+        markets: [{ key: "h2h", outcomes: [conflict.homeTeam, conflict.awayTeam].map(name => ({
+          name, price: 130, bookSpread: 9, noVigFair: 0.5, sourceUpdatedAt: new Date().toISOString(),
+        })) }],
       }] : []);
       if (url.pathname.endsWith("/sports/simulate/game-outcome")) {
-        const { coverQueries } = JSON.parse(String(init?.body));
+        const { coverQueries, eventId } = JSON.parse(String(init?.body));
+        const homeWin = String(eventId) === lowGrade.id ? 0.52 : String(eventId) === conflict.id ? 0.50 : 0.63;
         return Response.json({
           sport: "nba", simModel: "nba-score-v2", simulations: 10_000,
-          homeWinProbability: 0.63, awayWinProbability: 0.37, tieProbability: 0,
-          confidenceScore: 78, mostLikelyWinner: "home", mostLikelyWinnerPct: 0.63,
+          homeWinProbability: homeWin, awayWinProbability: 1 - homeWin, tieProbability: 0,
+          confidenceScore: 78, mostLikelyWinner: "home", mostLikelyWinnerPct: homeWin,
           coverHitRates: Object.fromEntries(coverQueries.map((q: { id: string; teamSide: string }) =>
-            [q.id, q.teamSide === "home" ? 0.63 : 0.37])),
+            [q.id, q.teamSide === "home" ? homeWin : 1 - homeWin])),
           outcomes: { homeScores: [115, 104], awayScores: [104, 115] },
         });
       }
@@ -188,20 +203,21 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     assert.ok(result.picks.some(pick => pick.isProp && pick.sport === "nfl"));
     assert.ok(result.picks.some(pick => !pick.isProp && pick.sport === "nba"));
     assert.equal(propsRequests, 2);
-    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 24);
+    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 27);
     assert.deepEqual(record.delivery, {
       returnedLegs: 3, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
     });
-    assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:9`, stage: "board_fetch" }] : []);
+    assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:12`, stage: "board_fetch" }] : []);
     assert.equal(collected.length, 1);
-    assert.equal(collected[0]?.length, skipSettlement ? 23 : 24);
+    assert.equal(collected[0]?.length, skipSettlement ? 26 : 27);
     const dispositions = new Map(collected[0]?.map(row => [row.quoteId, row.disposition]));
     for (const [suffix, disposition] of [
       [3, "calibration_hold"], [4, "calibration_hold"], [5, "calibration_hold"], [6, "calibration_hold"],
-      [2, "edge"], [7, "quote_expired"], [15, "scoring_failed"],
-      [16, "opponent_history_too_short"], [17, "evidence_not_loaded"],
-      [18, "opponent_model_unsupported"], [19, "opponent_evidence_warming"],
-      [10, "player_cap"], [22, "game_cap"], [23, "game_cap"], [24, "opponent_binding_failed"],
+      [2, "edge"], [7, "quote_expired"], [9, "grade_floor"],
+      [10, "recommendation_gate"], [11, "recommendation_gate"], [18, "scoring_failed"],
+      [19, "opponent_history_too_short"], [20, "evidence_not_loaded"],
+      [21, "opponent_model_unsupported"], [22, "opponent_evidence_warming"],
+      [13, "player_cap"], [25, "game_cap"], [26, "game_cap"], [27, "opponent_binding_failed"],
     ] as const) {
       assert.equal(dispositions.get(`${requestId}:${suffix}`), disposition);
     }
