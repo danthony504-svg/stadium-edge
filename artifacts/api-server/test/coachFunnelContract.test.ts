@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { coachFunnelCounters, parseCoachFunnelCohort } from "../src/lib/coachFunnelContract.ts";
+
+function fixture() {
+  return {
+    ...Object.fromEntries(coachFunnelCounters.map(key => [key, 0])),
+    sport: "nba", marketType: "player_points", lineKind: "alternate",
+    rawLinesLoaded: 40, linesScreened: 35,
+    simulated: 21, qualified: 3, finalLegs: 3,
+    simulatedExclusions: { quote_expired: 4, dedup: 4, grading_signals: 10 },
+  };
+}
+
+test("reconciles the simulated cohort using one named terminal outcome per quote", () => {
+  assert.ok(parseCoachFunnelCohort(fixture()));
+});
+
+test("rejects a missing disposition, a double count, and an unclassified bucket", () => {
+  for (const exclusions of [
+    { quote_expired: 4, dedup: 4, grading_signals: 9 },
+    { quote_expired: 4, dedup: 4, grading_signals: 11 },
+    { quote_expired: 4, dedup: 4, unknown: 10 },
+  ]) assert.equal(parseCoachFunnelCohort({ ...fixture(), simulatedExclusions: exclusions }), null);
+});
+
+test("rejects missing counters and screened lines exceeding loaded lines", () => {
+  assert.equal(parseCoachFunnelCohort({ ...fixture(), sufficientHistory: undefined }), null);
+  assert.equal(parseCoachFunnelCohort({ ...fixture(), linesScreened: 41 }), null);
+});
