@@ -5,6 +5,8 @@ import { buildFootballPropsOnlyTicket } from "./coachFootballPropsOnlyTicket.ts"
 import { propsOnlySimLookupKey } from "./coachFootballPropsOnlyGrade.ts";
 import { propProvenanceAllowsSeating } from "./coachPropProbabilityProvenance.ts";
 import { selectFootballPropsOnlyFromPicks } from "./coachFootballPropsOnly.ts";
+import { buildTopLegsFromFullBoardScan } from "./boardMarketScanner.ts";
+import { createCoachPropAudit } from "./coachPropAudit.ts";
 
 function pick(patch: Record<string, unknown> = {}) {
   return { isProp: true, sport: "nfl", eventId: "event", athleteId: "id", player: "Receiver",
@@ -46,9 +48,10 @@ test("ten rungs occupy one ranked draw slot and leave room for other players", (
   assert.equal(rows.length, 12, "all quote rungs remain available for exact-line scoring");
 });
 
-test("shared-draw coverage qualifies every posted rung before ladder seating without extra requests", async () => {
+test("shared-draw coverage qualifies every posted rung before ladder seating without extra requests", async t => {
   const oldFetch = globalThis.fetch;
   let calls = 0;
+  let scanningFullBoard = false;
   const game = "Washington Commanders @ San Francisco 49ers";
   const pool = Array.from({ length: 12 }, (_, i) => [20.5, 80.5].flatMap(line =>
     (["Over", "Under"] as const).map(side => ({ sport: "nfl", eventId: "event", athleteId: `id${i}`,
@@ -60,21 +63,24 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
       date: new Date(Date.now() - (j + 1) * 86400000).toISOString(), stats: { receivingYards: String(60 + j) },
     })),
   }]));
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).includes("simulate/props")) return Response.json({});
     calls++;
     const body = JSON.parse(String(init?.body));
-    assert.ok(body.props.length <= 8);
+    if (!scanningFullBoard) assert.ok(body.props.length <= 8);
     return new Response(JSON.stringify({ props: body.props.map((p: Record<string, unknown>) => ({
       player: p.player, market: p.market, key: `${p.player}|${p.market}|${p.line}|${p.side}`,
       line: p.line, side: p.side, simulations: 10000, sampleGames: 10, hitProbability: 0.66,
-      lineHitRatesBySide: { Over: { "20.5": 0.66, "80.5": 0.65, "999.5": 0.99 }, Under: { "20.5": 0.34, "80.5": 0.35 } },
+      lineHitRatesBySide: { Over: { "20.5": 0.66, "80.5": 0.65, "999.5": 0.99 },
+        Under: { "20.5": 0.34, "80.5": scanningFullBoard ? 0 : 0.35 } },
     })) }), { headers: { "content-type": "application/json" } });
   };
+  const espnGames = [{ sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders", homeTeamId: "25", awayTeamId: "28", homeAbbr: "SF", awayAbbr: "WSH" }] as never;
+  const oppRushDefense = { "nfl#25": { opponentMarkets: [{ market: "player_reception_yds", perGame: 220, sampleSize: 8, firstGame: new Date(Date.now() - 8 * 86400000).toISOString(), lastGame: new Date(Date.now() - 86400000).toISOString(), scope: "team_allowed", source: "test observed completed boxes" }] } } as never;
   try {
     const result = await buildFootballPropsOnlyTicket({ target: 5, pool, realOdds: [], teamIdMap: new Map(),
       playerHistory: playerHistory as never,
-      espnGames: [{ sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders", homeTeamId: "25", awayTeamId: "28", homeAbbr: "SF", awayAbbr: "WSH" }] as never,
-      oppRushDefense: { "nfl#25": { opponentMarkets: [{ market: "player_reception_yds", perGame: 220, sampleSize: 8, firstGame: new Date(Date.now() - 8 * 86400000).toISOString(), lastGame: new Date(Date.now() - 86400000).toISOString(), scope: "team_allowed", source: "test observed completed boxes" }] } } as never,
+      espnGames, oppRushDefense,
       allowedSports: ["nfl"], askText: "5 leg receiving yards", signal: AbortSignal.timeout(5000) });
     assert.equal(result.perf?.candidatesSelected, 12);
     assert.equal(result.propSimEvaluated, 48);
@@ -91,6 +97,40 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
       assert.ok((p.finalAiScore?.confidencePct ?? 0) >= 52);
       assert.ok(propProvenanceAllowsSeating(p.finalAiScore?.propProbabilityProvenance, p));
     }
+    const audit = createCoachPropAudit("shared-draw-full-scan");
+    const completed = new Map<string, Set<number>>();
+    const failedScoring = new Set<string>();
+    const observe = audit.observe;
+    audit.observe = (p, stage, reason, detail) => {
+      if (stage === "simulation" && reason === "simulation_completed" && p.athleteId && p.propLine != null) {
+        const lines = completed.get(p.athleteId) ?? new Set<number>();
+        lines.add(p.propLine);
+        completed.set(p.athleteId, lines);
+      }
+      if (reason === "scoring_failed") failedScoring.add(`${p.athleteId}|${p.propLine}|${p.propSide}`);
+      observe(p, stage, reason, detail);
+    };
+    const beforeScan = calls;
+    scanningFullBoard = true;
+    const scan = await buildTopLegsFromFullBoardScan({
+      target: 5, oddsGames: [], propPool: pool.map(row => ({ ...row,
+        startsAt: new Date(Date.now() + 3_600_000).toISOString(),
+        sportsbook: "Fixture Book",
+      })), realOdds: [], gameMeta: [],
+      teamIdMap: new Map([[game, { sport: "nfl", homeTeam: "San Francisco 49ers",
+        awayTeam: "Washington Commanders", homeTeamId: "25", awayTeamId: "28" }]]),
+      playerHistory: playerHistory as never, espnGames, oppRushDefense,
+      propAudit: audit, propsOnly: true, skipPropPoolExpand: true, exhaustPropBoard: true,
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.ok(calls > beforeScan, "full scanner dispatched mocked simulation");
+    assert.ok([...completed.values()].some(lines => lines.has(20.5) && lines.has(80.5)),
+      "full scanner reports both covered quote rungs");
+    assert.ok([...failedScoring].some(key => key.endsWith("|80.5|Under")),
+      "full scanner records a named exclusion when a simulated continuous quote cannot be graded");
+    assert.ok(scan.picks.length > 0, "full scanner seats a qualified quote");
+    t.diagnostic(JSON.stringify({ postedQuotes: pool.length, simulatedPlayers: completed.size,
+      simulationRequests: calls - beforeScan, scoringFailedQuotes: failedScoring.size, finalLegs: scan.picks.length }));
   } finally { globalThis.fetch = oldFetch; }
 });
 

@@ -543,14 +543,24 @@ function appendPropScoredLegs(
   },
 ): void {
   const pending = rankedProps.filter((p) => {
-    if (!propPickHasSimHit(p, opts.pool, propHits)) return false;
-    return !seenFp.has(pickLegFingerprint(p));
+    if (seenFp.has(pickLegFingerprint(p))) return false;
+    const key = propSimKeyForPick(p, poolRowForPropPick(p, opts.pool));
+    const result = key ? propHits.get(key) : undefined;
+    if (result?.hitProbability != null && Number.isFinite(result.hitProbability)) {
+      opts.propAudit?.observe(p, "simulation", "simulation_completed");
+      if (!propHasSimGrade(p, result.hitProbability)) {
+        opts.propAudit?.observe(p, "grading", "scoring_failed");
+        return false;
+      }
+      if (result.probabilityProvenance != null && !propProvenanceAllowsSeating(result.probabilityProvenance)) {
+        opts.propAudit?.observe(p, "grading", "simulation_identity_or_evidence_invalid");
+        return false;
+      }
+    }
+    return propPickHasSimHit(p, opts.pool, propHits);
   });
   if (!pending.length) return;
 
-  // A seed can score multiple posted rungs. Record each quote with a verified
-  // hit here, where coverage expands, before scoring can drop it.
-  for (const pick of pending) opts.propAudit?.observe(pick, "simulation", "simulation_completed");
   const scoredPicks = attachPickScores(pending, {
     realOdds: opts.mergedOdds,
     propPool: opts.pool,
