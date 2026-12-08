@@ -110,6 +110,33 @@ jobs:
           if has_snap and deep is False:
               print("FAIL: snapshot present with deepSimComplete=false")
               sys.exit(1)
+          # An empty or stale snapshot means Coach has no props to score.
+          # Read-only check: fail loudly instead of reporting green.
+          if not has_snap:
+              print("FAIL: no slate snapshot; Coach has no cached board or props to score")
+              sys.exit(1)
+          max_age_ms = data.get("instantServeMaxMs") or 1800000
+          age_ms = None
+          if isinstance(computed, (int, float)):
+              age_ms = time.time() * 1000 - (computed if computed > 1e11 else computed * 1000)
+          elif isinstance(computed, str):
+              from datetime import datetime, timezone
+              try:
+                  dt = datetime.fromisoformat(computed.replace("Z", "+00:00"))
+                  if dt.tzinfo is None:
+                      dt = dt.replace(tzinfo=timezone.utc)
+                  age_ms = (datetime.now(timezone.utc) - dt).total_seconds() * 1000
+              except ValueError:
+                  pass
+          if age_ms is None:
+              print("FAIL: snapshot has no readable computedAt")
+              sys.exit(1)
+          if age_ms > max_age_ms:
+              print(f"FAIL: snapshot is {int(age_ms/60000)} min old, limit {int(max_age_ms/60000)} min")
+              sys.exit(1)
+          if isinstance(sports, list) and len(sports) == 0:
+              print("FAIL: snapshot has no active sports")
+              sys.exit(1)
           PY
 
           echo "coach slate verify: done"
