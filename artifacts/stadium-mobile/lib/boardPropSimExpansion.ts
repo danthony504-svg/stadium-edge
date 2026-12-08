@@ -99,6 +99,14 @@ export function shouldStopPropSimForTicketMix(opts: {
 export const BOARD_PROP_SIM_RUNGS_PER_LADDER = 3;
 
 /**
+ * Extra lines per player/market that may be simulated only after every ladder
+ * has had its first BOARD_PROP_SIM_RUNGS_PER_LADDER and budget remains. Thin
+ * slates then test the safer low lines instead of leaving them unevaluated;
+ * busy slates are unchanged because the first pass already fills the budget.
+ */
+export const BOARD_PROP_SIM_TOPUP_RUNGS_PER_LADDER = 12;
+
+/**
  * Floor share of the mixed/generic deep-sim set reserved for alternate props
  * when enough alts exist — prevents main O/U from exhausting the ≤96 budget.
  * Does not raise the cap; does not force unsupported markets.
@@ -386,13 +394,13 @@ export function selectBoardPropSimCandidates<T extends ParsedPick>(
   let dstTaken = 0;
   let altTaken = 0;
 
-  const tryTake = (pick: T): boolean => {
+  const tryTake = (pick: T, rungCap = BOARD_PROP_SIM_RUNGS_PER_LADDER): boolean => {
     if (selected.length >= maxToSim || taken.has(pick)) return false;
     const dst = isFootballDstPropMarket(pick.propMarketKey ?? pick.market);
     if (dst && dstTaken >= FOOTBALL_DST_PROP_SIM_CAP) return false;
     const ladder = marketLadderKey(pick);
     const used = ladderCounts.get(ladder) ?? 0;
-    if (used >= BOARD_PROP_SIM_RUNGS_PER_LADDER) return false;
+    if (used >= rungCap) return false;
     ladderCounts.set(ladder, used + 1);
     selected.push(pick);
     taken.add(pick);
@@ -436,6 +444,13 @@ export function selectBoardPropSimCandidates<T extends ParsedPick>(
     for (const pick of rankedProps) {
       if (selected.length >= maxToSim) break;
       tryTake(pick);
+    }
+  }
+  // Budget left after every ladder had its first rungs: test more lines per ladder.
+  if (selected.length < maxToSim) {
+    for (const pick of rankedProps) {
+      if (selected.length >= maxToSim) break;
+      tryTake(pick, BOARD_PROP_SIM_TOPUP_RUNGS_PER_LADDER);
     }
   }
 
