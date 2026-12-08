@@ -1,11 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCoachParlay } from "./buildParlay.ts";
+import { registerHooks } from "node:module";
+import { readFileSync } from "node:fs";
 import { clearCoachContextCache } from "../coachContextCache.ts";
 import { AUTO_FREE_COACH_ASK } from "../coachAutoFreePreview.ts";
 
-for (const leaveUnsettled of [false, true]) {
-  test(`Coach entry point submits ${leaveUnsettled ? "an unsettled quote" : "a reconciled fetch retry"}`, async t => {
+const skipSettlement = process.env.COACH_FIXTURE_SKIP_SETTLEMENT === "1";
+const collected: unknown[][] = [];
+const captureKey = Symbol.for("coach-funnel-fixture-terminal-rows");
+Object.defineProperty(globalThis, captureKey, { configurable: true, value: (rows: unknown[]) => collected.push(rows) });
+registerHooks({
+  load(url, context, nextLoad) {
+    const result = nextLoad(url, context);
+    if (skipSettlement && url.endsWith("/lib/api.ts")) {
+      const source = readFileSync(new URL(url), "utf8");
+      const call = 'quoteLedger.settleFetchExclusion(quoteId, !matchesTeam ? "wrong_team"';
+      assert.equal(source.split(call).length, 2, "expected exactly one intake settlement call");
+      return { ...result, source: source.replace(call, 'if (matchesTeam) ' + call) };
+    }
+    if (url.endsWith("/lib/coach/quoteLedger.ts")) {
+      const source = readFileSync(new URL(url), "utf8");
+      const call = "  ledger.settleProposals();";
+      assert.equal(source.split(call).length, 2, "expected exactly one final settlement call");
+      return { ...result, source: source.replace(call, call +
+        '\n  globalThis[Symbol.for("coach-funnel-fixture-terminal-rows")]?.(ledger.terminalRows());') };
+    }
+    return result;
+  },
+});
+
+test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missing settlement" : ""}`, async t => {
+    const { buildCoachParlay } = await import("./buildParlay.ts");
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T16:00:00Z") });
     clearCoachContextCache();
     const previousDisable = process.env.CRASH_REPORTING_DISABLED;
@@ -17,17 +42,24 @@ for (const leaveUnsettled of [false, true]) {
       if (previousOptIn === undefined) delete process.env.EXPO_PUBLIC_CRASH_REPORTING;
       else process.env.EXPO_PUBLIC_CRASH_REPORTING = previousOptIn;
     });
-    const requestId = leaveUnsettled ? "coach-entry-unsettled" : "coach-entry-retry";
+    const requestId = skipSettlement ? "coach-entry-unsettled" : "coach-entry-retry";
     const game = {
       id: "401-test", sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders",
-      homeTeamId: "25", awayTeamId: "28", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
+      homeTeamId: "25", awayTeamId: "28", homeAbbr: "SF", awayAbbr: "WSH", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
     };
     const nba = {
       id: "990102", sport: "nba", homeTeam: "Houston Rockets", awayTeam: "Phoenix Suns",
       homeTeamId: "10", awayTeamId: "21", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
     };
     const quote = { player: "Runner", market: "player_rush_yds", line: 45.5, overPrice: -110,
-      overBook: "Fixture Book", athleteId: "runner", playerTeamId: leaveUnsettled ? "28" : "99" };
+      overBook: "Fixture Book", athleteId: "runner", playerTeamId: "99" };
+    const receiver = {
+      player: "Receiver", market: "player_reception_yds", line: 20.5, overPrice: -110, underPrice: -110,
+      overBook: "Fixture Book", underBook: "Fixture Book", athleteId: "4050001", playerTeamId: "28",
+      overSourceUpdatedAt: new Date().toISOString(), underSourceUpdatedAt: new Date().toISOString(),
+    };
+    const alt = { ...receiver, line: 80.5, overPrice: 500, underPrice: 500, alt: true };
+    let propSimulations = 0;
     let propsRequests = 0;
     const originalFetch = globalThis.fetch;
     let submit!: (payload: unknown) => void;
@@ -49,10 +81,10 @@ for (const leaveUnsettled of [false, true]) {
         return Response.json({ accepted: true }, { status: 202 });
       }
       const sport = url.searchParams.get("sport");
-      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game] : sport === "nba" && !leaveUnsettled ? [nba] : []);
+      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game] : sport === "nba" ? [nba] : []);
       if (url.pathname.endsWith("/sports/odds")) return Response.json(url.searchParams.get("sport") === "nfl" ? [
         { ...game, id: "odds-fixture", commenceTime: game.startsAt, markets: [] },
-      ] : sport === "nba" && !leaveUnsettled ? [{
+      ] : sport === "nba" ? [{
         ...nba, id: "odds-nba", commenceTime: nba.startsAt,
         markets: [{ key: "h2h", outcomes: [nba.homeTeam, nba.awayTeam].map(name => ({
           name, price: -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: new Date().toISOString(),
@@ -74,11 +106,32 @@ for (const leaveUnsettled of [false, true]) {
         });
       }
       if (url.pathname.endsWith("/sports/live-odds")) return Response.json({ games: [], odds: [] });
+      if (url.pathname.endsWith("/sports/team-defense")) return Response.json({
+        sport, teamId: url.searchParams.get("teamId"),
+        opponentMarkets: [{ market: receiver.market, perGame: 220, sampleSize: 8,
+          firstGame: "2026-11-01", lastGame: "2026-12-01", scope: "team_allowed", source: "fixture" }],
+      });
+      if (url.pathname.endsWith("/sports/player-history")) return Response.json({
+        labels: ["receivingYards"],
+        recent: Array.from({ length: 10 }, (_, index) => ({
+          date: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(), stats: { receivingYards: String(60 + index) },
+        })),
+      });
+      if (url.pathname.endsWith("/sports/simulate/props")) {
+        propSimulations++;
+        const { props } = JSON.parse(String(init?.body));
+        return Response.json({ props: props.map((p: { player: string; market: string; line: number; side: string }) => ({
+          ...p, key: `${p.player}|${p.market}|${p.line}|${p.side}`, simulations: 10_000, sampleGames: 10,
+          hitProbability: 0.66, lineHitRatesBySide: {
+            Over: { "20.5": 0.66, "80.5": 0.65 }, Under: { "20.5": 0.34, "80.5": 0 },
+          },
+        })) });
+      }
       if (url.pathname.endsWith("/sports/props")) {
         if (sport !== "nfl") return Response.json({ props: [], propsAvailability: "no_props_posted" });
         propsRequests++;
         if (propsRequests === 1) return new Response(null, { status: 503 });
-        return Response.json({ props: [quote], propsAvailability: "loaded" });
+        return Response.json({ props: [quote, receiver, receiver, alt], propsAvailability: "loaded" });
       }
       return Response.json([]);
     });
@@ -90,21 +143,18 @@ for (const leaveUnsettled of [false, true]) {
       const timeout = setTimeout(() => reject(new Error("Coach did not submit a funnel")), 1500);
       void submitted.then(value => { clearTimeout(timeout); resolve(value); });
     }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; marketType: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
-    t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length })}`);
+    t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length, propSimulations, terminalRows: collected[0] })}`);
     assert.equal(record.requestId, requestId);
-    assert.equal(result.picks.length, leaveUnsettled ? 0 : 1);
-    if (!leaveUnsettled) assert.match(result.picks[0]!.pick, /Rockets ML/);
-    assert.ok(propsRequests >= 2, "the Coach props request retries a transient 503");
-    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), leaveUnsettled ? 1 : 7);
-    if (!leaveUnsettled) {
-      for (const marketType of ["h2h", "spreads", "totals"]) {
-        assert.equal(record.cohorts.find(row => row.marketType === marketType)?.quoteSidesReceivedByCoach, 2);
-      }
-      assert.deepEqual(record.delivery, {
-        returnedLegs: 1, seatedQuoteIds: [result.picks[0]!.coachQuoteId], missingDeliveredLegs: [],
-      });
-      assert.ok(result.picks[0]!.coachQuoteId);
-    }
-    assert.equal(record.unsettledQuotes.length, leaveUnsettled ? 1 : 0);
-  });
-}
+    assert.equal(result.picks.length, 2);
+    assert.equal(propSimulations, 1);
+    assert.ok(result.picks.some(pick => pick.isProp && pick.sport === "nfl"));
+    assert.ok(result.picks.some(pick => !pick.isProp && pick.sport === "nba"));
+    assert.equal(propsRequests, 2);
+    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 13);
+    assert.deepEqual(record.delivery, {
+      returnedLegs: 2, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
+    });
+    assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:7`, stage: "board_fetch" }] : []);
+    assert.equal(collected.length, 1);
+    assert.equal(collected[0]?.length, skipSettlement ? 12 : 13);
+});

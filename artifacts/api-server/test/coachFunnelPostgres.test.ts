@@ -152,12 +152,18 @@ test("Postgres persists once per request and counts unreconciled writes on their
   const beforeHttp = new Map((await pool.query(
     "SELECT key, value FROM public.app_kv WHERE key LIKE 'ops:odds-daily:%:unreconciledCoachFunnels'",
   )).rows.map(row => [row.key, row.value]));
-  await promisify(execFile)(process.execPath, [
-    "--import", "./test/register-hooks.mjs", "--test", "--test-reporter=spec", "lib/coach/coachFunnelEntryPoint.test.ts",
-  ], {
-    cwd: new URL("../../stadium-mobile/", import.meta.url),
-    env: { ...childEnv, COACH_FUNNEL_FIXTURE_ENDPOINT: `http://127.0.0.1:${address.port}/api/reliability/coach-funnel` },
-  });
+  for (const skipSettlement of ["0", "1"]) {
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "--import", "./test/register-hooks.mjs", "--test", "--test-reporter=spec", "lib/coach/coachFunnelEntryPoint.test.ts",
+    ], {
+      cwd: new URL("../../stadium-mobile/", import.meta.url),
+      env: { ...childEnv, COACH_FIXTURE_SKIP_SETTLEMENT: skipSettlement,
+        COACH_FUNNEL_FIXTURE_ENDPOINT: `http://127.0.0.1:${address.port}/api/reliability/coach-funnel` },
+    });
+    const trace = stdout.split("\n").find(line => line.includes("coach_entry "));
+    assert.ok(trace);
+    t.diagnostic(trace);
+  }
   const routed = await pool.query(
     "SELECT key, value FROM public.app_kv WHERE key = ANY($1) ORDER BY key",
     [["ops:coach-funnel:coach-entry-retry", "ops:coach-funnel:coach-entry-unsettled"]],
@@ -165,8 +171,11 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(routed.rows.length, 2);
   assert.equal(routed.rows[0].value.reconciled, true);
   assert.equal(routed.rows[0].value.remainder, 0);
+  assert.deepEqual(routed.rows[0].value.delivery, {
+    returnedLegs: 2, seatedQuoteIds: ["coach-entry-retry:8", "coach-entry-retry:1"], missingDeliveredLegs: [],
+  });
   assert.equal(routed.rows[1].value.reconciled, false);
-  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:1", stage: "board_fetch" }]);
+  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:7", stage: "board_fetch" }]);
   const dailyKey = `ops:odds-daily:${routed.rows[1].value.receivedAt.slice(0, 10)}:unreconciledCoachFunnels`;
   const currentCounter = await pool.query("SELECT value FROM public.app_kv WHERE key = $1", [dailyKey]);
   assert.equal(dailyKey, seededKey);
