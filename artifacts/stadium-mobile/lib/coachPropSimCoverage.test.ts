@@ -99,15 +99,25 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     }
     const audit = createCoachPropAudit("shared-draw-full-scan");
     const completed = new Map<string, Set<number>>();
+    const simulatedQuotes = new Set<string>();
     const failedScoring = new Set<string>();
+    const observedExclusions = new Map<string, string>();
+    const quoteKey = (athleteId: string | null | undefined, line: number | null | undefined, side: string | null | undefined) =>
+      `${athleteId}|${line}|${side}`;
     const observe = audit.observe;
     audit.observe = (p, stage, reason, detail) => {
+      const key = quoteKey(p.athleteId, p.propLine, p.propSide);
       if (stage === "simulation" && reason === "simulation_completed" && p.athleteId && p.propLine != null) {
+        simulatedQuotes.add(key);
         const lines = completed.get(p.athleteId) ?? new Set<number>();
         lines.add(p.propLine);
         completed.set(p.athleteId, lines);
       }
-      if (reason === "scoring_failed") failedScoring.add(`${p.athleteId}|${p.propLine}|${p.propSide}`);
+      if (reason === "scoring_failed") failedScoring.add(key);
+      if (stage === "scope_excluded" || stage === "delivery_blocked" ||
+          (stage === "grading" && reason !== "graded" && reason !== "qualified_for_staging")) {
+        observedExclusions.set(key, reason);
+      }
       observe(p, stage, reason, detail);
     };
     const beforeScan = calls;
@@ -129,6 +139,25 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     assert.ok([...failedScoring].some(key => key.endsWith("|80.5|Under")),
       "full scanner records a named exclusion when a simulated continuous quote cannot be graded");
     assert.ok(scan.picks.length > 0, "full scanner seats a qualified quote");
+    const pickKey = (p: (typeof scan.picks)[number]) => quoteKey(p.athleteId, p.propLine, p.propSide);
+    const seated = new Set(scan.picks.map(pickKey));
+    const qualified = new Set(scan.qualifiedCandidates?.map(pickKey) ?? []);
+    const dispositions = pool.map(row => {
+      const key = quoteKey(row.athleteId, row.line, row.side);
+      const disposition = seated.has(key) ? "seated"
+        : qualified.has(key) ? "qualified_not_seated"
+        : observedExclusions.get(key) ?? "unaccounted";
+      return { quote: key, disposition };
+    });
+    const totals: Record<string, number> = {};
+    for (const { disposition } of dispositions) totals[disposition] = (totals[disposition] ?? 0) + 1;
+    t.diagnostic(`funnel_fixture ${JSON.stringify({ dispositions, totals })}`);
+    assert.equal(totals.unaccounted ?? 0, 0, "every fixture quote has an observed outcome");
+    assert.equal(Object.values(totals).reduce((sum, count) => sum + count, 0), pool.length);
+    assert.equal(simulatedQuotes.size, pool.length);
+    assert.deepEqual(totals, { seated: 5, duplicate_market_ladder: 24, scoring_failed: 12, qualified_not_seated: 7 });
+    assert.equal(simulatedQuotes.size, totals.seated! + totals.qualified_not_seated! +
+      totals.duplicate_market_ladder! + totals.scoring_failed!, "simulation has zero remainder");
     t.diagnostic(JSON.stringify({ postedQuotes: pool.length, simulatedPlayers: completed.size,
       simulationRequests: calls - beforeScan, scoringFailedQuotes: failedScoring.size, finalLegs: scan.picks.length }));
   } finally { globalThis.fetch = oldFetch; }
