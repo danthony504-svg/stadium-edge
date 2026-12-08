@@ -172,4 +172,16 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(dailyKey, seededKey);
   assert.equal(beforeHttp.get(dailyKey), 7);
   assert.equal(currentCounter.rows[0].value, 8);
+  const missingDelivery = await fetch(`http://127.0.0.1:${address.port}/api/reliability/coach-funnel`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ requestId: "missing-delivery", cohorts: [],
+      delivery: { returnedLegs: 1, seatedQuoteIds: [], missingDeliveredLegs: [1] } }),
+  });
+  assert.equal(missingDelivery.status, 202);
+  const deliveryRow = await pool.query("SELECT value FROM public.app_kv WHERE key = $1",
+    ["ops:coach-funnel:missing-delivery"]);
+  assert.equal(deliveryRow.rows[0].value.reconciled, false);
+  assert.deepEqual(deliveryRow.rows[0].value.delivery.missingDeliveredLegs, [1]);
+  assert.equal(error.mock.calls.at(-1)?.arguments[0].requestId, "missing-delivery");
+  assert.deepEqual(error.mock.calls.at(-1)?.arguments[0].delivery.missingDeliveredLegs, [1]);
 });

@@ -57,6 +57,10 @@ export function createCoachQuoteLedger(requestId: string) {
   return {
     get size() { return quotes.size; },
     nextPass() { return ++pass; },
+    canSeat(quoteId: string) {
+      const quote = quotes.get(quoteId);
+      return !!quote && !quote.terminal;
+    },
     recordGroup(quoteId: string | undefined, groupId: string) {
       if (quoteId && !closed) pending(quoteId).groupId = groupId;
     },
@@ -211,10 +215,19 @@ export function finalizeCoachQuoteFunnel(
 ) {
   const pass = ledger.nextPass();
   for (const pick of picks) {
-    if (!pick.coachQuoteId) continue;
+    if (!pick.coachQuoteId || !ledger.canSeat(pick.coachQuoteId)) continue;
     ledger.recordGate(pick.coachQuoteId, "final", "seated");
     ledger.propose(pick.coachQuoteId, pass, "seated");
   }
   ledger.settleProposals();
-  return ledger.snapshotFunnel();
+  const seated = new Set(ledger.terminalRows().filter(row => row.disposition === "seated").map(row => row.quoteId));
+  const seen = new Set<string>();
+  const missingDeliveredLegs: number[] = [];
+  picks.forEach(({ coachQuoteId }, index) => {
+    if (!coachQuoteId || !seated.has(coachQuoteId) || seen.has(coachQuoteId)) missingDeliveredLegs.push(index + 1);
+    else seen.add(coachQuoteId);
+  });
+  return { ...ledger.snapshotFunnel(), delivery: {
+    returnedLegs: picks.length, seatedQuoteIds: [...seen], missingDeliveredLegs,
+  } };
 }

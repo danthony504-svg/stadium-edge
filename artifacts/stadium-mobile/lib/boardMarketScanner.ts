@@ -1637,8 +1637,12 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   let heldGameLines = 0;
   let cappedGameLines = 0;
   const maxAlternateSidesPerGame = 12;
+  const proposeLine = (line: { coachQuoteId?: string }, outcome: Parameters<CoachQuoteLedger["propose"]>[2]) => {
+    if (line.coachQuoteId && ledger) ledger.propose(line.coachQuoteId, ledger.nextPass(), outcome);
+  };
   for (const [label, lines] of evalLinesByGame) {
     const eligible = filterGameLinesForCoachSimulation(lines, simulationConstraint);
+    recordScanRemovals(ledger, lines.map(pick => ({ pick })), eligible.map(pick => ({ pick })), "request_market_type");
     if (opts.propAudit) {
       const allowed = new Set(eligible);
       for (const line of lines) {
@@ -1651,10 +1655,14 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     heldGameLines += held.length;
     cappedGameLines += capped.length;
     for (const line of held) {
+      proposeLine(line, "grading_signals");
       opts.onCheckLine?.(line as ParsedPick);
       opts.propAudit?.observe(line as ParsedPick, "grading", "check_line");
     }
-    for (const line of capped) opts.propAudit?.observe(line as ParsedPick, "scope_excluded", "alternate_side_cap");
+    for (const line of capped) {
+      proposeLine(line, "game_cap");
+      opts.propAudit?.observe(line as ParsedPick, "scope_excluded", "alternate_side_cap");
+    }
     if (scoreable.length) evalLinesByGame.set(label, scoreable);
     else evalLinesByGame.delete(label);
   }
@@ -1797,6 +1805,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
       opts.onGameLinesChecked?.(lines.length);
       totalScanned += evaluated.length;
       for (const row of evaluated) {
+        if (sim) ledger?.recordGate(row.pick.coachQuoteId, "simulation", "completed");
         opts.propAudit?.observe(row.pick, "posted", "posted");
         opts.propAudit?.observe(row.pick, "simulation", sim ? "simulation_completed" : "simulation_unavailable");
         manifestRecorder.recordMarketFound(row.pick);
@@ -1804,6 +1813,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
         if (sim) manifestRecorder.recordGameLineSimulated();
         const lineHold = coachLineHoldReason({ ...row.pick, edgePct: row.edgePct, finalAiScore: row.finalAiScore });
         if (lineHold) {
+          proposeLine(row.pick, lineHold === "moneyline_edge_outlier" ? "edge" : "grading_signals");
           opts.onGameLineEvaluated?.(row.pick, lineHold);
           if (lineHold === "check_line") opts.onCheckLine?.(row.pick);
           opts.propAudit?.observe(row.pick, "grading", lineHold);
@@ -1820,6 +1830,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
           scored.push(leg);
           if (!leg.pick.isProp) gameLegsScored += 1;
         } else {
+          proposeLine(row.pick, "scoring_failed");
           opts.propAudit?.observe(row.pick, "grading", simHit == null ? "simulation_or_grade_unavailable" : "scoring_failed");
           // Always record — missing sims used to drop silently and look like a quality-bar miss.
           manifestRecorder.recordPreScoreGateFailure(row.pick, {

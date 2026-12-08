@@ -56,7 +56,11 @@ for (const leaveUnsettled of [false, true]) {
         ...nba, id: "odds-nba", commenceTime: nba.startsAt,
         markets: [{ key: "h2h", outcomes: [nba.homeTeam, nba.awayTeam].map(name => ({
           name, price: -110, bookSpread: 12, edge: 8, noVigFair: 0.60, sourceUpdatedAt: new Date().toISOString(),
-        })) }],
+        })) }, { key: "spreads", outcomes: [
+          { name: nba.homeTeam, point: -3.5, price: -110 }, { name: nba.awayTeam, point: 3.5, price: -110 },
+        ] }, { key: "totals", outcomes: [
+          { name: "Over", point: 221.5, price: -110 }, { name: "Under", point: 221.5, price: -110 },
+        ] }],
       }] : []);
       if (url.pathname.endsWith("/sports/simulate/game-outcome")) {
         const { coverQueries } = JSON.parse(String(init?.body));
@@ -85,13 +89,22 @@ for (const leaveUnsettled of [false, true]) {
     const record = await new Promise<unknown>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Coach did not submit a funnel")), 1500);
       void submitted.then(value => { clearTimeout(timeout); resolve(value); });
-    }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number }[]; unsettledQuotes: unknown[] };
+    }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; marketType: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
     t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length })}`);
     assert.equal(record.requestId, requestId);
     assert.equal(result.picks.length, leaveUnsettled ? 0 : 1);
     if (!leaveUnsettled) assert.match(result.picks[0]!.pick, /Rockets ML/);
     assert.ok(propsRequests >= 2, "the Coach props request retries a transient 503");
-    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 1);
+    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), leaveUnsettled ? 1 : 7);
+    if (!leaveUnsettled) {
+      for (const marketType of ["h2h", "spreads", "totals"]) {
+        assert.equal(record.cohorts.find(row => row.marketType === marketType)?.quoteSidesReceivedByCoach, 2);
+      }
+      assert.deepEqual(record.delivery, {
+        returnedLegs: 1, seatedQuoteIds: [result.picks[0]!.coachQuoteId], missingDeliveredLegs: [],
+      });
+      assert.ok(result.picks[0]!.coachQuoteId);
+    }
     assert.equal(record.unsettledQuotes.length, leaveUnsettled ? 1 : 0);
   });
 }

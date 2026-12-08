@@ -131,6 +131,7 @@ export { API_BASE };
 export type OddsBookPrice = { book: string; price: number; point?: number | null };
 
 export type OddsOutcome = {
+  coachQuoteId?: string;
   sourceUpdatedAt?: string;
   name: string;
   price: number;
@@ -186,6 +187,7 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 // A single real-odds context entry sent to the chat AI (matches the web app).
 export type RealOddsEntry = {
+  coachQuoteId?: string;
   eventId?: string | null;
   espnEventId?: string;
   espnStartsAt?: string;

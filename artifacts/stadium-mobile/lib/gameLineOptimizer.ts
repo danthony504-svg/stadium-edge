@@ -216,6 +216,7 @@ function candidatesForPick(
 
 function entryToPick(entry: RealOddsEntry, template?: ParsedPick): ParsedPick {
   return {
+    coachQuoteId: entry.coachQuoteId,
     game: entry.game,
     eventId: entry.eventId ?? template?.eventId,
     market: entry.market,

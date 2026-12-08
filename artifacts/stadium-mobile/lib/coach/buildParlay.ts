@@ -274,7 +274,7 @@ export async function loadScanInputs(
   const liveFeedPromise = openingPass ? Promise.resolve({ odds: [] as RealOddsEntry[] }) : measureOdds(() => getLiveOdds(sports, signal)).catch(() => ({ games: [], odds: [] as RealOddsEntry[] }));
   let failedOddsSports = 0;
   let unavailableOddsCacheSports = 0;
-  const [espnGamesRaw, receivedOdds] = slateReuse?.snapshot
+  const [espnGamesRaw, fetchedOdds] = slateReuse?.snapshot
     ? [slateReuse.snapshot.espnGames, slateReuse.snapshot.odds]
     : await Promise.all([
     Promise.all(sports.map((s) => getGames(s, signal).catch(() => [] as EspnGame[]))).then((rows) =>
@@ -286,6 +286,20 @@ export async function loadScanInputs(
       return [] as OddsGame[];
     }))).then(rows => rows.flat())),
   ]);
+  const registerGameQuote = quoteLedger?.beginIngestion();
+  const receivedOdds = registerGameQuote ? fetchedOdds.map(game => ({
+    ...game,
+    markets: game.markets?.map(market => ({
+      ...market,
+      outcomes: market.outcomes.map(outcome => ({ ...outcome,
+        coachQuoteId: outcome.coachQuoteId ?? registerGameQuote(
+          JSON.stringify([game.sport, game.id, market.key, outcome.name, outcome.point, outcome.price]),
+          { sport: game.sport, marketType: market.key.toLowerCase(),
+            lineKind: market.key.includes("alternate") ? "alternate" : "main" },
+        ),
+      })),
+    })),
+  })) : fetchedOdds;
   if (openingPass && slateReuse && !signal.aborted && failedOddsSports === 0 && espnGamesRaw.length > 0) {
     slateReuse.snapshot = { espnGames: espnGamesRaw, odds: receivedOdds };
   }
@@ -2028,7 +2042,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       pick.sport, providerEventId, pick.athleteId, pick.propMarketKey ?? pick.market,
       pick.isProp ? pick.propSide : pick.pick, pick.propLine, pick.sportsbook, pick.odds, sourceUpdatedAt,
     ].map(value => encodeURIComponent(String(value ?? ""))).join(":") : null;
-    return { ...pick, espnEventId, selectedQuoteId, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
+    return { ...pick, coachQuoteId: quote?.coachQuoteId ?? pick.coachQuoteId, espnEventId, selectedQuoteId, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
       simAltLines: pick.simAltLines?.filter(freshRung) };
   }
   const safePicks = (picks: ParsedPick[]) => {

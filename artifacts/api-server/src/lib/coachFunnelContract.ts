@@ -67,7 +67,7 @@ export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null
 
 export function parseCoachFunnelRecord(input: unknown) {
   if (!input || typeof input !== "object") return null;
-  const { requestId, cohorts, unsettledQuotes = [] } = input as Record<string, unknown>;
+  const { requestId, cohorts, unsettledQuotes = [], delivery } = input as Record<string, unknown>;
   if (typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(requestId)
       || !Array.isArray(cohorts) || cohorts.length > 256
       || !Array.isArray(unsettledQuotes) || unsettledQuotes.length > 1_000) return null;
@@ -92,9 +92,24 @@ export function parseCoachFunnelRecord(input: unknown) {
     seen.add(key);
     rows.push({ ...row, remainder: coachFunnelRemainder(row) });
   }
+  let checkedDelivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] } | undefined;
+  if (delivery !== undefined) {
+    if (!delivery || typeof delivery !== "object") return null;
+    const { returnedLegs, seatedQuoteIds, missingDeliveredLegs } = delivery as Record<string, unknown>;
+    if (!isCount(returnedLegs) || returnedLegs > 15 || !Array.isArray(seatedQuoteIds)
+        || !Array.isArray(missingDeliveredLegs) || seatedQuoteIds.length + missingDeliveredLegs.length !== returnedLegs
+        || new Set(seatedQuoteIds).size !== seatedQuoteIds.length
+        || new Set(missingDeliveredLegs).size !== missingDeliveredLegs.length
+        || seatedQuoteIds.some(id => typeof id !== "string" || !id.startsWith(`${requestId}:`)
+          || !/^[a-zA-Z0-9_-]{1,120}:[1-9][0-9]{0,7}$/.test(id))
+        || missingDeliveredLegs.some(index => !isCount(index) || index < 1 || index > returnedLegs)) return null;
+    checkedDelivery = { returnedLegs, seatedQuoteIds, missingDeliveredLegs };
+  }
+  const deliveryMatches = !checkedDelivery || (checkedDelivery.missingDeliveredLegs.length === 0
+    && rows.reduce((total, row) => total + row.finalLegs, 0) === checkedDelivery.returnedLegs);
   return {
-    requestId, cohorts: rows, unsettledQuotes: unsettled,
+    requestId, cohorts: rows, unsettledQuotes: unsettled, ...(checkedDelivery ? { delivery: checkedDelivery } : {}),
     remainder: rows.reduce((total, row) => total + row.remainder, 0),
-    reconciled: unsettled.length === 0 && rows.every(row => row.remainder === 0),
+    reconciled: deliveryMatches && unsettled.length === 0 && rows.every(row => row.remainder === 0),
   };
 }
