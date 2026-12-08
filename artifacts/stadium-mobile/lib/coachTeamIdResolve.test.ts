@@ -215,3 +215,18 @@ test("requirePropMix with empty prop pool is PROP_POOL_EMPTY not TEAM_IDS", () =
   assert.equal(reason?.code, "PROP_POOL_EMPTY");
   assert.doesNotMatch(formatCoachScanFailureTrace(reason!), /labels did not resolve/);
 });
+
+test("bindCoachOddsEvent binds UMKC to Kansas City Roos and flipped home/away college games", async () => {
+  const { bindCoachOddsEvent } = await import("./coachTeamIdResolve.ts");
+  const g = (id: string, home: string, away: string, hid: string, aid: string, startsAt: string) =>
+    ({ id, sport: "ncaab", startsAt, homeTeam: home, awayTeam: away, homeAbbr: "", awayAbbr: "", homeTeamId: hid, awayTeamId: aid });
+  const games = [
+    g("1", "Kansas City Roos", "Denver Pioneers", "140", "2172", "2026-12-08T23:30Z"),
+    g("2", "Robert Morris Colonials", "Duquesne Dukes", "2523", "2184", "2026-12-10T01:30Z"),
+  ];
+  const kc = bindCoachOddsEvent({ sport: "ncaab", homeTeam: "UMKC Kangaroos", awayTeam: "Denver Pioneers", commenceTime: "2026-12-08T23:30:00Z" }, games);
+  assert.equal(kc?.id, "1");
+  const flip = bindCoachOddsEvent({ sport: "ncaab", homeTeam: "Duquesne Dukes", awayTeam: "Robert Morris Colonials", commenceTime: "2026-12-10T01:30:00Z" }, games);
+  assert.equal(flip?.homeTeamId, "2184");
+  assert.equal(flip?.awayTeamId, "2523");
+});
