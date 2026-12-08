@@ -27,3 +27,24 @@ export async function persistCoachFunnel(
     }, "Coach funnel failed reconciliation");
   }
 }
+
+// Provisional retention for review. The cap is enforced on each cleanup run.
+export async function pruneCoachFunnels(
+  now = new Date(),
+  { maxAgeDays = 7, maxRows = 10_000 } = {},
+): Promise<number> {
+  const { pool } = await import("@workspace/db");
+  const cutoff = new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString();
+  const result = await pool.query(
+    `WITH ranked AS (
+       SELECT key, value->>'receivedAt' AS received_at,
+              row_number() OVER (ORDER BY value->>'receivedAt' DESC, key DESC) AS position
+       FROM public.app_kv
+       WHERE key >= 'ops:coach-funnel:' AND key < 'ops:coach-funnel;'
+     )
+     DELETE FROM public.app_kv AS stored USING ranked
+     WHERE stored.key = ranked.key AND (ranked.received_at < $1 OR ranked.position > $2)`,
+    [cutoff, maxRows],
+  );
+  return result.rowCount ?? 0;
+}

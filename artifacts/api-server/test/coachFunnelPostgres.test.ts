@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { coachFunnelCounters, parseCoachFunnelRecord } from "../src/lib/coachFunnelContract.ts";
-import { persistCoachFunnel } from "../src/lib/coachFunnelPersistence.ts";
+import { logger } from "../src/lib/logger.ts";
+import { persistCoachFunnel, pruneCoachFunnels } from "../src/lib/coachFunnelPersistence.ts";
 
 test("Postgres persists once per request and counts unreconciled writes on their UTC day", {
   skip: process.env.COACH_FUNNEL_EPHEMERAL_PG !== "1",
@@ -13,6 +14,7 @@ test("Postgres persists once per request and counts unreconciled writes on their
   const { pool } = await import("@workspace/db");
   t.after(() => pool.end());
   await pool.query(await readFile(new URL("../../../lib/db/migrations/20261023_create_app_kv.sql", import.meta.url), "utf8"));
+  const error = t.mock.method(logger, "error", () => {});
   const before = new Date("2026-12-07T23:59:59.999Z");
   const after = new Date("2026-12-08T00:00:00.000Z");
   const run = (requestId: string, simulated: number) => {
@@ -29,7 +31,11 @@ test("Postgres persists once per request and counts unreconciled writes on their
     return result;
   };
   const good = run("verified", 2);
-  const bad = run("unreconciled", 3);
+  const bad = parseCoachFunnelRecord({
+    requestId: "unreconciled",
+    cohorts: [run("positive", 3).cohorts[0], { ...run("negative", 1).cohorts[0], sport: "nhl" }],
+  });
+  assert.ok(bad);
   await persistCoachFunnel(good, before);
   await Promise.all([persistCoachFunnel(bad, before), persistCoachFunnel(bad, before)]);
   await persistCoachFunnel(bad, after);
@@ -41,11 +47,29 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(entries.size, 5);
   assert.equal(entries.get("ops:coach-funnel:verified")?.value.reconciled, true);
   assert.equal(entries.get("ops:coach-funnel:unreconciled")?.value.reconciled, false);
-  assert.equal(entries.get("ops:coach-funnel:unreconciled")?.value.remainder, 1);
+  assert.equal(entries.get("ops:coach-funnel:unreconciled")?.value.remainder, 0);
   assert.equal(entries.get("ops:coach-funnel:next-day")?.value.remainder, -1);
   assert.equal(entries.get("ops:odds-daily:2026-12-07:unreconciledCoachFunnels")?.value, 1);
   assert.equal(entries.get("ops:odds-daily:2026-12-08:unreconciledCoachFunnels")?.value, 1);
+  assert.equal(error.mock.callCount(), 2);
+  assert.deepEqual(error.mock.calls[0].arguments, [{
+    requestId: "unreconciled", remainder: 0,
+    unreconciledCohorts: [
+      { sport: "nba", marketType: "player_points", lineKind: "main", remainder: 1 },
+      { sport: "nhl", marketType: "player_points", lineKind: "main", remainder: -1 },
+    ],
+  }, "Coach funnel failed reconciliation"]);
   for (const row of rows.filter(row => row.key.startsWith("ops:coach-funnel:"))) {
     t.diagnostic(`${row.key} JSONB bytes=${row.bytes}`);
   }
+  assert.equal(await pruneCoachFunnels(new Date("2026-12-15T00:00:00.000Z")), 2);
+  await persistCoachFunnel(run("fresh", 2), new Date("2026-12-14T00:00:00.000Z"));
+  assert.equal(await pruneCoachFunnels(new Date("2026-12-15T00:00:00.000Z"), { maxRows: 1 }), 1);
+  assert.equal(await pruneCoachFunnels(new Date("2026-12-15T00:00:00.000Z"), { maxRows: 1 }), 0);
+  const remaining = await pool.query("SELECT key FROM public.app_kv ORDER BY key");
+  assert.deepEqual(remaining.rows.map(row => row.key), [
+    "ops:coach-funnel:fresh",
+    "ops:odds-daily:2026-12-07:unreconciledCoachFunnels",
+    "ops:odds-daily:2026-12-08:unreconciledCoachFunnels",
+  ]);
 });
