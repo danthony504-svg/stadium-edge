@@ -35,3 +35,12 @@ test("a shared draw is separate from every quote line it scores", () => {
   assert.equal(parseCoachFunnelCohort({ ...input, simulated: input.simulationDraws }), null);
   assert.equal(parseCoachFunnelCohort({ ...input, unit: "draw" }), null);
 });
+
+test("a simulated quote that fails scoring can reconcile as a named exclusion", () => {
+  const input = { ...fixture(), simulatedExclusions: { quote_expired: 4, dedup: 4, grading_signals: 9, scoring_failed: 1 } };
+  assert.ok(parseCoachFunnelCohort(input));
+  assert.equal(parseCoachFunnelCohort({
+    ...input,
+    simulatedExclusions: { ...input.simulatedExclusions, scoring_failed: 0 },
+  }), null);
+});

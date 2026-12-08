@@ -548,6 +548,9 @@ function appendPropScoredLegs(
   });
   if (!pending.length) return;
 
+  // A seed can score multiple posted rungs. Record each quote with a verified
+  // hit here, where coverage expands, before scoring can drop it.
+  for (const pick of pending) opts.propAudit?.observe(pick, "simulation", "simulation_completed");
   const scoredPicks = attachPickScores(pending, {
     realOdds: opts.mergedOdds,
     propPool: opts.pool,
@@ -639,7 +642,7 @@ function appendPropScoredLegs(
     }
     const simHit = pick.finalAiScore?.simHit ?? null;
     let leg = scoredFromPropPick(pick, simHit, opts.perfByFamily, opts.calibration);
-    if (!leg) { opts.propAudit?.observe(pick, "grading", "simulation_or_grade_unavailable"); continue; }
+    if (!leg) { opts.propAudit?.observe(pick, "grading", "scoring_failed"); continue; }
     // Option C — unauthorized / missing provenance never enters the scored pool.
     const scoredProv =
       (pick as { propProbabilityProvenance?: PropProbabilityProvenance | null })
@@ -1746,7 +1749,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
           scored.push(leg);
           if (!leg.pick.isProp) gameLegsScored += 1;
         } else {
-          opts.propAudit?.observe(row.pick, "grading", "simulation_or_grade_unavailable");
+          opts.propAudit?.observe(row.pick, "grading", simHit == null ? "simulation_or_grade_unavailable" : "scoring_failed");
           // Always record — missing sims used to drop silently and look like a quality-bar miss.
           manifestRecorder.recordPreScoreGateFailure(row.pick, {
             ...row.finalAiScore,

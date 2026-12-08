@@ -1053,9 +1053,14 @@ export async function buildFootballPropsOnlyTicket(
 
   // Count graded BEFORE odds filter — phone empties were scoring 0 because
   // wrong-side / null-line never produced a gradeable key.
-  const gradedCandidates = candidates.filter((p) =>
-    propsOnlyPickHasGrade(p, propHits, scopedPool),
-  );
+  const gradedCandidates = candidates.filter(pick => {
+    if (propsOnlyPickHasGrade(pick, propHits, scopedPool)) return true;
+    const key = propsOnlySimLookupKey(pick, propsOnlyPoolRowForPick(pick, scopedPool));
+    if (key && propHits.get(key)?.hitProbability != null) {
+      opts.propAudit?.observe(pick, "grading", "scoring_failed");
+    }
+    return false;
+  });
   const propLegsScored = gradedCandidates.length;
 
   // Collapse Over/Under to history best-EV side, then stage through odds gate.

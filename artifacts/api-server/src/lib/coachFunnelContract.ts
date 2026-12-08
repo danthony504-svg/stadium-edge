@@ -17,7 +17,7 @@ export const coachFunnelExclusionReasons = [
   "dedup", "quote_expired", "quote_timestamp_unverified", "correlation",
   "player_cap", "game_cap", "edge", "grading_signals", "binding",
   "grounding", "confidence", "exposure", "unsupported_market",
-  "insufficient_history", "evidence_not_loaded", "deadline",
+  "insufficient_history", "evidence_not_loaded", "scoring_failed", "deadline",
 ] as const;
 
 type Counts = Record<typeof coachFunnelCounters[number], number>;
