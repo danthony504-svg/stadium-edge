@@ -47,6 +47,8 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       id: "401-test", sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders",
       homeTeamId: "25", awayTeamId: "28", homeAbbr: "SF", awayAbbr: "WSH", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
     };
+    const unbound = { ...game, id: "401-no-opponent", homeTeam: "Dallas Cowboys", awayTeam: "Philadelphia Eagles",
+      homeTeamId: null, awayTeamId: "21", homeAbbr: "DAL", awayAbbr: "PHI" };
     const nba = {
       id: "990102", sport: "nba", homeTeam: "Houston Rockets", awayTeam: "Phoenix Suns",
       homeTeamId: "10", awayTeamId: "21", state: "pre", status: "pre", startsAt: "2026-12-07T19:00:00Z",
@@ -67,6 +69,12 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       { player: "Unmodeled", athleteId: "4050004", market: "player_pass_yds", line: 220.5, playerTeamId: "28" },
       { player: "Warming up", athleteId: "4050005", market: "player_receptions", line: 3.5, playerTeamId: "25" },
     ].map(row => ({ ...row, overBook: "Fixture Book", overPrice: -110, overSourceUpdatedAt: new Date().toISOString() }));
+    const capQuotes = [
+      { ...receiver, market: "player_rush_attempts", line: 10.5, underPrice: null },
+      ...[2, 3, 4].map(index => ({
+        ...receiver, player: `Receiver ${index}`, athleteId: String(4050010 + index), underPrice: null,
+      })),
+    ];
     let propSimulations = 0;
     let propsRequests = 0;
     const originalFetch = globalThis.fetch;
@@ -89,9 +97,10 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         return Response.json({ accepted: true }, { status: 202 });
       }
       const sport = url.searchParams.get("sport");
-      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game] : sport === "nba" ? [nba, stale] : []);
+      if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game, unbound] : sport === "nba" ? [nba, stale] : []);
       if (url.pathname.endsWith("/sports/odds")) return Response.json(url.searchParams.get("sport") === "nfl" ? [
         { ...game, id: "odds-fixture", commenceTime: game.startsAt, markets: [] },
+        { ...unbound, id: "odds-no-opponent", commenceTime: unbound.startsAt, markets: [] },
       ] : sport === "nba" ? [{
         ...nba, id: "odds-nba", commenceTime: nba.startsAt,
         markets: [{ key: "h2h", outcomes: [nba.homeTeam, nba.awayTeam].map(name => ({
@@ -127,18 +136,19 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         return Response.json({
           sport, teamId, opponentEvidence: {
             status: warm ? "warming" : "loaded",
-            supportedMarkets: ["player_reception_yds", "player_receptions", "player_rush_yds"],
+            supportedMarkets: ["player_reception_yds", "player_receptions", "player_rush_yds", "player_rush_attempts"],
           },
           opponentMarkets: warm ? [] : [
             { ...row, market: receiver.market },
+            { ...row, market: "player_rush_attempts", perGame: 25 },
             { ...row, market: "player_receptions", sampleSize: 2, perGame: 4 },
           ],
         });
       }
       if (url.pathname.endsWith("/sports/player-history")) return Response.json({
-        labels: ["receivingYards"],
+        labels: ["receivingYards", "rushingAttempts"],
         recent: Array.from({ length: 10 }, (_, index) => ({
-          date: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(), stats: { receivingYards: String(60 + index) },
+          date: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(), stats: { receivingYards: String(60 + index), rushingAttempts: String(15 + index) },
         })),
       });
       if (url.pathname.endsWith("/sports/simulate/props")) {
@@ -147,21 +157,25 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         return Response.json({ props: props.map((p: { player: string; market: string; line: number; side: string }) => ({
           ...p, key: `${p.player}|${p.market}|${p.line}|${p.side}`, simulations: 10_000, sampleGames: 10,
           hitProbability: 0.66, lineHitRatesBySide: {
-            Over: { "20.5": 0.66, "80.5": 0.65 }, Under: { "20.5": 0.34, "80.5": 0 },
+            Over: { "10.5": 0.66, "20.5": 0.66, "80.5": 0.65 }, Under: { "20.5": 0.34, "80.5": 0 },
           },
         })) });
       }
       if (url.pathname.endsWith("/sports/props")) {
         if (sport !== "nfl") return Response.json({ props: [], propsAvailability: "no_props_posted" });
+        if (url.searchParams.get("eventId") === "odds-no-opponent") {
+          return Response.json({ props: [{ ...receiver, player: "Philadelphia Receiver", athleteId: "4050021",
+            playerTeamId: "21", underPrice: null }], propsAvailability: "loaded" });
+        }
         propsRequests++;
         if (propsRequests === 1) return new Response(null, { status: 503 });
-        return Response.json({ props: [quote, receiver, receiver, alt, ...evidenceQuotes], propsAvailability: "loaded" });
+        return Response.json({ props: [quote, receiver, receiver, alt, ...evidenceQuotes, ...capQuotes], propsAvailability: "loaded" });
       }
       return Response.json([]);
     });
     process.env.CRASH_REPORTING_DISABLED = "0";
     const result = await buildCoachParlay({
-      requestedLegs: 3, askText: "3 leg", signal: AbortSignal.timeout(10_000), reliabilityRequestId: requestId,
+      requestedLegs: 5, askText: "5 leg", signal: AbortSignal.timeout(10_000), reliabilityRequestId: requestId,
     });
     const record = await new Promise<unknown>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Coach did not submit a funnel")), 1500);
@@ -169,24 +183,25 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; marketType: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
     t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length, propSimulations, terminalRows: collected[0] })}`);
     assert.equal(record.requestId, requestId);
-    assert.equal(result.picks.length, 2);
+    assert.equal(result.picks.length, 3);
     assert.equal(propSimulations, 1);
     assert.ok(result.picks.some(pick => pick.isProp && pick.sport === "nfl"));
     assert.ok(result.picks.some(pick => !pick.isProp && pick.sport === "nba"));
     assert.equal(propsRequests, 2);
-    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 19);
+    assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 24);
     assert.deepEqual(record.delivery, {
-      returnedLegs: 2, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
+      returnedLegs: 3, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
     });
     assert.deepEqual(record.unsettledQuotes, skipSettlement ? [{ quoteId: `${requestId}:9`, stage: "board_fetch" }] : []);
     assert.equal(collected.length, 1);
-    assert.equal(collected[0]?.length, skipSettlement ? 18 : 19);
+    assert.equal(collected[0]?.length, skipSettlement ? 23 : 24);
     const dispositions = new Map(collected[0]?.map(row => [row.quoteId, row.disposition]));
     for (const [suffix, disposition] of [
       [3, "calibration_hold"], [4, "calibration_hold"], [5, "calibration_hold"], [6, "calibration_hold"],
       [2, "edge"], [7, "quote_expired"], [15, "scoring_failed"],
       [16, "opponent_history_too_short"], [17, "evidence_not_loaded"],
       [18, "opponent_model_unsupported"], [19, "opponent_evidence_warming"],
+      [10, "player_cap"], [22, "game_cap"], [23, "game_cap"], [24, "opponent_binding_failed"],
     ] as const) {
       assert.equal(dispositions.get(`${requestId}:${suffix}`), disposition);
     }

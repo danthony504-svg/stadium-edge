@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import {
   COACH_PIPELINE_VERSION,
+  evaluateCoachQualification,
   coachCandidateIsQualified,
   qualifyCoachCandidate,
   withCoachQualification,
@@ -363,4 +364,16 @@ test("a 15.01-point exact NHL quote fails the edge guard with incomplete evidenc
     },
   });
   assert.equal(qualifyCoachCandidate(pick).reason, "prop_edge_outlier");
+});
+
+test("Coach qualification reports confidence before grade when both floors fail", () => {
+  const candidate = makeProp({
+    sport: "nfl", market: "player_reception_yds", grade: "C",
+    confidencePct: 51, simHit: 0.61, odds: -110, edgePct: 8.6,
+  });
+  assert.equal(evaluateCoachQualification(candidate).reason, "confidence_floor");
+  const confident = { ...candidate, finalAiScore: { ...candidate.finalAiScore, confidencePct: 52 } };
+  assert.equal(evaluateCoachQualification(confident).reason, "grade_floor");
+  const qualified = { ...confident, finalAiScore: { ...confident.finalAiScore, grade: "C+" } };
+  assert.equal(evaluateCoachQualification(qualified).status, "qualified");
 });

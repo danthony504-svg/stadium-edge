@@ -172,7 +172,7 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(routed.rows[0].value.reconciled, true);
   assert.equal(routed.rows[0].value.remainder, 0);
   assert.deepEqual(routed.rows[0].value.delivery, {
-    returnedLegs: 2, seatedQuoteIds: ["coach-entry-retry:1", "coach-entry-retry:10"], missingDeliveredLegs: [],
+    returnedLegs: 3, seatedQuoteIds: ["coach-entry-retry:1", "coach-entry-retry:21", "coach-entry-retry:20"], missingDeliveredLegs: [],
   });
   assert.equal(routed.rows[1].value.reconciled, false);
   assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:9", stage: "board_fetch" }]);

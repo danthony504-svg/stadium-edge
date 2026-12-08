@@ -212,6 +212,18 @@ for (const sport of ["nba", "wnba", "ncaab", "nfl", "ncaaf", "mlb", "nhl", "socc
   });
 }
 
+test("delivery checks the game cap before opposite-side correlation", () => {
+  const leg = (pick: string) => ({ game: "Dallas Cowboys @ New York Giants", market: "Moneyline", pick, odds: -110 });
+  for (const [legsPerGameCap, expected] of [[1, "same_game_line_cap"], [2, "opposite_side_same_period"]] as const) {
+    const reasons: string[] = [];
+    const result = applyDeliveryGroundingGate({
+      picks: [leg("Cowboys ML"), leg("Giants ML")],
+      target: 5, legsPerGameCap, onRejected: (_pick, reason) => reasons.push(reason),
+    });
+    assert.deepEqual(result.picks.map(pick => pick.pick), ["Cowboys ML"]);
+    assert.deepEqual(reasons, [expected]);
+  }
+});
 test("final refill enforces opposite-side conflicts and preserves explicit game-line caps", () => {
   const leg = (pick: string, market = "Spread") => ({ game: "Dallas Cowboys @ New York Giants", market, pick, odds: -110 });
   const result = applyDeliveryGroundingGate({ picks: [leg("Cowboys -3.5")],

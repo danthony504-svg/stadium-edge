@@ -392,6 +392,14 @@ export async function loadScanInputs(
   };
 }
 
+function coachSeatRejectionDisposition(reason: string) {
+  if (reason === "duplicate_market_ladder") return "dedup";
+  if (reason === "same_player_exposure") return "player_cap";
+  if (reason.includes("_cap")) return "game_cap";
+  if (reason === "same_team_total_stack" || reason === "opposite_side_same_period") return "correlation";
+  return "grounding";
+}
+
 async function buildCoachParlayImpl(opts: {
   quoteLedger?: CoachQuoteLedger;
   propAudit?: CoachPropAudit;
@@ -1741,6 +1749,7 @@ async function buildCoachParlayImpl(opts: {
     return false;
   };
   picks = picks.filter(deliveryEligible);
+  const terminalPass = opts.quoteLedger?.nextPass();
   picks = revalidateCoachTerminalDeliveryPicks(picks, {
     target,
     // A replacement must obey every preceding ask/slate/sport belt too.
@@ -1757,6 +1766,9 @@ async function buildCoachParlayImpl(opts: {
     maxPropsPerGameCap: terminalSeatCaps?.maxProps,
     onRejected: (pick, reason) => {
       terminalConstraintReasons.add(reason);
+      if (pick.coachQuoteId && terminalPass !== undefined) {
+        opts.quoteLedger?.propose(pick.coachQuoteId, terminalPass, coachSeatRejectionDisposition(reason));
+      }
       opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
     },
   });
@@ -2063,10 +2075,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       } else if (reason === "same_team_total_stack" || reason === "opposite_side_same_period") {
         opts.quoteLedger?.recordGate(pick.coachQuoteId, "correlation", reason);
       }
-      proposed(pick, reason === "duplicate_market_ladder" ? "dedup"
-        : reason === "same_player_exposure" ? "player_cap"
-          : reason.includes("_cap") ? "game_cap"
-            : reason === "same_team_total_stack" || reason === "opposite_side_same_period" ? "correlation" : "grounding");
+      proposed(pick, coachSeatRejectionDisposition(reason));
       audit.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {

@@ -148,6 +148,11 @@ export function resolveCoachRequestStyle(opts: {
 /**
  * Full quality evaluation. Ignores a forged `qualified` stamp; honors terminal
  * `rejected`. Used by withCoachQualification at the attach boundary.
+ *
+ * Rejection precedence: existing rejection, score and simulation support,
+ * simulation validity, exact prop provenance, large prop edge with missing
+ * signals, confidence floor, grade floor, positive edge and EV. When both
+ * floors fail, confidence supplies the sole rejection reason.
  */
 export function evaluateCoachQualification(
   input: CoachQualifyInput,

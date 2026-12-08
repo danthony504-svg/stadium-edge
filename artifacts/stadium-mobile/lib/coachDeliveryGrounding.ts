@@ -101,6 +101,8 @@ export function applyDeliveryGroundingGate<T extends GroundablePick>(opts: {
         if (count >= 5) return `game_market_family_cap:${family}`;
       }
     }
+    // Return the first applicable ticket rejection. Ladder deduplication
+    // precedes the player cap, then the prop/game caps, then side correlation.
     // Provisional buffers can lack a market/game; absence is not a duplicate.
     if (!candidate.game || !candidate.market || !candidate.pick) return null;
     if (current.some(x => marketLadderKey(x) === marketLadderKey(candidate))) return "duplicate_market_ladder";
