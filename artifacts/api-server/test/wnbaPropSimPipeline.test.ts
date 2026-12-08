@@ -1,11 +1,39 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
 import { fetchEspnPlayerHistory } from "../src/lib/espnPlayerHistory.ts";
 import { fetchGameRoster, normalizePlayerName } from "../src/lib/espnRoster.ts";
 import { simulateProp } from "../src/lib/monteCarloBuild.ts";
 import { resolvePropAthleteIds } from "../src/lib/resolvePropAthleteIds.ts";
 import { gameValueForMarket, computeAmbiguous } from "../src/lib/propStatValue.ts";
+
+beforeEach(t => {
+  const teams = [
+    { homeAway: "home", team: { id: "9001", displayName: "Fixture Home" } },
+    { homeAway: "away", team: { id: "9002", displayName: "Fixture Away" } },
+  ];
+  const games = Array.from({ length: 8 }, (_, i) => ({
+    eventId: String(9000 + i), gameDate: `2026-06-0${i + 1}`, stats: ["30", String(14 + i)],
+  }));
+  t.mock.method(globalThis, "fetch", async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname.endsWith("/scoreboard")) {
+      return Response.json({ events: [{ competitions: [{ competitors: teams }] }] });
+    }
+    if (url.pathname.endsWith("/roster")) {
+      const id = url.pathname.includes("/9001/") ? "9011" : "9022";
+      return Response.json({ athletes: [{ id, fullName: id === "9011" ? "Fixture Guard" : "Fixture Forward" }] });
+    }
+    if (url.pathname.endsWith("/gamelog")) {
+      return Response.json({
+        labels: ["MIN", "PTS"], names: ["minutes", "points"],
+        events: Object.fromEntries(games.map(g => [g.eventId, { gameDate: g.gameDate, atVs: "vs" }])),
+        seasonTypes: [{ categories: [{ events: games }] }],
+      });
+    }
+    assert.fail(`Unexpected WNBA fixture fetch: ${url.hostname}${url.pathname}`);
+  });
+});
 
 test("WNBA prop sim pipeline: ESPN history → Monte Carlo hit probability", async () => {
   const sb = await fetch("https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard");
