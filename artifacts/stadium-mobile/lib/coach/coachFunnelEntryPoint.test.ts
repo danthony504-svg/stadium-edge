@@ -59,6 +59,17 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
       homeTeamId: "7", awayTeamId: "26" };
     const conflict = { ...nba, id: "990105", homeTeam: "Miami Heat", awayTeam: "Indiana Pacers",
       homeTeamId: "14", awayTeamId: "11" };
+    const wideRungs = Number(process.env.COACH_FIXTURE_WIDE_RUNGS ?? 0);
+    const sizingGames = new Map(wideRungs ? [
+      ["nhl", { ...nba, id: "990106", sport: "nhl", homeTeam: "New York Rangers", awayTeam: "New Jersey Devils",
+        homeTeamId: "13", awayTeamId: "11" }],
+      ["ncaab", { ...nba, id: "990107", sport: "ncaab", homeTeam: "Duke Blue Devils", awayTeam: "North Carolina Tar Heels",
+        homeTeamId: "150", awayTeamId: "153" }],
+      ["wnba", { ...nba, id: "990108", sport: "wnba", homeTeam: "Indiana Fever", awayTeam: "Chicago Sky",
+        homeTeamId: "5", awayTeamId: "19" }],
+      ["mlb", { ...nba, id: "990109", sport: "mlb", homeTeam: "New York Yankees", awayTeam: "Boston Red Sox",
+        homeTeamId: "10", awayTeamId: "2" }],
+    ] as const : []);
     const quote = { player: "Runner", market: "player_rush_yds", line: 45.5, overPrice: -110,
       overBook: "Fixture Book", athleteId: "runner", playerTeamId: "99" };
     const receiver = {
@@ -101,6 +112,26 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
         return Response.json({ accepted: true }, { status: 202 });
       }
       const sport = url.searchParams.get("sport");
+      const sizingGame = sport ? sizingGames.get(sport) : undefined;
+      if (sizingGame && url.pathname.endsWith("/sports/games")) return Response.json([sizingGame]);
+      if (sizingGame && url.pathname.endsWith("/sports/odds")) {
+        const total = ["nhl", "mlb"].includes(sizingGame.sport) ? 5.5 : 160.5;
+        const spread = ["nhl", "mlb"].includes(sizingGame.sport) ? 1.5 : 4.5;
+        const spreadOutcomes = (point: number) => [
+          { name: sizingGame.homeTeam, point: -point, price: -110 },
+          { name: sizingGame.awayTeam, point, price: -110 },
+        ];
+        const totalOutcomes = (point: number) => ["Over", "Under"].map(name => ({ name, point, price: -110 }));
+        return Response.json([{
+          ...sizingGame, id: `odds-${sizingGame.id}`, commenceTime: sizingGame.startsAt,
+          markets: [
+            { key: "spreads", outcomes: spreadOutcomes(spread) },
+            { key: "totals", outcomes: totalOutcomes(total) },
+            { key: "alternate_spreads", outcomes: Array.from({ length: wideRungs }, (_, rung) => spreadOutcomes(spread + rung + 1)).flat() },
+            { key: "alternate_totals", outcomes: Array.from({ length: wideRungs }, (_, rung) => totalOutcomes(total + rung + 1)).flat() },
+          ],
+        }]);
+      }
       if (url.pathname.endsWith("/sports/games")) return Response.json(sport === "nfl" ? [game, unbound] : sport === "nba" ? [nba, stale, lowGrade, conflict] : []);
       if (url.pathname.endsWith("/sports/odds")) return Response.json(url.searchParams.get("sport") === "nfl" ? [
         { ...game, id: "odds-fixture", commenceTime: game.startsAt, markets: [] },
@@ -195,7 +226,7 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     const record = await new Promise<unknown>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Coach did not submit a funnel")), 1500);
       void submitted.then(value => { clearTimeout(timeout); resolve(value); });
-    }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; marketType: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
+    }) as { requestId: string; cohorts: { quoteSidesReceivedByCoach: number; marketType: string; sport: string }[]; delivery: { returnedLegs: number; seatedQuoteIds: string[]; missingDeliveredLegs: number[] }; unsettledQuotes: unknown[] };
     t.diagnostic(`coach_entry ${JSON.stringify({ record, propsRequests, legs: result.picks.length, propSimulations, terminalRows: collected[0] })}`);
     assert.equal(record.requestId, requestId);
     assert.equal(result.picks.length, 3);
@@ -203,6 +234,20 @@ test(`Coach submits a mixed ticket after retry${skipSettlement ? " with a missin
     assert.ok(result.picks.some(pick => pick.isProp && pick.sport === "nfl"));
     assert.ok(result.picks.some(pick => !pick.isProp && pick.sport === "nba"));
     assert.equal(propsRequests, 2);
+    if (wideRungs) {
+      const received = record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0);
+      assert.equal(received, 27 + sizingGames.size * (4 + 4 * wideRungs));
+      assert.equal(record.cohorts.length, 25);
+      assert.equal(new Set(record.cohorts.map(row => row.sport)).size, 6);
+      assert.deepEqual(record.unsettledQuotes, []);
+      assert.equal(collected[0]?.length, received);
+      const seated = new Set(collected[0]?.filter(row => row.disposition === "seated").map(row => row.quoteId));
+      assert.deepEqual(record.delivery, {
+        returnedLegs: 3, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],
+      });
+      assert.ok(record.delivery.seatedQuoteIds.every(quoteId => seated.has(quoteId)));
+      return;
+    }
     assert.equal(record.cohorts.reduce((sum, row) => sum + row.quoteSidesReceivedByCoach, 0), 27);
     assert.deepEqual(record.delivery, {
       returnedLegs: 3, seatedQuoteIds: result.picks.map(pick => pick.coachQuoteId), missingDeliveredLegs: [],

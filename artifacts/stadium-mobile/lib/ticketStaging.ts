@@ -214,6 +214,9 @@ export function boardLegPoolRole(
       },
     );
   if (qualification.status !== "qualified") return reject(`quality_${qualification.reason}`);
+  // Recommendation eligibility follows the quality checks and precedes
+  // seating. An otherwise qualified game line can stop here as
+  // recommendation_gate, before any ticket caps or correlation checks.
   if (isMainBoardPick(pick)) {
     if (pickIsAiRecommended(pick, score ?? undefined)) return "main";
     if (pick.isProp && propSimEdgeStagingQualifies(pick, score ?? undefined)) return "main";

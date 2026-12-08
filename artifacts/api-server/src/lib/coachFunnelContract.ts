@@ -13,6 +13,8 @@ export const coachFunnelCounters = [
   "qualified", "finalLegs", "ladderRungs", "rungsSharingDraw", "simulationDraws",
 ] as const;
 
+// recommendation_gate identifies a game line rejected after qualification
+// but before seating, caps, and correlation. It is separate from grade_floor.
 export const coachFunnelExclusionReasons = [
   "dedup", "quote_expired", "quote_timestamp_unverified", "correlation",
   "player_cap", "game_cap", "edge", "calibration_hold", "grade_floor", "recommendation_gate", "grading_signals", "binding",
