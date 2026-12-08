@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isBinaryNullLineMarket } from "./binaryPropMarket.ts";
+import { createCoachQuoteLedger } from "./coach/quoteLedger.ts";
 import { normalizePropsOnlyPick } from "./coachFootballPropsOnlyGrade.ts";
 import { fetchFullBoardPropPool } from "./api.ts";
 import { isFootballPropsOnlyCandidate } from "./coachFootballPropsOnly.ts";
@@ -32,4 +33,28 @@ test("full-board conversion keeps a posted binary No price instead of dropping i
     const pool = await fetchFullBoardPropPool([{ id: "event", sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders" }] as never, games as never, []);
     assert.deepEqual(pool.map(p => [p.player, p.side, p.line, p.odds]), [["Scorer", "Over", null, 140], ["Scorer", "Under", null, -170]]);
   } finally { globalThis.fetch = oldFetch; }
+});
+
+test("Coach board fetch retries reuse quote IDs before filtering team, line and duplicate sides", async t => {
+  const game = { id: "retry-event", sport: "nfl", homeTeam: "San Francisco 49ers", awayTeam: "Washington Commanders" };
+  const espn = { ...game, homeTeamId: "25", awayTeamId: "28" };
+  const line = { player: "Runner", market: "player_rush_yds", line: 45.5, overPrice: -110, overBook: "Book A", athleteId: "runner", playerTeamId: "28" };
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({
+    props: [
+      line,
+      line,
+      { ...line, player: "Wrong team", athleteId: "other", playerTeamId: "99" },
+      { ...line, line: null, overPrice: null, underPrice: -110 },
+    ],
+  }), { headers: { "content-type": "application/json" } }));
+  const ledger = createCoachQuoteLedger("board-retry");
+  const load = () => fetchFullBoardPropPool([game] as never, [espn] as never, [],
+    undefined, undefined, undefined, "board-retry", undefined, ledger);
+  const first = await load();
+  const retry = await load();
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(first.length, 1);
+  assert.ok(first[0]?.coachQuoteId);
+  assert.deepEqual(retry.map(row => row.coachQuoteId), first.map(row => row.coachQuoteId));
+  assert.equal(ledger.size, 4);
 });

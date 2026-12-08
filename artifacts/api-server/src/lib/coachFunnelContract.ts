@@ -6,7 +6,7 @@
  * do not enter the reconciliation equation.
  */
 export const coachFunnelCounters = [
-  "rawLinesLoaded", "linesScreened", "distinctPlayerMarketSideGroups",
+  "quoteSidesReceivedByCoach", "linesScreened", "distinctPlayerMarketSideGroups",
   "registrySupported", "sufficientHistory", "simulated", "passEdge",
   "passGradingSignals", "removedByDedup", "removedByQuoteAge",
   "removedByCorrelation", "removedByPlayerCap", "removedByGameCap",
@@ -47,7 +47,7 @@ function parseCohortShape(input: unknown): CoachFunnelCohort | null {
   const countEntries = coachFunnelCounters.map(key => [key, row[key]] as const);
   if (countEntries.some(([, count]) => !isCount(count))) return null;
   const counts = Object.fromEntries(countEntries) as Counts;
-  if (counts.linesScreened > counts.rawLinesLoaded
+  if (counts.linesScreened > counts.quoteSidesReceivedByCoach
       || counts.rungsSharingDraw > counts.ladderRungs) return null;
   return { ...counts, unit, sport, marketType, lineKind, simulatedExclusions: Object.fromEntries(reasonEntries) as Reasons };
 }

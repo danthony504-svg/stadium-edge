@@ -23,7 +23,7 @@ test("Postgres persists once per request and counts unreconciled writes on their
       cohorts: [{
         ...Object.fromEntries(coachFunnelCounters.map(counter => [counter, 0])),
         unit: "quote_line", sport: "nba", marketType: "player_points", lineKind: "main",
-        rawLinesLoaded: 2, linesScreened: 2, simulated, qualified: 1, finalLegs: 1,
+        quoteSidesReceivedByCoach: 2, linesScreened: 2, simulated, qualified: 1, finalLegs: 1,
         simulatedExclusions: { edge: 1 },
       }],
     });

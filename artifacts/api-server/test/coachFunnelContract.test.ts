@@ -6,7 +6,7 @@ function fixture() {
   return {
     ...Object.fromEntries(coachFunnelCounters.map(key => [key, 0])),
     unit: "quote_line", sport: "nba", marketType: "player_points", lineKind: "alternate",
-    rawLinesLoaded: 40, linesScreened: 35,
+    quoteSidesReceivedByCoach: 40, linesScreened: 35,
     simulated: 21, qualified: 3, finalLegs: 3,
     simulatedExclusions: { quote_expired: 4, dedup: 4, grading_signals: 10 },
   };
