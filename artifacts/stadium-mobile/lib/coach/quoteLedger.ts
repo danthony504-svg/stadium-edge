@@ -6,7 +6,7 @@ export type CoachQuoteEvidenceFailure =
   | "evidence_not_loaded";
 
 export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
-  | "excluded_team" | "request_team_scope" | "request_market_type" | "duplicate_market_ladder"
+  | "out_of_scope_sport" | "excluded_team" | "request_team_scope" | "request_market_type" | "duplicate_market_ladder"
   | "screening" | "duplicate_quote" | "dedup" | "quote_expired" | "quote_timestamp_unverified"
   | "edge" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
   | "binding" | "grounding" | "confidence" | "exposure" | "scoring_failed" | "deadline";
@@ -131,6 +131,11 @@ export function createCoachQuoteLedger(requestId: string) {
         quote.terminal ? [] : [{ quoteId: quote.quoteId, stage: quote.stage }],
       );
     },
+    terminalRows() {
+      return [...quotes.values()].flatMap(({ quoteId, line, terminal }) =>
+        terminal ? [{ quoteId, ...line, ...terminal }] : [],
+      );
+    },
     snapshotFunnel() {
       const cohorts = new Map<string, ReturnType<typeof newFunnelCohort>>();
       const identities = new Map<string, { groups: Set<string>; draws: Set<string> }>();
@@ -198,4 +203,18 @@ function newFunnelCohort(line: QuoteLine) {
     removedByGameCap: 0, qualified: 0, finalLegs: 0, ladderRungs: 0, rungsSharingDraw: 0,
     simulationDraws: 0, simulatedExclusions: {} as Record<string, number>,
   };
+}
+
+export function finalizeCoachQuoteFunnel(
+  ledger: CoachQuoteLedger,
+  picks: readonly { coachQuoteId?: string }[],
+) {
+  const pass = ledger.nextPass();
+  for (const pick of picks) {
+    if (!pick.coachQuoteId) continue;
+    ledger.recordGate(pick.coachQuoteId, "final", "seated");
+    ledger.propose(pick.coachQuoteId, pass, "seated");
+  }
+  ledger.settleProposals();
+  return ledger.snapshotFunnel();
 }

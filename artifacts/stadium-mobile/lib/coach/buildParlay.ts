@@ -1,4 +1,4 @@
-import { createCoachQuoteLedger, type CoachQuoteLedger } from "./quoteLedger.ts";
+import { createCoachQuoteLedger, finalizeCoachQuoteFunnel, type CoachQuoteLedger } from "./quoteLedger.ts";
 import { bindCoachOddsEvent } from "../coachTeamIdResolve.ts";
 import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
 import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
@@ -1882,13 +1882,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const reportCandidateTerminal = (picks: readonly ParsedPick[]) => {
     if (funnelSubmitted) return;
     funnelSubmitted = true;
-    for (const pick of picks) {
-      if (!pick.coachQuoteId) continue;
-      quoteLedger.recordGate(pick.coachQuoteId, "final", "seated");
-      quoteLedger.propose(pick.coachQuoteId, quoteLedger.nextPass(), "seated");
-    }
-    quoteLedger.settleProposals();
-    reportCoachFunnel(quoteLedger.snapshotFunnel());
+    reportCoachFunnel(finalizeCoachQuoteFunnel(quoteLedger, picks));
   };
   const terminalTarget = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
   const terminalConstraint = parseCoachAskMarketConstraint(opts.askText);

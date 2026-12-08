@@ -1,4 +1,4 @@
-import { createCoachQuoteLedger } from "./coach/quoteLedger.ts";
+import { createCoachQuoteLedger, finalizeCoachQuoteFunnel } from "./coach/quoteLedger.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { distinctPropSimSeeds, postedPropCoverageForBatch, rankPropDrawRepresentatives, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
@@ -131,17 +131,25 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     };
     const beforeScan = calls;
     scanningFullBoard = true;
-    const scan = await buildTopLegsFromFullBoardScan({
-      target: 5, oddsGames: [], propPool: [...pool, { ...pool[0]!, sport: "nba" }].map(row => ({ ...row,
+    const register = quoteLedger.beginIngestion();
+    const scanPool = [...pool, { ...pool[0]!, sport: "nba" }].map(row => ({ ...row,
+        coachQuoteId: register(JSON.stringify([row.sport, row.athleteId, row.line, row.side]), {
+          sport: row.sport!, marketType: row.marketKey!, lineKind: row.alt ? "alternate" : "main",
+        }),
         startsAt: new Date(Date.now() + 3_600_000).toISOString(),
         sportsbook: "Fixture Book",
-      })), excludedSports: new Set(["nba"]), realOdds: [], gameMeta: [],
+    }));
+    const runScan = () => buildTopLegsFromFullBoardScan({
+      target: 5, oddsGames: [], propPool: scanPool, excludedSports: new Set(["nba"]), realOdds: [], gameMeta: [],
       teamIdMap: new Map([[game, { sport: "nfl", homeTeam: "San Francisco 49ers",
         awayTeam: "Washington Commanders", homeTeamId: "25", awayTeamId: "28" }]]),
       playerHistory: playerHistory as never, espnGames, oppRushDefense,
       quoteLedger, propAudit: audit, propsOnly: true, skipPropPoolExpand: true, exhaustPropBoard: true,
       signal: AbortSignal.timeout(5000),
     });
+    const first = await runScan();
+    const scan = await runScan();
+    assert.deepEqual(scan.picks.map(pick => pick.coachQuoteId), first.picks.map(pick => pick.coachQuoteId));
     assert.ok(calls > beforeScan, "full scanner dispatched mocked simulation");
     assert.ok([...completed.values()].some(lines => lines.has(20.5) && lines.has(80.5)),
       "full scanner reports both covered quote rungs");
@@ -161,7 +169,17 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     const totals: Record<string, number> = {};
     for (const { disposition } of dispositions) totals[disposition] = (totals[disposition] ?? 0) + 1;
     assert.equal([...simulatedIds].filter(id => quoteLedger.proposedDisposition(id) === "duplicate_market_ladder").length, 24);
-    const counts = quoteLedger.snapshotFunnel().cohorts.find(cohort => cohort.sport === "nfl");
+    const record = finalizeCoachQuoteFunnel(quoteLedger, scan.picks);
+    const terminalRows = quoteLedger.terminalRows();
+    assert.deepEqual(record.unsettledQuotes, []);
+    assert.equal(terminalRows.length, pool.length + 1);
+    assert.equal(terminalRows.at(-1)?.disposition, "out_of_scope_sport");
+    for (const cohort of record.cohorts) {
+      assert.equal(cohort.simulated, cohort.qualified + Object.values(cohort.simulatedExclusions)
+        .reduce((total, count) => total + count, 0));
+    }
+    t.diagnostic(`persistable_funnel ${JSON.stringify({ record, terminalRows })}`);
+    const counts = record.cohorts.find(cohort => cohort.sport === "nfl");
     assert.equal(counts?.simulationDraws, 12);
     assert.equal(counts?.distinctPlayerMarketSideGroups, 24);
     t.diagnostic(`funnel_fixture ${JSON.stringify({ dispositions, totals })}`);

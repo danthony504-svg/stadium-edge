@@ -555,6 +555,7 @@ function appendPropScoredLegs(
       opts.propAudit?.observe(p, "simulation", "simulation_completed");
       if (!propHasSimGrade(p, result.hitProbability)) {
         opts.quoteLedger?.recordGate(p.coachQuoteId, "scoring", "scoring_failed");
+      if (p.coachQuoteId && opts.quoteLedger) opts.quoteLedger.propose(p.coachQuoteId, opts.quoteLedger.nextPass(), "scoring_failed");
         opts.propAudit?.observe(p, "grading", "scoring_failed");
         return false;
       }
@@ -660,6 +661,7 @@ function appendPropScoredLegs(
     let leg = scoredFromPropPick(pick, simHit, opts.perfByFamily, opts.calibration);
     if (!leg) {
       opts.quoteLedger?.recordGate(pick.coachQuoteId, "scoring", "scoring_failed");
+      if (pick.coachQuoteId && opts.quoteLedger) opts.quoteLedger.propose(pick.coachQuoteId, opts.quoteLedger.nextPass(), "scoring_failed");
       opts.propAudit?.observe(pick, "grading", "scoring_failed");
       continue;
     }
@@ -1127,9 +1129,9 @@ export async function simPropPoolUntilQualified(
 
 function recordScanRemovals(
   ledger: CoachQuoteLedger | undefined,
-  before: readonly BoardScoredLeg[],
-  after: readonly BoardScoredLeg[],
-  reason: "excluded_team" | "request_team_scope" | "duplicate_market_ladder" | "request_market_type",
+  before: readonly { pick: { coachQuoteId?: string } }[],
+  after: readonly { pick: { coachQuoteId?: string } }[],
+  reason: "excluded_team" | "request_team_scope" | "duplicate_market_ladder" | "request_market_type" | "out_of_scope_sport",
 ) {
   if (!ledger || before === after) return;
   const survives = new Set(after.map(leg => leg.pick.coachQuoteId));
@@ -1463,7 +1465,12 @@ export function buildScanResult(
       const role = boardLegPoolRole(leg.pick, leg.pick.finalAiScore, {
         onRejected: reason => opts.propAudit?.observe(leg.pick, "grading", reason),
       });
-      if (role != null) opts.propAudit?.observe(leg.pick, "grading", "graded");
+      if (role != null) {
+        opts.propAudit?.observe(leg.pick, "grading", "graded");
+        if (leg.pick.coachQuoteId && opts.quoteLedger) {
+          opts.quoteLedger.propose(leg.pick.coachQuoteId, opts.quoteLedger.nextPass(), "qualified_not_seated");
+        }
+      }
       return role != null;
     })
     .map((leg) => leg.pick);
@@ -1575,6 +1582,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   const poolAfterSports = opts.excludedSports?.size
     ? filterForExcludedSports(ingested, opts.excludedSports)
     : ingested;
+  recordScanRemovals(ledger, ingested.map(pick => ({ pick })), poolAfterSports.map(pick => ({ pick })), "out_of_scope_sport");
   const poolBase = filterBettablePropPool(
     filterPicksExcludingTeams(poolAfterSports, excludedTeams),
   );

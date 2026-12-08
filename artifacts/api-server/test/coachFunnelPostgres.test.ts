@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -98,4 +100,25 @@ test("Postgres persists once per request and counts unreconciled writes on their
   const daily = await pool.query("SELECT value FROM public.app_kv WHERE key = $1",
     ["ops:odds-daily:2026-12-08:unreconciledCoachFunnels"]);
   assert.equal(daily.rows[0].value, 2);
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--import", "./test/register-hooks.mjs", "--test", "lib/coachPropSimCoverage.test.ts",
+  ], {
+    cwd: new URL("../../stadium-mobile/", import.meta.url),
+    env: { ...process.env, EXPO_PUBLIC_DOMAIN: "fixture.invalid" },
+  });
+  const marker = "persistable_funnel ";
+  const line = stdout.split("\n").find(row => row.includes(marker));
+  assert.ok(line, "the scanner fixture must emit a finalized record");
+  const { record, terminalRows } = JSON.parse(line.slice(line.indexOf(marker) + marker.length));
+  const scannerRecord = parseCoachFunnelRecord(record);
+  assert.ok(scannerRecord);
+  assert.equal(scannerRecord.reconciled, true);
+  assert.equal(scannerRecord.remainder, 0);
+  assert.equal(terminalRows.length, 49);
+  assert.equal(await persistCoachFunnel(scannerRecord, after), "accepted");
+  const storedScan = await pool.query("SELECT value FROM public.app_kv WHERE key = $1",
+    [`ops:coach-funnel:${scannerRecord.requestId}`]);
+  assert.equal(storedScan.rows[0].value.reconciled, true);
+  assert.equal(storedScan.rows[0].value.remainder, 0);
+  t.diagnostic(`persisted_scanner_dispositions ${JSON.stringify(terminalRows)}`);
 });
