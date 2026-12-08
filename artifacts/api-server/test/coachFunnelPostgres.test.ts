@@ -142,6 +142,9 @@ test("Postgres persists once per request and counts unreconciled writes on their
     if (previousIntake === undefined) delete process.env.COACH_FUNNEL_WRITES_ENABLED;
     else process.env.COACH_FUNNEL_WRITES_ENABLED = previousIntake;
   });
+  const beforeHttp = new Map((await pool.query(
+    "SELECT key, value FROM public.app_kv WHERE key LIKE 'ops:odds-daily:%:unreconciledCoachFunnels'",
+  )).rows.map(row => [row.key, row.value]));
   await promisify(execFile)(process.execPath, [
     "--import", "./test/register-hooks.mjs", "--test", "--test-reporter=spec", "lib/coach/coachFunnelEntryPoint.test.ts",
   ], {
@@ -157,8 +160,7 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(routed.rows[0].value.remainder, 0);
   assert.equal(routed.rows[1].value.reconciled, false);
   assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:1", stage: "board_fetch" }]);
-  assert.equal((await pool.query(
-    "SELECT value FROM public.app_kv WHERE key = $1",
-    [`ops:odds-daily:${routed.rows[1].value.receivedAt.slice(0, 10)}:unreconciledCoachFunnels`],
-  )).rows[0].value, 1);
+  const dailyKey = `ops:odds-daily:${routed.rows[1].value.receivedAt.slice(0, 10)}:unreconciledCoachFunnels`;
+  const currentCounter = await pool.query("SELECT value FROM public.app_kv WHERE key = $1", [dailyKey]);
+  assert.equal(currentCounter.rows[0].value, (beforeHttp.get(dailyKey) ?? 0) + 1);
 });
