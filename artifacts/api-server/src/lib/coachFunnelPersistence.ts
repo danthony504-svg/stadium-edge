@@ -40,7 +40,7 @@ export async function pruneCoachFunnels(
        SELECT key, value->>'receivedAt' AS received_at,
               row_number() OVER (ORDER BY value->>'receivedAt' DESC, key DESC) AS position
        FROM public.app_kv
-       WHERE key >= 'ops:coach-funnel:' AND key < 'ops:coach-funnel;'
+       WHERE starts_with(key, 'ops:coach-funnel:')
      )
      DELETE FROM public.app_kv AS stored USING ranked
      WHERE stored.key = ranked.key AND (ranked.received_at < $1 OR ranked.position > $2)`,
