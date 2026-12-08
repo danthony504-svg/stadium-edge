@@ -551,6 +551,7 @@ function appendPropScoredLegs(
     const result = key ? propHits.get(key) : undefined;
     if (result?.hitProbability != null && Number.isFinite(result.hitProbability)) {
       opts.quoteLedger?.recordGate(p.coachQuoteId, "simulation", "completed");
+      opts.quoteLedger?.recordDraw(p.coachQuoteId, propDistributionIdentity(p));
       opts.propAudit?.observe(p, "simulation", "simulation_completed");
       if (!propHasSimGrade(p, result.hitProbability)) {
         opts.quoteLedger?.recordGate(p.coachQuoteId, "scoring", "scoring_failed");
@@ -878,6 +879,10 @@ export async function simPropPoolUntilQualified(
   });
 
   opts.onPropScanProgress?.({ phase: "screening props", screened: 0, simulated: 0 });
+  for (const row of pool) {
+    if (!row.athleteId || !row.eventId || !row.marketKey) continue;
+    opts.quoteLedger?.recordGroup(row.coachQuoteId, JSON.stringify([row.eventId, row.athleteId, row.marketKey, row.side]));
+  }
   const quoteCandidates = bestPostedPropQuoteCandidates(pool);
   for (const quote of quoteCandidates.duplicateQuotes) {
     opts.quoteLedger?.recordGate(quote.coachQuoteId, "dedup", "duplicate_quote");
@@ -1120,9 +1125,26 @@ export async function simPropPoolUntilQualified(
 }
 
 
+function recordScanRemovals(
+  ledger: CoachQuoteLedger | undefined,
+  before: readonly BoardScoredLeg[],
+  after: readonly BoardScoredLeg[],
+  reason: "excluded_team" | "request_team_scope" | "duplicate_market_ladder" | "request_market_type",
+) {
+  if (!ledger || before === after) return;
+  const survives = new Set(after.map(leg => leg.pick.coachQuoteId));
+  const pass = ledger.nextPass();
+  for (const { pick } of before) {
+    if (!pick.coachQuoteId || survives.has(pick.coachQuoteId)) continue;
+    ledger.recordGate(pick.coachQuoteId, reason === "duplicate_market_ladder" ? "dedup" : "screening", reason);
+    ledger.propose(pick.coachQuoteId, pass, reason);
+  }
+}
+
 export function buildScanResult(
   scored: BoardScoredLeg[],
   opts: {
+    quoteLedger?: CoachQuoteLedger;
     propAudit?: CoachPropAudit;
     target: number;
     evalLinesByGame: Map<string, RealOddsEntry[]>;
@@ -1432,19 +1454,10 @@ export function buildScanResult(
     hrRankDiagnostics = hrSelectionDiagnostics(scored, picks, componentsByFp);
   }
 
-  if (opts.propAudit) {
-    const fingerprints = (legs: BoardScoredLeg[]) => new Set(legs.map(leg => pickLegFingerprint(leg.pick)));
-    const excludedSafeKeys = fingerprints(exclusionSafe), scopeSafeKeys = fingerprints(scopeSafe);
-    const ladderKeys = fingerprints(ladderCollapsed), stageKeys = fingerprints(stagePool);
-    for (const leg of scored) {
-      const key = pickLegFingerprint(leg.pick);
-      const reason = !excludedSafeKeys.has(key) ? "excluded_team"
-        : !scopeSafeKeys.has(key) ? "request_team_scope"
-        : !ladderKeys.has(key) ? "duplicate_market_ladder"
-        : !stageKeys.has(key) ? "request_market_type" : null;
-      if (reason) opts.propAudit.observe(leg.pick, "scope_excluded", reason);
-    }
-  }
+  recordScanRemovals(opts.quoteLedger, scored, exclusionSafe, "excluded_team");
+  recordScanRemovals(opts.quoteLedger, exclusionSafe, scopeSafe, "request_team_scope");
+  recordScanRemovals(opts.quoteLedger, scopeSafe, ladderCollapsed, "duplicate_market_ladder");
+  recordScanRemovals(opts.quoteLedger, ladderCollapsed, stagePool, "request_market_type");
   const qualifiedCandidates = stagePool
     .filter((leg) => {
       const role = boardLegPoolRole(leg.pick, leg.pick.finalAiScore, {
@@ -1709,6 +1722,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     manifestRecorder.recomputeQualificationFromScored(legs);
     const endOptimizer = opts.workPhases?.begin("optimizerMs");
     const partial = buildScanResult(legs, {
+      quoteLedger: opts.quoteLedger,
       propAudit: opts.propAudit,
       target: opts.target,
       evalLinesByGame,
@@ -2131,7 +2145,9 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
     ...(gameSimMs != null ? { gameSimMs } : {}),
   };
   const endOptimizer = opts.workPhases?.begin("optimizerMs");
+  recordScanRemovals(opts.quoteLedger, scored, collapsed, "duplicate_market_ladder");
   const result = buildScanResult(collapsed, {
+    quoteLedger: opts.quoteLedger,
     propAudit: opts.propAudit,
     target: opts.target,
     evalLinesByGame,

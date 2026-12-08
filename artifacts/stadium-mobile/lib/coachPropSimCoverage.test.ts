@@ -103,6 +103,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     const screenedQuotes = new Set<string>();
     const simulatedQuotes = new Set<string>();
     const simulatedIds = new Set<string>();
+    const idsByQuote = new Map<string, string>();
     const quoteLedger = createCoachQuoteLedger("shared-draw-full-scan");
     const failedScoring = new Set<string>();
     const observedExclusions = new Map<string, string>();
@@ -116,6 +117,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
         simulatedQuotes.add(key);
         assert.ok(p.coachQuoteId);
         simulatedIds.add(p.coachQuoteId);
+        idsByQuote.set(key, p.coachQuoteId);
         const lines = completed.get(p.athleteId) ?? new Set<number>();
         lines.add(p.propLine);
         completed.set(p.athleteId, lines);
@@ -153,11 +155,15 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
       const key = quoteKey(row.athleteId, row.line, row.side);
       const disposition = seated.has(key) ? "seated"
         : qualified.has(key) ? "qualified_not_seated"
-        : observedExclusions.get(key) ?? "unaccounted";
+        : quoteLedger.proposedDisposition(idsByQuote.get(key) ?? "") ?? observedExclusions.get(key) ?? "unaccounted";
       return { quote: key, disposition };
     });
     const totals: Record<string, number> = {};
     for (const { disposition } of dispositions) totals[disposition] = (totals[disposition] ?? 0) + 1;
+    assert.equal([...simulatedIds].filter(id => quoteLedger.proposedDisposition(id) === "duplicate_market_ladder").length, 24);
+    const counts = quoteLedger.snapshotFunnel().cohorts.find(cohort => cohort.sport === "nfl");
+    assert.equal(counts?.simulationDraws, 12);
+    assert.equal(counts?.distinctPlayerMarketSideGroups, 24);
     t.diagnostic(`funnel_fixture ${JSON.stringify({ dispositions, totals })}`);
     assert.equal(totals.unaccounted ?? 0, 0, "every fixture quote has an observed outcome");
     assert.equal(Object.values(totals).reduce((sum, count) => sum + count, 0), pool.length);

@@ -1878,7 +1878,6 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   opts.quoteLedger = createCoachQuoteLedger(opts.reliabilityRequestId!);
   const quoteLedger = opts.quoteLedger;
   const audit = createCoachPropAudit(opts.reliabilityRequestId!);
-  let deliveryPass = 0;
   let funnelSubmitted = false;
   const reportCandidateTerminal = (picks: readonly ParsedPick[]) => {
     if (funnelSubmitted) return;
@@ -1886,7 +1885,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     for (const pick of picks) {
       if (!pick.coachQuoteId) continue;
       quoteLedger.recordGate(pick.coachQuoteId, "final", "seated");
-      quoteLedger.propose(pick.coachQuoteId, ++deliveryPass, "seated");
+      quoteLedger.propose(pick.coachQuoteId, quoteLedger.nextPass(), "seated");
     }
     quoteLedger.settleProposals();
     reportCoachFunnel(quoteLedger.snapshotFunnel());
@@ -2039,7 +2038,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       simAltLines: pick.simAltLines?.filter(freshRung) };
   }
   const safePicks = (picks: ParsedPick[]) => {
-    const pass = ++deliveryPass;
+    const pass = quoteLedger.nextPass();
     const proposed = (pick: ParsedPick, disposition: Parameters<typeof quoteLedger.propose>[2]) => {
       if (pick.coachQuoteId) quoteLedger.propose(pick.coachQuoteId, pass, disposition);
     };

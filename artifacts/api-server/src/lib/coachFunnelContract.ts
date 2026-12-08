@@ -18,6 +18,7 @@ export const coachFunnelExclusionReasons = [
   "player_cap", "game_cap", "edge", "grading_signals", "binding",
   "grounding", "confidence", "exposure", "unsupported_market",
   "insufficient_history", "evidence_not_loaded", "scoring_failed", "deadline",
+  "excluded_team", "request_team_scope", "request_market_type", "duplicate_market_ladder",
   "screening", "duplicate_quote", "wrong_team", "threshold_unavailable",
   "opponent_model_unsupported", "opponent_history_too_short", "opponent_binding_failed", "opponent_evidence_warming",
 ] as const;

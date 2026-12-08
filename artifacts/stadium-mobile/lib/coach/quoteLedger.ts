@@ -6,6 +6,7 @@ export type CoachQuoteEvidenceFailure =
   | "evidence_not_loaded";
 
 export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
+  | "excluded_team" | "request_team_scope" | "request_market_type" | "duplicate_market_ladder"
   | "screening" | "duplicate_quote" | "dedup" | "quote_expired" | "quote_timestamp_unverified"
   | "edge" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
   | "binding" | "grounding" | "confidence" | "exposure" | "scoring_failed" | "deadline";
@@ -29,6 +30,8 @@ type QuoteState = {
   latestPass: number;
   stage: string;
   gates: Map<CoachQuoteGate, string>;
+  groupId?: string;
+  drawId?: string;
   proposed?: { pass: number; disposition: Disposition };
   terminal?: { pass: number; disposition: Disposition };
 };
@@ -36,6 +39,7 @@ type QuoteState = {
 export function createCoachQuoteLedger(requestId: string) {
   const quotes = new Map<string, QuoteState>();
   let closed = false;
+  let pass = 0;
   function pending(quoteId: string): QuoteState {
     if (closed) throw new Error("Coach quote ledger is closed");
     const quote = quotes.get(quoteId);
@@ -52,6 +56,13 @@ export function createCoachQuoteLedger(requestId: string) {
   }
   return {
     get size() { return quotes.size; },
+    nextPass() { return ++pass; },
+    recordGroup(quoteId: string | undefined, groupId: string) {
+      if (quoteId && !closed) pending(quoteId).groupId = groupId;
+    },
+    recordDraw(quoteId: string | undefined, drawId: string | null) {
+      if (quoteId && drawId && !closed) pending(quoteId).drawId = drawId;
+    },
     ingest,
     beginIngestion() {
       const occurrences = new Map<string, number>();
@@ -81,6 +92,9 @@ export function createCoachQuoteLedger(requestId: string) {
       const quote = pending(quoteId);
       quote.stage = gate;
       quote.gates.set(gate, outcome);
+    },
+    proposedDisposition(quoteId: string) {
+      return quotes.get(quoteId)?.proposed?.disposition;
     },
     gateOutcome(quoteId: string, gate: CoachQuoteGate) {
       return quotes.get(quoteId)?.gates.get(gate);
@@ -119,11 +133,18 @@ export function createCoachQuoteLedger(requestId: string) {
     },
     snapshotFunnel() {
       const cohorts = new Map<string, ReturnType<typeof newFunnelCohort>>();
+      const identities = new Map<string, { groups: Set<string>; draws: Set<string> }>();
       const unsettledQuotes: Array<{ quoteId: string; stage: string }> = [];
       for (const quote of quotes.values()) {
         const key = JSON.stringify(quote.line);
         let cohort = cohorts.get(key);
         if (!cohort) cohorts.set(key, cohort = newFunnelCohort(quote.line));
+        let identity = identities.get(key);
+        if (!identity) identities.set(key, identity = { groups: new Set(), draws: new Set() });
+        if (quote.groupId) identity.groups.add(quote.groupId);
+        if (quote.drawId) identity.draws.add(quote.drawId);
+        cohort.distinctPlayerMarketSideGroups = identity.groups.size;
+        cohort.simulationDraws = identity.draws.size;
         const { gates, terminal } = quote;
         const disposition = terminal?.disposition;
         cohort.quoteSidesReceivedByCoach++;
@@ -134,7 +155,7 @@ export function createCoachQuoteLedger(requestId: string) {
           if (!gates.has("edge")) cohort.passEdge++;
           if (gates.get("grading") === "qualified") cohort.passGradingSignals++;
         }
-        if (disposition === "dedup" || disposition === "duplicate_quote") cohort.removedByDedup++;
+        if (disposition === "dedup" || disposition === "duplicate_quote" || disposition === "duplicate_market_ladder") cohort.removedByDedup++;
         if (disposition === "quote_expired" || disposition === "quote_timestamp_unverified") cohort.removedByQuoteAge++;
         if (disposition === "correlation") cohort.removedByCorrelation++;
         if (disposition === "player_cap") cohort.removedByPlayerCap++;
