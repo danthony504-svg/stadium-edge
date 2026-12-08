@@ -1,0 +1,72 @@
+export type CoachQuoteEvidenceFailure =
+  | "opponent_model_unsupported"
+  | "opponent_history_too_short"
+  | "opponent_binding_failed"
+  | "opponent_evidence_warming"
+  | "evidence_not_loaded";
+
+export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
+  | "screening" | "dedup" | "quote_expired" | "quote_timestamp_unverified"
+  | "edge" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
+  | "binding" | "grounding" | "confidence" | "exposure" | "scoring_failed" | "deadline";
+
+type Disposition = "seated" | "qualified_not_seated" | CoachQuoteExclusion;
+type RepeatedGate = "correlation" | "player_cap" | "game_cap";
+type QuoteLine = {
+  sport: string;
+  marketType: string;
+  lineKind: "main" | "alternate";
+};
+
+type QuoteState = {
+  quoteId: string;
+  line: QuoteLine;
+  decisions: Map<number, Map<RepeatedGate, "pass" | "excluded">>;
+  latestPass: number;
+  terminal?: { pass: number; disposition: Disposition };
+};
+
+export function createCoachQuoteLedger(requestId: string) {
+  const quotes = new Map<string, QuoteState>();
+  let closed = false;
+  function pending(quoteId: string): QuoteState {
+    if (closed) throw new Error("Coach quote ledger is closed");
+    const quote = quotes.get(quoteId);
+    if (!quote) throw new Error(`Unknown Coach quote: ${quoteId}`);
+    if (quote.terminal) throw new Error(`Coach quote already has a terminal disposition: ${quoteId}`);
+    return quote;
+  }
+  return {
+    ingest(line: QuoteLine): string {
+      if (closed) throw new Error("Coach quote ledger is closed");
+      // Allocate by ingestion occurrence. Identical quotes from the same book
+      // remain separate until the scanner makes its dedup decision.
+      const quoteId = `${requestId}:${quotes.size + 1}`;
+      quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0 });
+      return quoteId;
+    },
+    provisional(quoteId: string, pass: number, gate: RepeatedGate, result: "pass" | "excluded") {
+      const quote = pending(quoteId);
+      if (!Number.isSafeInteger(pass) || pass < quote.latestPass) throw new Error("Stale Coach quote pass");
+      quote.latestPass = pass;
+      let gates = quote.decisions.get(pass);
+      if (!gates) quote.decisions.set(pass, gates = new Map());
+      if (gates.has(gate)) throw new Error(`Repeated Coach quote gate in pass ${pass}: ${gate}`);
+      gates.set(gate, result);
+    },
+    settle(quoteId: string, pass: number, disposition: Disposition) {
+      const quote = pending(quoteId);
+      if (!Number.isSafeInteger(pass) || pass < quote.latestPass) throw new Error("Stale Coach quote pass");
+      quote.terminal = { pass, disposition };
+    },
+    finish() {
+      if (closed) throw new Error("Coach quote ledger is closed");
+      const rows = [...quotes.values()].map(quote => {
+        if (!quote.terminal) throw new Error(`Coach quote lacks a terminal disposition: ${quote.quoteId}`);
+        return { quoteId: quote.quoteId, ...quote.line, ...quote.terminal };
+      });
+      closed = true;
+      return { requestId, rows };
+    },
+  };
+}
