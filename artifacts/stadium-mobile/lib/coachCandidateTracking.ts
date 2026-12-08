@@ -2,7 +2,8 @@ import { COACH_GUARD_VERSION } from "./coach/qualifyCoachCandidate.ts";
 import type { ParsedPick } from "../components/PickCard.tsx";
 import type { CoachPropAudit, PropAuditStage } from "./coachPropAudit.ts";
 
-export type CandidateObservation = { stage: PropAuditStage; reason: string };
+type QuoteCheck = NonNullable<NonNullable<Parameters<CoachPropAudit["observe"]>[3]>["quoteCheck"]>;
+export type CandidateObservation = { stage: PropAuditStage; reason: string; quoteCheck?: QuoteCheck };
 type SelectedAudit = {
   quoteId: string | null; espnEventId: string | null; simHit: number | null;
   rawEdge: number | null; grade: string | null; signalCoverage: number | null; missingSignals: string[];
@@ -29,7 +30,7 @@ export function createCandidateTracking(requestId: string, requested: number, ma
   const keyFor = (p: ParsedPick) => JSON.stringify(p.isProp
     ? [true, p.sport, p.eventId, p.athleteId, p.player, p.game, p.propMarketKey ?? p.market, p.propSide, p.propLine, p.odds, p.sportsbook]
     : [false, p.sport, p.game, p.market, p.pick, p.odds]);
-  function observe(p: ParsedPick, stage: PropAuditStage, reason: string) {
+  function observe(p: ParsedPick, stage: PropAuditStage, reason: string, quoteCheck?: QuoteCheck) {
     if (closed) return;
     const key = keyFor(p);
     let row = rows.get(key);
@@ -46,7 +47,7 @@ export function createCandidateTracking(requestId: string, requested: number, ma
       row = { candidateId, kind: p.isProp ? "prop" : "game_line", sport: code(p.sport), eventId: code(p.eventId), athleteId: code(p.athleteId), market: code(p.propMarketKey ?? p.market), selection: p.isProp ? "" : code(p.pick), game: code(p.game), sportsbook: code(p.sportsbook), side: code(p.propSide), line: typeof p.propLine === "number" && Number.isFinite(p.propLine) ? p.propLine : null, odds: Number.isFinite(p.odds) ? p.odds : null, observations: [], omittedTransitions: 0, disposition: "not_evaluated" };
       rows.set(key, row);
     }
-    const observation = { stage, reason: code(reason, 240) };
+    const observation = { stage, reason: code(reason, 240), ...(quoteCheck ? { quoteCheck } : {}) };
     const last = row.observations.at(-1);
     if (last?.stage !== stage || last.reason !== observation.reason) {
       // Keep the first observation and latest seven gate transitions.
@@ -90,7 +91,7 @@ export function createCandidateTracking(requestId: string, requested: number, ma
 }
 export function trackCandidateAudit(audit: CoachPropAudit, tracking: ReturnType<typeof createCandidateTracking>): CoachPropAudit {
   return { ...audit, observe(p, stage, reason, detail) {
-    try { tracking.observe(p, stage, reason); } catch { /* Diagnostics never change selection. */ }
+    try { tracking.observe(p, stage, reason, detail?.quoteCheck); } catch { /* Diagnostics never change selection. */ }
     audit.observe(p, stage, reason, detail);
   } };
 }

@@ -9,6 +9,8 @@ import { exactPropFixture } from "../test/exactPropFixture.ts";
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { loadavg, availableParallelism } from "node:os";
+import { PerformanceObserver } from "node:perf_hooks";
 import type { ParsedPick } from "../components/PickCard.tsx";
 import { buildStagedTicketFromScan, type BoardScoredLeg } from "./ticketStaging.ts";
 import {
@@ -606,9 +608,56 @@ function identicalFixturePool(): BoardScoredLeg[] {
   return out;
 }
 
-test("performance benchmark: multi-event vs single-event 4/8/10 on identical fixtures", () => {
+test("performance benchmark: multi-event vs single-event 4/8/10 on identical fixtures", async () => {
   const pool = identicalFixturePool();
   assert.equal(pool.length, 160);
+
+  const pairedOrder = process.env.COACH_SEATING_PAIRED_ORDER;
+  if (pairedOrder === "single-first" || pairedOrder === "multi-first") {
+    const order = pairedOrder === "single-first" ? ["single", "multi"] : ["multi", "single"];
+    const gc: { start: number; duration: number }[] = [];
+    const observer = new PerformanceObserver(entries => {
+      for (const entry of entries.getEntries()) gc.push({ start: entry.startTime, duration: entry.duration });
+    });
+    observer.observe({ entryTypes: ["gc"] });
+    const pairs = [];
+    const loadBefore = loadavg();
+    try {
+      for (const legs of [4, 8, 10]) {
+        const run = (mode: string) => buildStagedTicketFromScan(pool, legs, undefined, mode === "single"
+          ? { askText: `${legs} leg Saints`, singleEventKey: "Vikings @ Saints", singleEventSport: "nfl" }
+          : { askText: `${legs} leg tonight` });
+        for (const mode of order) for (let i = 0; i < 8; i++) run(mode);
+        const metrics = [];
+        for (const mode of order) {
+          const samples = [];
+          for (let i = 0; i < 40; i++) {
+            const cpu = process.cpuUsage();
+            const start = performance.now();
+            run(mode);
+            const duration = performance.now() - start;
+            const usage = process.cpuUsage(cpu);
+            samples.push({ start, duration, cpuMs: (usage.user + usage.system) / 1000 });
+          }
+          const wall = samples.map(sample => sample.duration);
+          metrics.push({ mode, p50: pctile(wall, 0.5), p95: pctile(wall, 0.95), slow: samples.filter(sample => sample.duration >= 30) });
+        }
+        pairs.push({ legs, metrics });
+      }
+      // V8 delivers GC entries on a later event-loop turn.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      for (const entry of observer.takeRecords()) gc.push({ start: entry.startTime, duration: entry.duration });
+      const report = { order, loadBefore, loadAfter: loadavg(), parallelism: availableParallelism(), pairs, gc };
+      console.log("COACH_SEATING_PAIR", JSON.stringify(report));
+      const breaches = pairs.flatMap(({ legs, metrics }) => metrics.filter(m => m.mode === "single" && m.p95 >= 30)
+        .map(m => `${legs}-leg single-event p95 ${m.p95.toFixed(2)} ms exceeded the 30 ms ceiling`));
+      assert.deepEqual(breaches, [], `Seating ceiling breaches (${pairedOrder}): ${breaches.join("; ")}`);
+    } finally {
+      observer.disconnect();
+    }
+    return;
+  }
 
   const multi = bench(() => {
     buildStagedTicketFromScan(pool, 8, undefined, { askText: "8 leg tonight" });

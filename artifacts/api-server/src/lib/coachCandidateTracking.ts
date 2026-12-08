@@ -5,6 +5,20 @@ const integer = (v: unknown, max: number) => typeof v === 'number' && Number.isS
 const code = (v: unknown, max: number) => typeof v === 'string' && v.length <= max && /^[a-zA-Z0-9_.:-]*$/.test(v);
 const nullableNumber = (v: unknown, min: number, max: number) =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : null;
+function quoteCheck(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  const checkedAtMs = nullableNumber(row.checkedAtMs, 1, 4_102_444_800_000);
+  const maxAgeMinutes = nullableNumber(row.maxAgeMinutes, 0, 240);
+  if (checkedAtMs == null || maxAgeMinutes == null) return undefined;
+  const sourceUpdatedAtMs = nullableNumber(row.sourceUpdatedAtMs, 1, 4_102_444_800_000);
+  const kickoffAtMs = nullableNumber(row.kickoffAtMs, 1, 4_102_444_800_000);
+  return {
+    sourceUpdatedAtMs, kickoffAtMs, checkedAtMs, maxAgeMinutes,
+    quoteAgeMs: sourceUpdatedAtMs == null || sourceUpdatedAtMs > checkedAtMs ? null : checkedAtMs - sourceUpdatedAtMs,
+    timeToKickoffMs: kickoffAtMs == null ? null : kickoffAtMs - checkedAtMs,
+  };
+}
 function selectedAudit(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>;
@@ -40,7 +54,8 @@ export function parseCoachCandidateChunk(raw: unknown) {
     const observations = [];
     for (const o of r.observations) {
       if (!o || !stages.has(o.stage) || !code(o.reason, 240)) return null;
-      observations.push({ stage: o.stage as string, reason: o.reason as string });
+      const freshness = o.stage === "delivery_blocked" ? quoteCheck(o.quoteCheck) : undefined;
+      observations.push({ stage: o.stage as string, reason: o.reason as string, ...(freshness ? { quoteCheck: freshness } : {}) });
     }
     seen.add(r.candidateId);
     rows.push({ candidateId: r.candidateId as number, kind: r.kind as string, sport: r.sport as string,

@@ -2034,7 +2034,8 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
     if (coachIdentityHold(p.sport)) issues.push("identity_source_held");
-    const freshnessFailure = coachQuoteRejection(p);
+    const checkedAtMs = Date.now();
+    const freshnessFailure = coachQuoteRejection(p, checkedAtMs);
     if (freshnessFailure) {
       expiredQuotes = true;
       issues.push(freshnessFailure);
@@ -2049,7 +2050,16 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     if (p0UnvalidatedSimDecision(p)) issues.push("unvalidated_market");
     if (!Number.isFinite(p.odds) || p.odds === 0) issues.push("invalid_price");
     if (!issues.length) return true;
-    audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`);
+    const updatedAt = Date.parse(p.sourceUpdatedAt ?? "");
+    const kickoffAt = Date.parse(p.startsAt ?? "");
+    audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`, freshnessFailure ? {
+      quoteCheck: {
+        sourceUpdatedAtMs: Number.isFinite(updatedAt) ? updatedAt : null,
+        kickoffAtMs: Number.isFinite(kickoffAt) ? kickoffAt : null,
+        checkedAtMs,
+        maxAgeMinutes: p.maxQuoteAgeMinutes,
+      },
+    } : undefined);
     return false;
   })),
   }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));

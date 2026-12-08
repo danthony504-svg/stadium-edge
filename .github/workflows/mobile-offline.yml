@@ -58,4 +58,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Run seating benchmark in isolation
         working-directory: artifacts/stadium-mobile
-        run: node --import ./test/register-hooks.mjs --test --test-concurrency=1 lib/singleEventSeating.finalVerify.test.ts
+        run: node --import ./test/register-hooks.mjs --test --test-concurrency=1 --test-name-pattern='^(?!performance benchmark)' lib/singleEventSeating.finalVerify.test.ts && node ./test/run-paired-seating.mjs

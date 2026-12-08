@@ -51,7 +51,7 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
   const quotes = new Set<string>();
   const unbound = new Set<string>();
   let omittedObservations = 0, closed = false;
-  function observe(p: ParsedPick, stage: PropAuditStage, reason: string, detail?: { nullReason?: string | null; historyGames?: number | null }) {
+  function observe(p: ParsedPick, stage: PropAuditStage, reason: string, detail?: { nullReason?: string | null; historyGames?: number | null; quoteCheck?: { sourceUpdatedAtMs: number | null; kickoffAtMs: number | null; checkedAtMs: number; maxAgeMinutes: number } }) {
     if (closed || !p.isProp) return;
     const key = propAuditKey(p), prior = entries.get(key);
     if (stage === "posted") quotes.add(key);

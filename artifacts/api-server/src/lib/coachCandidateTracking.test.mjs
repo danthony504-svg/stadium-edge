@@ -14,6 +14,17 @@ test('rejects oversized, invalid, duplicate or unsafe diagnostics', () => {
   const b = body(); change(b); assert.equal(parseCoachCandidateChunk(b), null);
  }
 });
+test('projects quote expiry age and time to kickoff from verified timestamps', () => {
+ const b = body();
+ const checkedAtMs = Date.parse('2026-12-07T23:36:00Z');
+ b.rows[0].observations[0] = { stage: 'delivery_blocked', reason: 'delivery_blocked:quote_expired',
+   quoteCheck: { checkedAtMs, sourceUpdatedAtMs: checkedAtMs - 31 * 60_000,
+     kickoffAtMs: checkedAtMs + 34 * 60_000, maxAgeMinutes: 2, quoteAgeMs: 0 } };
+ const expiry = parseCoachCandidateChunk(b).rows[0].observations[0].quoteCheck;
+ assert.equal(expiry.quoteAgeMs, 31 * 60_000);
+ assert.equal(expiry.timeToKickoffMs, 34 * 60_000);
+ assert.equal(expiry.maxAgeMinutes, 2);
+});
 test('accepts an actual client report through the backend projection', async () => {
  const { createCandidateTracking } = await import('../../../stadium-mobile/lib/coachCandidateTracking.ts');
  const tracking = createCandidateTracking('request-123', 7);
