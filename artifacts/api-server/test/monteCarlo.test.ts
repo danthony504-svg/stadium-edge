@@ -6,6 +6,8 @@ import {
   buildProjectionMean,
   weightedRecentPropMean,
   runMonteCarloSimulation,
+  drawPropStatSamples,
+  createPropSimRng,
   scoreLinesFromSharedSamples,
   simulationKey,
   type PropSimulationContext,
@@ -147,4 +149,30 @@ test("low count form shrinks toward a verified non-overlapping sample", () => {
   };
   assert.equal(buildProjectionMean({ ...context, olderSeasonValues: Array(9).fill(0) }), 1);
   assert.equal(buildProjectionMean({ ...context, olderSeasonValues: Array(20).fill(0) }), 10 / 22);
+});
+
+test("sack simulation keeps the player's mean and draws whole sacks, not independent half units", () => {
+  const recentValues = [1, 0, 0, 1, 0, 0, 0, 1, 0, 0]; // 0.3 sacks per game
+  const result = runMonteCarloSimulation({
+    sport: "nfl", market: "player_sacks", line: 0.5, side: "Over",
+    recentValues, discrete: true,
+  }, 200_000, { seed: 12345 });
+  const mean = result.meanProjection;
+  const over = result.lineHitRatesBySide!.Over["0.5"]!;
+  // Whole-sack Poisson at this mean gives 1 - exp(-mean); the old half-unit model gave
+  // 1 - exp(-2 mean)(1 + 2 mean), about half as large.
+  const wholePoisson = 1 - Math.exp(-mean);
+  const oldHalfUnit = 1 - Math.exp(-2 * mean) * (1 + 2 * mean);
+  assert.ok(over > oldHalfUnit + 0.05, `over ${over} should clear old half-unit ${oldHalfUnit}`);
+  assert.ok(over <= wholePoisson + 0.01, `over ${over} should not exceed whole-sack Poisson ${wholePoisson}`);
+});
+
+test("sack draws are multiples of a half sack", () => {
+  const out = drawPropStatSamples({
+    sport: "nfl", market: "player_sacks", discrete: true,
+    recentValues: [1, 0, 0.5, 0, 1, 0, 0, 1, 0, 0],
+  }, 5_000, createPropSimRng(7));
+  assert.ok(out);
+  assert.ok(out.samples.every(v => Number.isInteger(v * 2) && v >= 0));
+  assert.ok(out.samples.some(v => v % 1 === 0.5));
 });
