@@ -883,7 +883,11 @@ export async function simPropPoolUntilQualified(
       market: pick.propMarketKey ?? pick.market, pack });
   };
   const screened = quoteCandidates.selected
-    .filter(row => row.line != null && Number.isFinite(row.line) && Number.isFinite(row.odds) && Math.abs(row.odds) >= 100)
+    .filter(row => {
+      const eligible = row.line != null && Number.isFinite(row.line) && Number.isFinite(row.odds) && Math.abs(row.odds) >= 100;
+      if (!eligible) opts.propAudit?.observe(parsedPickFromPoolEntry(row), "scope_excluded", "screen_invalid_quote");
+      return eligible;
+    })
     .map(row => {
       const history = row.athleteId ? opts.playerHistory?.[`${row.player}#${row.athleteId}`] : undefined;
       const form = propTrendScore(history, row.marketKey ?? row.marketLabel, row.line, row.side);
@@ -895,7 +899,11 @@ export async function simPropPoolUntilQualified(
       return { pick: parsedPickFromPoolEntry(row), rank };
     })
     .filter(({ pick }) => {
-      if (!isRealisticBoardPropCandidate(pick)) return false;
+      if (!isRealisticBoardPropCandidate(pick)) {
+        opts.propAudit?.observe(pick, "scope_excluded", "screen_unrealistic_quote");
+        return false;
+      }
+      opts.propAudit?.observe(pick, "eligible", "screen_pass");
       if (evidenceReady(pick)) return true;
       opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
       return false;
@@ -910,13 +918,10 @@ export async function simPropPoolUntilQualified(
   const keptDraws = new Set(shortlistedSeeds.map(propDistributionIdentity).filter(Boolean));
   const shortlist = screened.map(row => row.pick).filter(pick => {
     const identity = propDistributionIdentity(pick);
-    return kept.has(pick) || (identity != null && keptDraws.has(identity));
+    const admitted = kept.has(pick) || (identity != null && keptDraws.has(identity));
+    if (!admitted) opts.propAudit?.observe(pick, "not_evaluated", "scan_distribution_budget");
+    return admitted;
   });
-  if (opts.propAudit) {
-    for (const pick of cheapRanked) {
-      if (!kept.has(pick)) opts.propAudit.observe(pick, "not_evaluated", "scan_distribution_budget");
-    }
-  }
   opts.onPropScanProgress?.({ phase: "screening props", screened: pool.length, simulated: 0 });
   const prescorePool = attachPickScores(shortlist, {
     realOdds: mergedOdds,

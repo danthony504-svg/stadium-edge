@@ -99,6 +99,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     }
     const audit = createCoachPropAudit("shared-draw-full-scan");
     const completed = new Map<string, Set<number>>();
+    const screenedQuotes = new Set<string>();
     const simulatedQuotes = new Set<string>();
     const failedScoring = new Set<string>();
     const observedExclusions = new Map<string, string>();
@@ -107,6 +108,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     const observe = audit.observe;
     audit.observe = (p, stage, reason, detail) => {
       const key = quoteKey(p.athleteId, p.propLine, p.propSide);
+      if (stage === "eligible" && reason === "screen_pass") screenedQuotes.add(key);
       if (stage === "simulation" && reason === "simulation_completed" && p.athleteId && p.propLine != null) {
         simulatedQuotes.add(key);
         const lines = completed.get(p.athleteId) ?? new Set<number>();
@@ -154,6 +156,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     t.diagnostic(`funnel_fixture ${JSON.stringify({ dispositions, totals })}`);
     assert.equal(totals.unaccounted ?? 0, 0, "every fixture quote has an observed outcome");
     assert.equal(Object.values(totals).reduce((sum, count) => sum + count, 0), pool.length);
+    assert.equal(screenedQuotes.size, pool.length);
     assert.equal(simulatedQuotes.size, pool.length);
     assert.deepEqual(totals, { seated: 5, duplicate_market_ladder: 24, scoring_failed: 12, qualified_not_seated: 7 });
     assert.equal(simulatedQuotes.size, totals.seated! + totals.qualified_not_seated! +
