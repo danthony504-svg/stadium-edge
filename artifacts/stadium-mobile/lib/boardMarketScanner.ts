@@ -518,7 +518,7 @@ export async function simPropBatch(
 
 function appendPropScoredLegs(
   rankedProps: ParsedPick[],
-  propHits: Map<string, { hitProbability: number | null }>,
+  propHits: Map<string, { hitProbability: number | null; probabilityProvenance?: PropProbabilityProvenance | null }>,
   propScored: BoardScoredLeg[],
   seenFp: Set<string>,
   opts: {
