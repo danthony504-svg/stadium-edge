@@ -123,4 +123,42 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(storedScan.rows[0].value.reconciled, true);
   assert.equal(storedScan.rows[0].value.remainder, 0);
   t.diagnostic(`persisted_scanner_dispositions ${JSON.stringify(terminalRows)}`);
+  const { default: express } = await import("express");
+  const { default: reliability } = await import("../src/routes/reliability.ts");
+  const app = express();
+  app.use(express.json());
+  app.use("/api", reliability);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  if (!server.listening) await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const previousIntake = process.env.COACH_FUNNEL_WRITES_ENABLED;
+  process.env.COACH_FUNNEL_WRITES_ENABLED = "1";
+  t.after(() => {
+    if (previousIntake === undefined) delete process.env.COACH_FUNNEL_WRITES_ENABLED;
+    else process.env.COACH_FUNNEL_WRITES_ENABLED = previousIntake;
+  });
+  await promisify(execFile)(process.execPath, [
+    "--import", "./test/register-hooks.mjs", "--test", "--test-reporter=spec", "lib/coach/coachFunnelEntryPoint.test.ts",
+  ], {
+    cwd: new URL("../../stadium-mobile/", import.meta.url),
+    env: { ...childEnv, COACH_FUNNEL_FIXTURE_ENDPOINT: `http://127.0.0.1:${address.port}/api/reliability/coach-funnel` },
+  });
+  const routed = await pool.query(
+    "SELECT key, value FROM public.app_kv WHERE key = ANY($1) ORDER BY key",
+    [["ops:coach-funnel:coach-entry-retry", "ops:coach-funnel:coach-entry-unsettled"]],
+  );
+  assert.equal(routed.rows.length, 2);
+  assert.equal(routed.rows[0].value.reconciled, true);
+  assert.equal(routed.rows[0].value.remainder, 0);
+  assert.equal(routed.rows[1].value.reconciled, false);
+  assert.deepEqual(routed.rows[1].value.unsettledQuotes, [{ quoteId: "coach-entry-unsettled:1", stage: "board_fetch" }]);
+  assert.equal((await pool.query(
+    "SELECT value FROM public.app_kv WHERE key = $1",
+    [`ops:odds-daily:${routed.rows[1].value.receivedAt.slice(0, 10)}:unreconciledCoachFunnels`],
+  )).rows[0].value, 1);
 });
