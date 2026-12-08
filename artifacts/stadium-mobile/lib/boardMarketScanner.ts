@@ -536,6 +536,7 @@ function appendPropScoredLegs(
     teamIdMap?: Map<string, GameTeamIds>;
     perfByFamily?: Map<string, MarketPerf>;
     calibration?: Map<string, CalibrationBucket>;
+    quoteLedger?: CoachQuoteLedger;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
     askText?: string | null;
@@ -548,8 +549,10 @@ function appendPropScoredLegs(
     const key = propSimKeyForPick(p, poolRowForPropPick(p, opts.pool));
     const result = key ? propHits.get(key) : undefined;
     if (result?.hitProbability != null && Number.isFinite(result.hitProbability)) {
+      opts.quoteLedger?.recordGate(p.coachQuoteId, "simulation", "completed");
       opts.propAudit?.observe(p, "simulation", "simulation_completed");
       if (!propHasSimGrade(p, result.hitProbability)) {
+        opts.quoteLedger?.recordGate(p.coachQuoteId, "scoring", "scoring_failed");
         opts.propAudit?.observe(p, "grading", "scoring_failed");
         return false;
       }
@@ -653,7 +656,11 @@ function appendPropScoredLegs(
     }
     const simHit = pick.finalAiScore?.simHit ?? null;
     let leg = scoredFromPropPick(pick, simHit, opts.perfByFamily, opts.calibration);
-    if (!leg) { opts.propAudit?.observe(pick, "grading", "scoring_failed"); continue; }
+    if (!leg) {
+      opts.quoteLedger?.recordGate(pick.coachQuoteId, "scoring", "scoring_failed");
+      opts.propAudit?.observe(pick, "grading", "scoring_failed");
+      continue;
+    }
     // Option C — unauthorized / missing provenance never enters the scored pool.
     const scoredProv =
       (pick as { propProbabilityProvenance?: PropProbabilityProvenance | null })
@@ -836,6 +843,7 @@ export async function simPropPoolUntilQualified(
     onPropProgress?: (status: string) => void;
     onPropScanProgress?: (progress: CoachPropScanProgress) => void;
     onPropBatch?: (size: number, timedOut: boolean, batch?: ParsedPick[]) => void;
+    quoteLedger?: CoachQuoteLedger;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
     teamIdsByGame?: Map<string, GameTeamIds>;
@@ -871,9 +879,11 @@ export async function simPropPoolUntilQualified(
   opts.onPropScanProgress?.({ phase: "screening props", screened: 0, simulated: 0 });
   const quoteCandidates = bestPostedPropQuoteCandidates(pool);
   for (const quote of quoteCandidates.duplicateQuotes) {
+    opts.quoteLedger?.recordGate(quote.coachQuoteId, "dedup", "duplicate_quote");
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "duplicate_quote");
   }
   for (const quote of quoteCandidates.discarded) {
+    opts.quoteLedger?.recordGate(quote.coachQuoteId, "dedup", "equivalent_wager_better_posted_price");
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
   }
   const evidenceReady = (pick: ParsedPick) => {
@@ -889,7 +899,10 @@ export async function simPropPoolUntilQualified(
   const screened = quoteCandidates.selected
     .filter(row => {
       const eligible = row.line != null && Number.isFinite(row.line) && Number.isFinite(row.odds) && Math.abs(row.odds) >= 100;
-      if (!eligible) opts.propAudit?.observe(parsedPickFromPoolEntry(row), "scope_excluded", "screen_invalid_quote");
+      if (!eligible) {
+        opts.quoteLedger?.recordGate(row.coachQuoteId, "screening", "screen_invalid_quote");
+        opts.propAudit?.observe(parsedPickFromPoolEntry(row), "scope_excluded", "screen_invalid_quote");
+      }
       return eligible;
     })
     .map(row => {
@@ -904,11 +917,19 @@ export async function simPropPoolUntilQualified(
     })
     .filter(({ pick }) => {
       if (!isRealisticBoardPropCandidate(pick)) {
+        opts.quoteLedger?.recordGate(pick.coachQuoteId, "screening", "screen_unrealistic_quote");
         opts.propAudit?.observe(pick, "scope_excluded", "screen_unrealistic_quote");
         return false;
       }
       opts.propAudit?.observe(pick, "eligible", "screen_pass");
-      if (evidenceReady(pick)) return true;
+      opts.quoteLedger?.recordGate(pick.coachQuoteId, "screening", "passed");
+      if (evidenceReady(pick)) {
+        opts.quoteLedger?.recordGate(pick.coachQuoteId, "evidence", "passed");
+        return true;
+      }
+      // This gate currently receives a boolean. Keep the observed reason
+      // until the evidence loader provides binding, history and cache status.
+      opts.quoteLedger?.recordGate(pick.coachQuoteId, "evidence", "opponent_evidence_missing");
       opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
       return false;
     });
@@ -987,6 +1008,7 @@ export async function simPropPoolUntilQualified(
     teamIdMap: opts.teamIdsByGame,
     perfByFamily: opts.perfByFamily,
     calibration: opts.calibration,
+    quoteLedger: opts.quoteLedger,
     propAudit: opts.propAudit,
     manifestRecorder: opts.manifestRecorder,
     askText: opts.varietyContext?.askText ?? null,
@@ -1856,6 +1878,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
             manifestRecorder.recordPropSimBatch(size, timedOut, batch);
           });
         },
+        quoteLedger: opts.quoteLedger,
         propAudit: opts.propAudit,
         manifestRecorder,
       },

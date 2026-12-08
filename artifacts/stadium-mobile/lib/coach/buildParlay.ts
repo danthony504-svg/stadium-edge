@@ -1880,6 +1880,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const tracking = createCandidateTracking(opts.reliabilityRequestId!, Math.max(1, Math.min(opts.requestedLegs || 6, 15)));
   const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!), tracking);
   const reportCandidateTerminal = (picks: readonly ParsedPick[], terminal: "completed" | "timed_out" | "cancelled" | "error") => {
+    for (const pick of picks) opts.quoteLedger?.recordGate(pick.coachQuoteId, "final", "seated");
     try { reportCoachCandidates(tracking.finish(picks, terminal)); } catch { /* Observability cannot break delivery. */ }
   };
   const terminalTarget = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
@@ -2035,6 +2036,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     maxPropsPerGameCap: terminalCaps?.maxProps,
     onRejected: (pick, reason) => {
       if (reason.startsWith("game_market_family_cap:")) capsHit.add(reason.split(":")[1]!);
+      if (reason === "duplicate_market_ladder") opts.quoteLedger?.recordGate(pick.coachQuoteId, "dedup", reason);
+      else if (reason === "same_player_exposure" || reason === "same_game_prop_cap" ||
+          reason === "same_game_line_cap" || reason.startsWith("game_market_family_cap:")) {
+        opts.quoteLedger?.recordGate(pick.coachQuoteId, "caps", reason);
+      } else if (reason === "same_team_total_stack" || reason === "opposite_side_same_period") {
+        opts.quoteLedger?.recordGate(pick.coachQuoteId, "correlation", reason);
+      }
       audit.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
@@ -2042,6 +2050,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     if (coachIdentityHold(p.sport)) issues.push("identity_source_held");
     const checkedAtMs = Date.now();
     const freshnessFailure = coachQuoteRejection(p, checkedAtMs);
+    opts.quoteLedger?.recordGate(p.coachQuoteId, "freshness", freshnessFailure ?? "passed");
     if (freshnessFailure) {
       expiredQuotes = true;
       issues.push(freshnessFailure);
@@ -2052,7 +2061,10 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     const lineHold = coachLineHoldReason(p);
     if (lineHold === "check_line") recordCheckLine(p);
     if (lineHold) issues.push(lineHold);
-    if (quality.status !== "qualified") issues.push(`quality_${quality.reason}`);
+    if (quality.status !== "qualified") {
+      opts.quoteLedger?.recordGate(p.coachQuoteId, quality.reason.includes("edge") ? "edge" : "grading", quality.reason);
+      issues.push(`quality_${quality.reason}`);
+    } else opts.quoteLedger?.recordGate(p.coachQuoteId, "grading", "qualified");
     if (p0UnvalidatedSimDecision(p)) issues.push("unvalidated_market");
     if (!Number.isFinite(p.odds) || p.odds === 0) issues.push("invalid_price");
     if (!issues.length) return true;

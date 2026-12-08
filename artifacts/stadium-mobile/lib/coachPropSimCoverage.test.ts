@@ -164,6 +164,8 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     assert.equal(screenedQuotes.size, pool.length);
     assert.equal(simulatedQuotes.size, pool.length);
     assert.equal(simulatedIds.size, pool.length);
+    for (const id of simulatedIds) assert.equal(quoteLedger.gateOutcome(id, "simulation"), "completed");
+    assert.equal([...simulatedIds].filter(id => quoteLedger.gateOutcome(id, "scoring") === "scoring_failed").length, 12);
     assert.equal(quoteLedger.size, pool.length + 1, "scope-filtered quote is registered before filtering");
     assert.ok(scan.picks.every(pick => pick.coachQuoteId && simulatedIds.has(pick.coachQuoteId)));
     assert.deepEqual(totals, { seated: 5, duplicate_market_ladder: 24, scoring_failed: 12, qualified_not_seated: 7 });

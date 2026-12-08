@@ -12,6 +12,8 @@ export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
 
 type FetchExclusion = "duplicate_quote" | "wrong_team" | "threshold_unavailable";
 
+export type CoachQuoteGate = "screening" | "evidence" | "simulation" | "scoring" | "dedup" | "grading" | "freshness" | "correlation" | "caps" | "final" | "edge";
+
 type Disposition = "seated" | "qualified_not_seated" | CoachQuoteExclusion | FetchExclusion;
 type RepeatedGate = "correlation" | "player_cap" | "game_cap";
 type QuoteLine = {
@@ -26,6 +28,7 @@ type QuoteState = {
   decisions: Map<number, Map<RepeatedGate, "pass" | "excluded">>;
   latestPass: number;
   stage: string;
+  gates: Map<CoachQuoteGate, string>;
   terminal?: { pass: number; disposition: Disposition };
 };
 
@@ -43,7 +46,7 @@ export function createCoachQuoteLedger(requestId: string) {
   function ingest(line: QuoteLine): string {
     if (closed) throw new Error("Coach quote ledger is closed");
     const quoteId = `${requestId}:${quotes.size + 1}`;
-    quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0, stage: "board_fetch" });
+    quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0, stage: "board_fetch", gates: new Map() });
     return quoteId;
   }
   return {
@@ -71,6 +74,15 @@ export function createCoachQuoteLedger(requestId: string) {
       const previous = quotes.get(quoteId)?.terminal;
       if (previous?.pass === 0 && previous.disposition === disposition) return;
       pending(quoteId).terminal = { pass: 0, disposition };
+    },
+    recordGate(quoteId: string | undefined, gate: CoachQuoteGate, outcome: string) {
+      if (!quoteId || closed) return;
+      const quote = pending(quoteId);
+      quote.stage = gate;
+      quote.gates.set(gate, outcome);
+    },
+    gateOutcome(quoteId: string, gate: CoachQuoteGate) {
+      return quotes.get(quoteId)?.gates.get(gate);
     },
     provisional(quoteId: string, pass: number, gate: RepeatedGate, result: "pass" | "excluded") {
       const quote = pending(quoteId);
