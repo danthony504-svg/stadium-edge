@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerHooks } from "node:module";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { clearCoachContextCache } from "../coachContextCache.ts";
 import { AUTO_FREE_COACH_ASK } from "../coachAutoFreePreview.ts";
 
@@ -13,13 +14,13 @@ registerHooks({
   load(url, context, nextLoad) {
     const result = nextLoad(url, context);
     if (skipSettlement && url.endsWith("/lib/api.ts")) {
-      const source = readFileSync(new URL(url), "utf8");
+      const source = readFileSync(fileURLToPath(url), "utf8");
       const call = 'quoteLedger.settleFetchExclusion(quoteId, !matchesTeam ? "wrong_team"';
       assert.equal(source.split(call).length, 2, "expected exactly one intake settlement call");
       return { ...result, source: source.replace(call, 'if (matchesTeam) ' + call) };
     }
     if (url.endsWith("/lib/coach/quoteLedger.ts")) {
-      const source = readFileSync(new URL(url), "utf8");
+      const source = readFileSync(fileURLToPath(url), "utf8");
       const call = "  ledger.settleProposals();";
       assert.equal(source.split(call).length, 2, "expected exactly one final settlement call");
       return { ...result, source: source.replace(call, call +
