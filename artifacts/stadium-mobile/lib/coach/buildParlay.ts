@@ -1433,7 +1433,7 @@ async function buildCoachParlayImpl(opts: {
       .includes("ncaaf"),
     mlbPlatoon,
     mlbGameEnv,
-    oppRushDefense: Object.keys(oppRushDefense).length ? oppRushDefense : undefined,
+    oppRushDefense,
     matchupInjuries: Object.keys(matchupInjuries).length ? matchupInjuries : undefined,
     injuryTeams: injuryTeams.length ? injuryTeams : undefined,
     playerHistory,

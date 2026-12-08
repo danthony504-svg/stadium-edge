@@ -3,14 +3,17 @@ import {cachedJson,ESPN_SPORT_PATHS} from './sports.js';
 import {aggregateOpponentMarkets,opponentMarketRules,type MarketAllowanceBox,type MarketAllowanceRow} from './opponentMarketAllowance.js';
 const ready=new Map<string,{expires:number;rows:MarketAllowanceRow[]}>(),pending=new Map<string,Promise<MarketAllowanceRow[]>>();
 /** Coach gets cached evidence immediately; cold work prewarms in background, not on ticket's critical path. */
-export async function opponentMarketAllowance(sport:string,teamId:string,wait=false,ownProduction=false):Promise<MarketAllowanceRow[]>{
- if(!opponentMarketRules(sport).length)return [];
- const key=sport+':'+teamId+(ownProduction?':production':''),old=ready.get(key);if(old?.rows.length&&old.expires>Date.now())return old.rows;
+export async function loadOpponentMarketAllowance(sport:string,teamId:string,wait=false,ownProduction=false) {
+ const supportedMarkets = opponentMarketRules(sport).map(rule => rule.market);
+ const result = (status: "loaded" | "warming" | "not_loaded" | "unsupported", rows: MarketAllowanceRow[] = []) =>
+   ({ status, supportedMarkets, rows });
+ if(!supportedMarkets.length)return result("unsupported");
+ const key=sport+':'+teamId+(ownProduction?':production':''),old=ready.get(key);if(old?.rows.length&&old.expires>Date.now())return result(old.rows.length ? "loaded" : "not_loaded", old.rows);
  const cacheKey = `opponent-markets:${key}:v5`;
  const shared = await cacheGet<MarketAllowanceRow[]>(cacheKey).catch(() => undefined);
- if (shared?.length) return shared;
- if (old && old.expires > Date.now()) return old.rows;
- let work=pending.get(key);if(!work&&pending.size>=8)return [];if(!work){work=cachedJson(cacheKey,60*60*1000,async()=>{
+ if (shared?.length) return result("loaded", shared);
+ if (old && old.expires > Date.now()) return result(old.rows.length ? "loaded" : "not_loaded", old.rows);
+ let work=pending.get(key);if(!work&&pending.size>=8)return result("not_loaded");if(!work){work=cachedJson(cacheKey,60*60*1000,async()=>{
   const path=ESPN_SPORT_PATHS[sport],read=async(url:string)=>{const r=await fetch(url,{signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error('opponent source unavailable');return r.json();};
   let schedule=await read(`https://site.api.espn.com/apis/site/v2/sports/${path}/teams/${encodeURIComponent(teamId)}/schedule`) as {season?:{year?:number;type?:number};events?:Array<{id?:string;date?:string;competitions?:Array<{status?:{type?:{completed?:boolean}}}>}>};
   if ((schedule.events??[]).filter(e=>e.competitions?.[0]?.status?.type?.completed).length < 3 && Number.isSafeInteger(schedule.season?.year) && schedule.season?.type !== 2) {
@@ -23,5 +26,12 @@ export async function opponentMarketAllowance(sport:string,teamId:string,wait=fa
   if (!rows.length) throw new Error("No verified opponent market samples");
   return rows;
  }).catch(()=>[]).then(rows=>{if(ready.size>=256)ready.delete(ready.keys().next().value!);ready.set(key,{expires:Date.now()+(rows.length?60*60*1000:60*1000),rows});return rows;}).finally(()=>pending.delete(key));pending.set(key,work);}
- return wait?work:[];
+ if (!wait) return result("warming");
+ const rows = await work;
+ return result(rows.length ? "loaded" : "not_loaded", rows);
+}
+
+
+export async function opponentMarketAllowance(sport:string,teamId:string,wait=false,ownProduction=false):Promise<MarketAllowanceRow[]> {
+ return (await loadOpponentMarketAllowance(sport, teamId, wait, ownProduction)).rows;
 }

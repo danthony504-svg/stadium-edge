@@ -1,3 +1,4 @@
+import { opponentEvidenceStatusForMarket } from "./footballOppDefenseContext.ts";
 import type { CoachQuoteLedger } from "./coach/quoteLedger.ts";
 import type { CoachWorkPhases } from "./coach/coachWorkPhases.ts";
 import { coachCanStartRemainingGameLines, coachGameLinePasses, coachGameSideCounts } from "./coachGameLineOrder.ts";
@@ -892,6 +893,7 @@ export async function simPropPoolUntilQualified(
     const pack = oppDefensePackForOpponent({ sport: pick.sport, opponentTeamId, map: opts.oppRushDefense });
     return missingRequiredOpponentEvidence({
       sport: pick.sport, market: pick.propMarketKey ?? pick.market, pack, opponentTeamId: opponentTeamId ?? null,
+      lookupStatus: opponentEvidenceStatusForMarket(opts.oppRushDefense, pick.sport, opponentTeamId, pick.propMarketKey ?? pick.market),
     });
   };
   const screened = quoteCandidates.selected

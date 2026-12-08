@@ -31,3 +31,15 @@ test("missing evidence uses explicit lookup states and verified opponent binding
   assert.equal(missingRequiredOpponentEvidence({ ...selection, opponentTeamId: null }), "opponent_binding_failed");
   assert.equal(missingRequiredOpponentEvidence({ ...selection, opponentTeamId: "25" }), "evidence_not_loaded");
 });
+
+test("Coach retains warming and model coverage when the defense response has no pack", async t => {
+  const { loadFootballOppRushDefense, opponentEvidenceStatusForMarket } = await import("./footballOppDefenseContext.ts");
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({
+    sport: "nba", teamId: "1", avgPointsAgainst: null, defensive: {},
+    opponentEvidence: { status: "warming", supportedMarkets: ["player_points"] },
+  }), { headers: { "content-type": "application/json" } }));
+  const map = await loadFootballOppRushDefense({ espnGames: [{ sport: "nba", homeTeamId: "1" }] as never });
+  assert.deepEqual(Object.keys(map), []);
+  assert.equal(opponentEvidenceStatusForMarket(map, "nba", "1", "player_points_alternate"), "opponent_evidence_warming");
+  assert.equal(opponentEvidenceStatusForMarket(map, "nba", "1", "player_turnovers"), "opponent_model_unsupported");
+});

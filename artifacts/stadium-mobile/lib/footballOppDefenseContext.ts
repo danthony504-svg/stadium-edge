@@ -14,6 +14,22 @@ import type {
 } from "./footballRushDefense.ts";
 
 export type FootballOppDefenseMap = Record<string, FootballOppDefenseSlice>;
+const evidenceByBoard = new WeakMap<FootballOppDefenseMap, Map<string, NonNullable<TeamDefense["opponentEvidence"]>>>();
+
+export function opponentEvidenceStatusForMarket(
+  map: FootballOppDefenseMap | undefined,
+  sport: string | null | undefined,
+  teamId: string | null | undefined,
+  market: string | null | undefined,
+): "opponent_model_unsupported" | "opponent_evidence_warming" | undefined {
+  if (!map || !sport || !teamId || !market) return undefined;
+  const evidence = evidenceByBoard.get(map)?.get(teamKey(sport, teamId));
+  if (!evidence) return undefined;
+  if (!evidence.supportedMarkets.includes(market.replace(/_alternate$/, ""))) return "opponent_model_unsupported";
+  if (evidence.status === "warming") return "opponent_evidence_warming";
+  return undefined;
+}
+
 export { opponentTeamIdForProp, ownTeamIdForProp } from "./footballOppTeamId.ts";
 export type { OppTeamIdEspnGame } from "./footballOppTeamId.ts";
 
@@ -55,6 +71,8 @@ export async function loadFootballOppRushDefense(opts: {
   priorityGames?: readonly { sport?: string | null; game: string }[];
 }): Promise<FootballOppDefenseMap> {
   const out: FootballOppDefenseMap = {};
+  const evidence = new Map<string, NonNullable<TeamDefense["opponentEvidence"]>>();
+  evidenceByBoard.set(out, evidence);
   const wanted: Array<{ sport: string; teamId: string; teamName: string | null; pri: number }> =
     [];
   const seen = new Set<string>();
@@ -119,6 +137,7 @@ export async function loadFootballOppRushDefense(opts: {
       batch.map(async (w) => {
         try {
           const def: TeamDefense = await getTeamDefense(w.sport, w.teamId, opts.signal);
+          if (def.opponentEvidence) evidence.set(teamKey(w.sport, w.teamId), def.opponentEvidence);
           const slice = teamDefensePack(def, w.teamName);
           return slice ? { key: teamKey(w.sport, w.teamId), slice } : null;
         } catch {
