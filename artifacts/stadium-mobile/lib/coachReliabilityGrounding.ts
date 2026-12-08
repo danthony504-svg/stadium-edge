@@ -167,6 +167,12 @@ export function pickHasPlayerGameGroundingMismatch(
   if (awayHit && !homeHit) return false;
   if (homeHit && !awayHit) return false;
   if (awayHit && homeHit) return false; // ambiguous → unknown, not mismatch
+  // College teams have no abbreviation-to-name map here (ESPN uses codes such
+  // as SJU or IU that the team name cannot reproduce), so an unmatched college
+  // abbreviation is unknown identity, not a confirmed mismatch. Wrong-team
+  // college props are still rejected by the ESPN team-id check before simulation.
+  const sportKey = String(sport ?? "").toLowerCase();
+  if ((sportKey === "ncaab" || sportKey === "ncaaf") && !ABBR_NAME_TOKENS[ab]?.length) return false;
   // Confident parse + known team + matches neither side → confirmed mismatch.
   return true;
 }
