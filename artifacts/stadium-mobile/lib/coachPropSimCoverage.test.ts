@@ -130,10 +130,10 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     const beforeScan = calls;
     scanningFullBoard = true;
     const scan = await buildTopLegsFromFullBoardScan({
-      target: 5, oddsGames: [], propPool: pool.map(row => ({ ...row,
+      target: 5, oddsGames: [], propPool: [...pool, { ...pool[0]!, sport: "nba" }].map(row => ({ ...row,
         startsAt: new Date(Date.now() + 3_600_000).toISOString(),
         sportsbook: "Fixture Book",
-      })), realOdds: [], gameMeta: [],
+      })), excludedSports: new Set(["nba"]), realOdds: [], gameMeta: [],
       teamIdMap: new Map([[game, { sport: "nfl", homeTeam: "San Francisco 49ers",
         awayTeam: "Washington Commanders", homeTeamId: "25", awayTeamId: "28" }]]),
       playerHistory: playerHistory as never, espnGames, oppRushDefense,
@@ -164,6 +164,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     assert.equal(screenedQuotes.size, pool.length);
     assert.equal(simulatedQuotes.size, pool.length);
     assert.equal(simulatedIds.size, pool.length);
+    assert.equal(quoteLedger.size, pool.length + 1, "scope-filtered quote is registered before filtering");
     assert.ok(scan.picks.every(pick => pick.coachQuoteId && simulatedIds.has(pick.coachQuoteId)));
     assert.deepEqual(totals, { seated: 5, duplicate_market_ladder: 24, scoring_failed: 12, qualified_not_seated: 7 });
     assert.equal(simulatedQuotes.size, totals.seated! + totals.qualified_not_seated! +

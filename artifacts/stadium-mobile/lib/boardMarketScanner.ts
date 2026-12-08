@@ -836,7 +836,6 @@ export async function simPropPoolUntilQualified(
     onPropProgress?: (status: string) => void;
     onPropScanProgress?: (progress: CoachPropScanProgress) => void;
     onPropBatch?: (size: number, timedOut: boolean, batch?: ParsedPick[]) => void;
-    quoteLedger?: CoachQuoteLedger;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
     teamIdsByGame?: Map<string, GameTeamIds>;
@@ -870,14 +869,7 @@ export async function simPropPoolUntilQualified(
   });
 
   opts.onPropScanProgress?.({ phase: "screening props", screened: 0, simulated: 0 });
-  const quoteCandidates = bestPostedPropQuoteCandidates(opts.quoteLedger ? pool.map(row => row.coachQuoteId ? row : {
-    ...row,
-    coachQuoteId: opts.quoteLedger!.ingest({
-      sport: row.sport ?? "unknown",
-      marketType: row.marketKey ?? "unknown",
-      lineKind: row.alt ? "alternate" : "main",
-    }),
-  }) : pool);
+  const quoteCandidates = bestPostedPropQuoteCandidates(pool);
   for (const quote of quoteCandidates.duplicateQuotes) {
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "duplicate_quote");
   }
@@ -1539,9 +1531,19 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   prioritySports?: readonly string[];
 }): Promise<FullBoardScanResult> {
   const excludedTeams = opts.excludedTeams ?? [];
+  const ledger = opts.quoteLedger;
+  const ingestProps = (rows: PropPoolEntry[]) => ledger ? rows.map(row => row.coachQuoteId ? row : ({
+    ...row,
+    coachQuoteId: ledger.ingest({
+      sport: row.sport ?? "unknown",
+      marketType: row.marketKey ?? "unknown",
+      lineKind: row.alt ? "alternate" : "main",
+    }),
+  })) : rows;
+  const ingested = ingestProps(opts.propPool);
   const poolAfterSports = opts.excludedSports?.size
-    ? filterForExcludedSports(opts.propPool, opts.excludedSports)
-    : opts.propPool;
+    ? filterForExcludedSports(ingested, opts.excludedSports)
+    : ingested;
   const poolBase = filterBettablePropPool(
     filterPicksExcludingTeams(poolAfterSports, excludedTeams),
   );
@@ -1639,7 +1641,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
       ? fetchFullBoardPropPool(oddsGames, opts.espnGames, poolBase, opts.signal)
           .then((rows) => {
             let next = filterPicksExcludingTeams(
-              filterBettablePropPool(rows),
+              filterBettablePropPool(ingestProps(rows)),
               excludedTeams,
             );
             if (opts.excludeNcaafPlayerProps) {
@@ -1853,7 +1855,6 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
             manifestRecorder.recordPropSimBatch(size, timedOut, batch);
           });
         },
-        quoteLedger: opts.quoteLedger,
         propAudit: opts.propAudit,
         manifestRecorder,
       },

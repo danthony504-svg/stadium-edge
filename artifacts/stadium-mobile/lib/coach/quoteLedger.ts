@@ -37,6 +37,7 @@ export function createCoachQuoteLedger(requestId: string) {
     return quote;
   }
   return {
+    get size() { return quotes.size; },
     ingest(line: QuoteLine): string {
       if (closed) throw new Error("Coach quote ledger is closed");
       // Allocate by ingestion occurrence. Identical quotes from the same book
