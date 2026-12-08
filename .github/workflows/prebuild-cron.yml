@@ -1,0 +1,30 @@
+name: Prebuild cron
+# Warms the odds, games and player-props caches that Coach reads. Coach is
+# cache-only for props, so without a schedule its pool depends on who browsed
+# a game recently. Nothing else in this repo calls POST /api/prebuild/cron on
+# Render.
+#
+# Off by default. To turn on, set the repository variable PREBUILD_CRON_ENABLED
+# to 1. Spend is bounded by the server's own daily budget for scheduled_refresh
+# (ODDS_DAILY_BUDGET_SCHEDULED_REFRESH) and by ODDS_SCHEDULED_REFRESH_DISABLED=1.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prebuild-cron
+  cancel-in-progress: false
+jobs:
+  prebuild:
+    if: ${{ vars.PREBUILD_CRON_ENABLED == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Warm odds and props caches
+        env:
+          NOTIFY_CRON_KEY: ${{ secrets.NOTIFY_CRON_KEY }}
+          PREBUILD_CRON_URL: ${{ vars.PREBUILD_CRON_URL }}
+        run: bash scripts/prebuild-cron.sh

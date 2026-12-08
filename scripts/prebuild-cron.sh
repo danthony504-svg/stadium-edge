@@ -18,7 +18,7 @@
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
-URL="${PREBUILD_CRON_URL:-https://stadium-edge-1.replit.app/api/prebuild/cron}"
+URL="${PREBUILD_CRON_URL:-https://stadium-edge.onrender.com/api/prebuild/cron}"
 KEY="${PREBUILD_CRON_KEY:-${NOTIFY_CRON_KEY:-}}"
 
 if [ -z "$KEY" ]; then
