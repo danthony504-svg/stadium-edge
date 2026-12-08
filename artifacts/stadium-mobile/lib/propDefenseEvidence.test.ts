@@ -14,11 +14,20 @@ for (const [sport, market] of [["nba","player_points"],["wnba","player_rebounds"
         source: "ESPN completed team box scores; full game", firstGame: "2026-10-01T00:00:00Z", lastGame: "2026-10-10T00:00:00Z"}]};
     const pack = teamDefensePack(def);
     assert.ok(pack);
-    assert.equal(missingRequiredOpponentEvidence({sport, market, pack}), false);
+    assert.equal(missingRequiredOpponentEvidence({sport, market, pack}), "supported");
     assert.equal(missingRequiredOpponentEvidence({sport, market,
-      pack: {...pack, opponentMarkets: []}}), true, "missing evidence still blocks");
+      pack: {...pack, opponentMarkets: []}}), "evidence_not_loaded", "missing evidence still blocks");
     assert.equal(missingRequiredOpponentEvidence({sport, market,
-      pack: {...pack, opponentMarkets: def.opponentMarkets!.map(r => ({...r, sampleSize: 2}))}}), true,
+      pack: {...pack, opponentMarkets: def.opponentMarkets!.map(r => ({...r, sampleSize: 2}))}}), "opponent_history_too_short",
       "insufficient samples still block");
   });
 }
+
+test("missing evidence uses explicit lookup states and verified opponent binding", () => {
+  const selection = { sport: "nfl", market: "player_sacks" };
+  for (const lookupStatus of ["opponent_model_unsupported", "opponent_evidence_warming"] as const) {
+    assert.equal(missingRequiredOpponentEvidence({ ...selection, lookupStatus }), lookupStatus);
+  }
+  assert.equal(missingRequiredOpponentEvidence({ ...selection, opponentTeamId: null }), "opponent_binding_failed");
+  assert.equal(missingRequiredOpponentEvidence({ ...selection, opponentTeamId: "25" }), "evidence_not_loaded");
+});

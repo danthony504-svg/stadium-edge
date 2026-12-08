@@ -29,6 +29,7 @@ type QuoteState = {
   latestPass: number;
   stage: string;
   gates: Map<CoachQuoteGate, string>;
+  proposed?: { pass: number; disposition: Disposition };
   terminal?: { pass: number; disposition: Disposition };
 };
 
@@ -98,6 +99,18 @@ export function createCoachQuoteLedger(requestId: string) {
       const quote = pending(quoteId);
       if (!Number.isSafeInteger(pass) || pass < quote.latestPass) throw new Error("Stale Coach quote pass");
       quote.terminal = { pass, disposition };
+    },
+    propose(quoteId: string, pass: number, disposition: Disposition) {
+      const quote = pending(quoteId);
+      if (!Number.isSafeInteger(pass) || pass < quote.latestPass) throw new Error("Stale Coach quote pass");
+      quote.latestPass = pass;
+      quote.proposed = { pass, disposition };
+    },
+    settleProposals() {
+      if (closed) throw new Error("Coach quote ledger is closed");
+      for (const quote of quotes.values()) {
+        if (!quote.terminal && quote.proposed?.pass === quote.latestPass) quote.terminal = quote.proposed;
+      }
     },
     unsettledQuotes() {
       return [...quotes.values()].flatMap(quote =>

@@ -730,7 +730,7 @@ export async function buildFootballPropsOnlyTicket(
     const opponentTeamId = opponentTeamIdForProp({ sport: entry.sport, game: entry.game,
       teamAbbr: entry.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdMap });
     const pack = oppDefensePackForOpponent({ sport: entry.sport, opponentTeamId, map: opts.oppRushDefense });
-    if (!missingRequiredOpponentEvidence({ sport: entry.sport, market: entry.marketKey, pack })) return true;
+    if (missingRequiredOpponentEvidence({ sport: entry.sport, market: entry.marketKey, pack }) === "supported") return true;
     missingOpponentCount++;
     opts.propAudit?.observe(p, "eligible", "missing_opponent_defense");
     return false;

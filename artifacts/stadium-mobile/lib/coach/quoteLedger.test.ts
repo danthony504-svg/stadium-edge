@@ -44,3 +44,17 @@ test("retry reuses occurrence IDs, including exact duplicate lines", () => {
   assert.notEqual(ids[0], ids[1]);
   assert.equal(ledger.size, 2);
 });
+
+test("the request settles an early exit and uses the latest proposed final-pass outcome", () => {
+  const ledger = createCoachQuoteLedger("last-pass");
+  const early = ledger.ingest(main);
+  const late = ledger.ingest(main);
+  ledger.propose(early, 1, "opponent_history_too_short");
+  ledger.propose(late, 1, "qualified_not_seated");
+  ledger.provisional(late, 2, "game_cap", "excluded");
+  ledger.propose(late, 2, "game_cap");
+  ledger.settleProposals();
+  assert.deepEqual(ledger.finish().rows.map(row => [row.pass, row.disposition]), [
+    [1, "opponent_history_too_short"], [2, "game_cap"],
+  ]);
+});

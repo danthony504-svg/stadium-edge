@@ -887,14 +887,12 @@ export async function simPropPoolUntilQualified(
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
   }
   const evidenceReady = (pick: ParsedPick) => {
-    const pack = oppDefensePackForOpponent({
-      sport: pick.sport,
-      opponentTeamId: opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
-        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame }),
-      map: opts.oppRushDefense,
+    const opponentTeamId = opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
+      teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame });
+    const pack = oppDefensePackForOpponent({ sport: pick.sport, opponentTeamId, map: opts.oppRushDefense });
+    return missingRequiredOpponentEvidence({
+      sport: pick.sport, market: pick.propMarketKey ?? pick.market, pack, opponentTeamId: opponentTeamId ?? null,
     });
-    return !missingRequiredOpponentEvidence({ sport: pick.sport,
-      market: pick.propMarketKey ?? pick.market, pack });
   };
   const screened = quoteCandidates.selected
     .filter(row => {
@@ -923,14 +921,10 @@ export async function simPropPoolUntilQualified(
       }
       opts.propAudit?.observe(pick, "eligible", "screen_pass");
       opts.quoteLedger?.recordGate(pick.coachQuoteId, "screening", "passed");
-      if (evidenceReady(pick)) {
-        opts.quoteLedger?.recordGate(pick.coachQuoteId, "evidence", "passed");
-        return true;
-      }
-      // This gate currently receives a boolean. Keep the observed reason
-      // until the evidence loader provides binding, history and cache status.
-      opts.quoteLedger?.recordGate(pick.coachQuoteId, "evidence", "opponent_evidence_missing");
-      opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
+      const evidence = evidenceReady(pick);
+      opts.quoteLedger?.recordGate(pick.coachQuoteId, "evidence", evidence);
+      if (evidence === "supported") return true;
+      opts.propAudit?.observe(pick, "grading", evidence);
       return false;
     });
   const cheapRanked = rankPropDrawRepresentatives(screened, row => row.pick, (a, b) => b.rank - a.rank)

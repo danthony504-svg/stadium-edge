@@ -1,3 +1,4 @@
+import type { CoachQuoteEvidenceFailure } from "./coach/quoteLedger.ts";
 import {hasOpponentMarketEvidence,isTeamPropEvidenceRequired} from "./opponentMarketGate.ts";
 /**
  * Soft/hard tilt for football skill props vs opponent run/pass defense.
@@ -664,7 +665,9 @@ export function isNhlScoringMarket(market?: string | null): boolean {
 /** Exact-market requirements, checked before loading history or simulations. */
 export function missingRequiredOpponentEvidence(opts: {
   sport?: string | null; market?: string | null; pack?: FootballOppDefenseSlice | null;
-}): boolean {
+  opponentTeamId?: string | null;
+  lookupStatus?: CoachQuoteEvidenceFailure;
+}): "supported" | CoachQuoteEvidenceFailure {
   const sport = String(opts.sport ?? "").toLowerCase();
   const market = String(opts.market ?? "");
   if (isTeamPropEvidenceRequired(sport, market) && !hasOpponentMarketEvidence(sport,market,opts.pack?.opponentMarkets)) {
@@ -672,9 +675,22 @@ export function missingRequiredOpponentEvidence(opts: {
     const rush = ["nfl","ncaaf"].includes(sport) && /^player_rush_yds(?:_alternate)?$/.test(market) && p?.rush && p.rush.sampleSize >= 3 && Number.isFinite(p.rush.rushingYardsAllowedPerGame);
     const pass = ["nfl","ncaaf"].includes(sport) && /^player_pass_yds(?:_alternate)?$/.test(market) && p?.pass && p.pass.sampleSize >= 3 && Number.isFinite(p.pass.passingYardsAllowedPerGame);
     const shots = sport === "nhl" && /^player_shots_on_goal(?:_alternate)?$/.test(market) && p && (p.shotsAgainstSample ?? 0) >= 3 && Number.isFinite(p.shotsAgainst);
-    if (!rush && !pass && !shots) return true;
+    if (rush || pass || shots) return "supported";
+    if (opts.lookupStatus) return opts.lookupStatus;
+    if (opts.opponentTeamId === null) return "opponent_binding_failed";
+    const exact = p?.opponentMarkets?.find(row => row.market === market.replace(/_alternate$/, ""));
+    const fallbackSample = ["nfl", "ncaaf"].includes(sport) && /^player_rush_yds(?:_alternate)?$/.test(market)
+      ? p?.rush?.sampleSize
+      : ["nfl", "ncaaf"].includes(sport) && /^player_pass_yds(?:_alternate)?$/.test(market)
+        ? p?.pass?.sampleSize
+        : sport === "nhl" && /^player_shots_on_goal(?:_alternate)?$/.test(market) ? p?.shotsAgainstSample : undefined;
+    const sample = exact?.sampleSize ?? fallbackSample;
+    if (typeof sample === "number" && Number.isSafeInteger(sample) && sample >= 0 && sample < 3) {
+      return "opponent_history_too_short";
+    }
+    return "evidence_not_loaded";
   }
-  return false;
+  return "supported";
 }
 
 export function shouldDropPropMissingOppDefense(opts: {
@@ -686,7 +702,7 @@ export function shouldDropPropMissingOppDefense(opts: {
   vsOpponentGames?: number | null;
 }): boolean {
   const sport = String(opts.sport ?? "").toLowerCase();
-  if (missingRequiredOpponentEvidence(opts)) return true;
+  if (missingRequiredOpponentEvidence(opts) !== "supported") return true;
   if (sport !== "nhl") return false;
   if (/^player_shots_on_goal(?:_alternate)?$/.test(opts.market ?? "")) return !(opts.pack && Number.isFinite(opts.pack.shotsAgainst) && (opts.pack.shotsAgainstSample ?? 0) >= 3);
   if (!isNhlScoringMarket(opts.market)) return false;
