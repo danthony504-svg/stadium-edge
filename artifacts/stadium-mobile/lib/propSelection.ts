@@ -89,6 +89,7 @@ export function parsedPickFromPoolEntry(e: PropPoolEntry): ParsedPick {
       ? `${e.player} ${side} ${line} ${e.marketLabel}`
       : `${e.player} ${e.marketLabel}`;
   return {
+    coachQuoteId: e.coachQuoteId,
     game: e.game,
     market: e.marketLabel,
     pick,

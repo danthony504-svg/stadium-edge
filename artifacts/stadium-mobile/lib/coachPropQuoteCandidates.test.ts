@@ -63,3 +63,14 @@ test("missing identity and invalid prices cannot swallow other candidates", () =
     assert.equal(bestPostedPropQuoteCandidates(pool).selected.length, 2);
   }
 });
+
+test("identical same-book lines are counted apart from price-shopping discards", () => {
+  const first = { ...row, coachQuoteId: "request:1" };
+  const duplicate = { ...row, sportsbook: " book a ", coachQuoteId: "request:2" };
+  const otherBook = { ...row, sportsbook: "Book B", coachQuoteId: "request:3" };
+  const changedPrice = { ...row, odds: -110, coachQuoteId: "request:4" };
+  const result = bestPostedPropQuoteCandidates([first, duplicate, otherBook, changedPrice]);
+  assert.deepEqual(result.duplicateQuotes, [duplicate]);
+  assert.deepEqual(result.discarded, [otherBook, first]);
+  assert.deepEqual(result.selected, [changedPrice]);
+});

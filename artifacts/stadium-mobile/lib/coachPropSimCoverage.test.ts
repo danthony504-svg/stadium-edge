@@ -1,3 +1,4 @@
+import { createCoachQuoteLedger } from "./coach/quoteLedger.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { distinctPropSimSeeds, postedPropCoverageForBatch, rankPropDrawRepresentatives, spreadCoachPropSeeds } from "./coachPropSimCoverage.ts";
@@ -101,6 +102,8 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     const completed = new Map<string, Set<number>>();
     const screenedQuotes = new Set<string>();
     const simulatedQuotes = new Set<string>();
+    const simulatedIds = new Set<string>();
+    const quoteLedger = createCoachQuoteLedger("shared-draw-full-scan");
     const failedScoring = new Set<string>();
     const observedExclusions = new Map<string, string>();
     const quoteKey = (athleteId: string | null | undefined, line: number | null | undefined, side: string | null | undefined) =>
@@ -111,6 +114,8 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
       if (stage === "eligible" && reason === "screen_pass") screenedQuotes.add(key);
       if (stage === "simulation" && reason === "simulation_completed" && p.athleteId && p.propLine != null) {
         simulatedQuotes.add(key);
+        assert.ok(p.coachQuoteId);
+        simulatedIds.add(p.coachQuoteId);
         const lines = completed.get(p.athleteId) ?? new Set<number>();
         lines.add(p.propLine);
         completed.set(p.athleteId, lines);
@@ -132,7 +137,7 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
       teamIdMap: new Map([[game, { sport: "nfl", homeTeam: "San Francisco 49ers",
         awayTeam: "Washington Commanders", homeTeamId: "25", awayTeamId: "28" }]]),
       playerHistory: playerHistory as never, espnGames, oppRushDefense,
-      propAudit: audit, propsOnly: true, skipPropPoolExpand: true, exhaustPropBoard: true,
+      quoteLedger, propAudit: audit, propsOnly: true, skipPropPoolExpand: true, exhaustPropBoard: true,
       signal: AbortSignal.timeout(5000),
     });
     assert.ok(calls > beforeScan, "full scanner dispatched mocked simulation");
@@ -158,6 +163,8 @@ test("shared-draw coverage qualifies every posted rung before ladder seating wit
     assert.equal(Object.values(totals).reduce((sum, count) => sum + count, 0), pool.length);
     assert.equal(screenedQuotes.size, pool.length);
     assert.equal(simulatedQuotes.size, pool.length);
+    assert.equal(simulatedIds.size, pool.length);
+    assert.ok(scan.picks.every(pick => pick.coachQuoteId && simulatedIds.has(pick.coachQuoteId)));
     assert.deepEqual(totals, { seated: 5, duplicate_market_ladder: 24, scoring_failed: 12, qualified_not_seated: 7 });
     assert.equal(simulatedQuotes.size, totals.seated! + totals.qualified_not_seated! +
       totals.duplicate_market_ladder! + totals.scoring_failed!, "simulation has zero remainder");

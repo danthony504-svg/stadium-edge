@@ -6,7 +6,7 @@ export type CoachQuoteEvidenceFailure =
   | "evidence_not_loaded";
 
 export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
-  | "screening" | "dedup" | "quote_expired" | "quote_timestamp_unverified"
+  | "screening" | "duplicate_quote" | "dedup" | "quote_expired" | "quote_timestamp_unverified"
   | "edge" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
   | "binding" | "grounding" | "confidence" | "exposure" | "scoring_failed" | "deadline";
 
@@ -70,3 +70,5 @@ export function createCoachQuoteLedger(requestId: string) {
     },
   };
 }
+
+export type CoachQuoteLedger = ReturnType<typeof createCoachQuoteLedger>;

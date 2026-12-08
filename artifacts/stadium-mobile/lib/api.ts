@@ -2137,6 +2137,7 @@ export type RealPropEntry = {
 // matches AI prop PICK lines against. Built client-side from realProps — never
 // sent to the API.
 export type PropPoolEntry = {
+  coachQuoteId?: string;
   sport?: string;
   game: string;
   marketLabel: string;

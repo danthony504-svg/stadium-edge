@@ -1,3 +1,4 @@
+import type { CoachQuoteLedger } from "./coach/quoteLedger.ts";
 import type { CoachWorkPhases } from "./coach/coachWorkPhases.ts";
 import { coachCanStartRemainingGameLines, coachGameLinePasses, coachGameSideCounts } from "./coachGameLineOrder.ts";
 import { evaluateCoachQualification } from "./coach/qualifyCoachCandidate.ts";
@@ -835,6 +836,7 @@ export async function simPropPoolUntilQualified(
     onPropProgress?: (status: string) => void;
     onPropScanProgress?: (progress: CoachPropScanProgress) => void;
     onPropBatch?: (size: number, timedOut: boolean, batch?: ParsedPick[]) => void;
+    quoteLedger?: CoachQuoteLedger;
     propAudit?: CoachPropAudit;
     manifestRecorder?: ReturnType<typeof createCoachBoardScanManifestRecorder>;
     teamIdsByGame?: Map<string, GameTeamIds>;
@@ -868,7 +870,17 @@ export async function simPropPoolUntilQualified(
   });
 
   opts.onPropScanProgress?.({ phase: "screening props", screened: 0, simulated: 0 });
-  const quoteCandidates = bestPostedPropQuoteCandidates(pool);
+  const quoteCandidates = bestPostedPropQuoteCandidates(opts.quoteLedger ? pool.map(row => row.coachQuoteId ? row : {
+    ...row,
+    coachQuoteId: opts.quoteLedger!.ingest({
+      sport: row.sport ?? "unknown",
+      marketType: row.marketKey ?? "unknown",
+      lineKind: row.alt ? "alternate" : "main",
+    }),
+  }) : pool);
+  for (const quote of quoteCandidates.duplicateQuotes) {
+    opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "duplicate_quote");
+  }
   for (const quote of quoteCandidates.discarded) {
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
   }
@@ -1457,6 +1469,7 @@ export function buildScanResult(
 async function buildTopLegsFromFullBoardScanImpl(opts: {
   workPhases?: CoachWorkPhases;
   onUnboundGames?: (names: readonly string[]) => void;
+  quoteLedger?: CoachQuoteLedger;
   propAudit?: CoachPropAudit;
   target: number;
   oddsGames: OddsGame[];
@@ -1840,6 +1853,7 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
             manifestRecorder.recordPropSimBatch(size, timedOut, batch);
           });
         },
+        quoteLedger: opts.quoteLedger,
         propAudit: opts.propAudit,
         manifestRecorder,
       },

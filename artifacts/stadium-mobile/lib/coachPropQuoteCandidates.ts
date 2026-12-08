@@ -4,9 +4,12 @@ import type { PropPoolEntry } from "./api";
 export function bestPostedPropQuoteCandidates(pool: readonly PropPoolEntry[]): {
   selected: PropPoolEntry[];
   discarded: PropPoolEntry[];
+  duplicateQuotes: PropPoolEntry[];
 } {
   const best = new Map<string, PropPoolEntry>();
   const discarded: PropPoolEntry[] = [];
+  const duplicateQuotes: PropPoolEntry[] = [];
+  const seenQuotes = new Set<string>();
   pool.forEach((row, index) => {
     // Incomplete identity is not sufficient evidence to merge two selections.
     const bindable =
@@ -32,6 +35,15 @@ export function bestPostedPropQuoteCandidates(pool: readonly PropPoolEntry[]): {
           row.teamAbbr ?? null,
         ])
       : `unbound:${index}`;
+    const book = row.sportsbook?.trim().toLowerCase();
+    if (bindable && book) {
+      const quoteKey = JSON.stringify([key, book, row.odds, !!row.alt]);
+      if (seenQuotes.has(quoteKey)) {
+        duplicateQuotes.push(row);
+        return;
+      }
+      seenQuotes.add(quoteKey);
+    }
     const previous = best.get(key);
     if (!previous) {
       best.set(key, row);
@@ -43,5 +55,5 @@ export function bestPostedPropQuoteCandidates(pool: readonly PropPoolEntry[]): {
       discarded.push(previous);
     } else discarded.push(row);
   });
-  return { selected: [...best.values()], discarded };
+  return { selected: [...best.values()], discarded, duplicateQuotes };
 }
