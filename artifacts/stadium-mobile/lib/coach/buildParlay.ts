@@ -1,3 +1,4 @@
+import { createCoachQuoteLedger, type CoachQuoteLedger } from "./quoteLedger.ts";
 import { bindCoachOddsEvent } from "../coachTeamIdResolve.ts";
 import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
 import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
@@ -238,6 +239,7 @@ export async function loadScanInputs(
   workPhases?: CoachWorkPhases,
   requestId?: string,
   onPropEventAvailability?: (game: OddsGame, availability: CoachPropEventAvailability) => void,
+  quoteLedger?: CoachQuoteLedger,
 ): Promise<{
   espnGames: EspnGame[];
   oddsGames: OddsGame[];
@@ -342,7 +344,7 @@ export async function loadScanInputs(
     gameLinesOnly,
     allowNcaafPlayerProps: askAllowsNcaafPlayerProps(askText),
   });
-  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys, requestId, onPropEventAvailability)).catch(
+  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys, requestId, onPropEventAvailability, quoteLedger)).catch(
     () => [] as PropPoolEntry[],
   );
   const liveFeed = await liveFeedPromise;
@@ -378,6 +380,7 @@ export async function loadScanInputs(
 }
 
 async function buildCoachParlayImpl(opts: {
+  quoteLedger?: CoachQuoteLedger;
   propAudit?: CoachPropAudit;
   /** Short opening pass for the automatic free ticket; no prop or live-board fanout. */
   openingPass?: boolean;
@@ -542,6 +545,7 @@ async function buildCoachParlayImpl(opts: {
       opts.workPhases,
       opts.reliabilityRequestId,
       opts.onPropEventAvailability,
+      opts.quoteLedger,
     );
     opts.onBoardSnapshot?.(inputs, !loadArm.signal.aborted);
   } finally {
@@ -1396,6 +1400,7 @@ async function buildCoachParlayImpl(opts: {
     workPhases: opts.workPhases,
     onUnboundGames: opts.onUnboundGames,
     propAudit: opts.propAudit,
+    quoteLedger: opts.quoteLedger,
     target,
     stopWhenTargetQualified: target >= 15 || (target === 2 && isAutomaticFreeCoachAsk(opts.askText)),
     onPropProgress: opts.onStatus,
@@ -1871,6 +1876,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const release = coachContextWarmer.beginForeground();
   const releaseAudit = beginCoachPropAuditForeground();
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `candidate-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+  opts.quoteLedger = createCoachQuoteLedger(opts.reliabilityRequestId!);
   const tracking = createCandidateTracking(opts.reliabilityRequestId!, Math.max(1, Math.min(opts.requestedLegs || 6, 15)));
   const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!), tracking);
   const reportCandidateTerminal = (picks: readonly ParsedPick[], terminal: "completed" | "timed_out" | "cancelled" | "error") => {

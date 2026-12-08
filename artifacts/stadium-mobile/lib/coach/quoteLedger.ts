@@ -36,15 +36,28 @@ export function createCoachQuoteLedger(requestId: string) {
     if (quote.terminal) throw new Error(`Coach quote already has a terminal disposition: ${quoteId}`);
     return quote;
   }
+  const sourceOccurrences = new Map<string, string>();
+  function ingest(line: QuoteLine): string {
+    if (closed) throw new Error("Coach quote ledger is closed");
+    const quoteId = `${requestId}:${quotes.size + 1}`;
+    quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0 });
+    return quoteId;
+  }
   return {
     get size() { return quotes.size; },
-    ingest(line: QuoteLine): string {
-      if (closed) throw new Error("Coach quote ledger is closed");
-      // Allocate by ingestion occurrence. Identical quotes from the same book
-      // remain separate until the scanner makes its dedup decision.
-      const quoteId = `${requestId}:${quotes.size + 1}`;
-      quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0 });
-      return quoteId;
+    ingest,
+    beginIngestion() {
+      const occurrences = new Map<string, number>();
+      return (sourceKey: string, line: QuoteLine): string => {
+        const occurrence = (occurrences.get(sourceKey) ?? 0) + 1;
+        occurrences.set(sourceKey, occurrence);
+        const occurrenceKey = JSON.stringify([sourceKey, occurrence]);
+        const prior = sourceOccurrences.get(occurrenceKey);
+        if (prior) return prior;
+        const id = ingest(line);
+        sourceOccurrences.set(occurrenceKey, id);
+        return id;
+      };
     },
     provisional(quoteId: string, pass: number, gate: RepeatedGate, result: "pass" | "excluded") {
       const quote = pending(quoteId);

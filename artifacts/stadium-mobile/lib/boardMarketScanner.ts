@@ -1638,7 +1638,8 @@ async function buildTopLegsFromFullBoardScanImpl(opts: {
   }
   const poolExpandP =
     opts.espnGames?.length && !opts.skipPropPoolExpand && !opts.gameLinesOnly
-      ? fetchFullBoardPropPool(oddsGames, opts.espnGames, poolBase, opts.signal)
+      ? fetchFullBoardPropPool(oddsGames, opts.espnGames, poolBase, opts.signal, undefined, undefined,
+          undefined, undefined, opts.quoteLedger)
           .then((rows) => {
             let next = filterPicksExcludingTeams(
               filterBettablePropPool(ingestProps(rows)),

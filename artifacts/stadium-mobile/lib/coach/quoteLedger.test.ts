@@ -32,3 +32,13 @@ test("refuses to finish while any ingested quote lacks a terminal disposition", 
   ledger.settle(id, 0, "opponent_history_too_short");
   assert.equal(ledger.finish().rows.length, 1);
 });
+
+test("retry reuses occurrence IDs, including exact duplicate lines", () => {
+  const ledger = createCoachQuoteLedger("request-retry");
+  const firstFetch = ledger.beginIngestion();
+  const ids = [firstFetch("book-event-side-price", main), firstFetch("book-event-side-price", main)];
+  const retry = ledger.beginIngestion();
+  assert.deepEqual([retry("book-event-side-price", main), retry("book-event-side-price", main)], ids);
+  assert.notEqual(ids[0], ids[1]);
+  assert.equal(ledger.size, 2);
+});
