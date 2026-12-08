@@ -18,7 +18,9 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck:libs
-      - run: pnpm --filter @workspace/api-server run test
+      - name: Run guarded API tests without parallel workers
+        working-directory: artifacts/api-server
+        run: node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test --test-concurrency=1 'test/**/*.test.ts'
 
   mobile-offline:
     runs-on: ubuntu-latest

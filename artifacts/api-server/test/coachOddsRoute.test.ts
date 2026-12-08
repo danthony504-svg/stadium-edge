@@ -214,7 +214,8 @@ test("browse props retain their HTTP error and add a not-loaded state when the p
   const empty = await unresolved.json();
   assert.deepEqual(empty.props, []);
   assert.equal(empty.propsAvailability, "not_loaded");
-  const response = await send(`http://127.0.0.1:${address.port}/sports/props?sport=nba&eventId=${"e".repeat(32)}`);
+  // Scope to one base market: optional bundles can outlive a failed base response.
+  const response = await send(`http://127.0.0.1:${address.port}/sports/props?sport=nba&marketKeys=player_double_double&eventId=${"e".repeat(32)}`);
   assert.equal(response.status, 502);
   assert.equal((await response.json()).propsAvailability, "not_loaded");
 });
