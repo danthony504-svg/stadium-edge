@@ -41,6 +41,8 @@ function teamAlias(s: string): string {
   const n = stripClubNoise(s);
   if (!n) return n;
   // National teams
+  // Odds feed uses the old UMKC name; ESPN lists the same school as Kansas City Roos.
+  if (n === "umkc" || n === "umkc kangaroos" || n === "kansas city roos") return "kansas city roos";
   if (n === "usa" || n === "us" || n === "united states of america") return "united states";
   if (n === "korea republic" || n === "south korea" || n === "korea") return "korea";
   if (n === "ivory coast" || n === "cote d ivoire" || n === "cote divoire") return "cote divoire";
@@ -293,13 +295,21 @@ export function bindCoachOddsEvent<T extends CoachScheduleEvent>(
 ): T | undefined {
   const kickoff = Date.parse(odds.commenceTime);
   if (!Number.isFinite(kickoff)) return undefined;
-  const matches = games
+  const rank = (sides: "same" | "flipped") => games
     .filter(game => game.id && game.homeTeamId && game.awayTeamId &&
       sameSportFamily(odds.sport, game.sport) &&
-      [game.homeTeam, game.homeAbbr].some(name => name && teamsMatch(name, odds.homeTeam)) &&
-      [game.awayTeam, game.awayAbbr].some(name => name && teamsMatch(name, odds.awayTeam)))
+      [game.homeTeam, game.homeAbbr].some(name => name && teamsMatch(name, sides === "same" ? odds.homeTeam : odds.awayTeam)) &&
+      [game.awayTeam, game.awayAbbr].some(name => name && teamsMatch(name, sides === "same" ? odds.awayTeam : odds.homeTeam)))
     .map(game => ({ game, offset: Math.abs(Date.parse(game.startsAt) - kickoff) }))
     .filter(row => row.offset <= 60 * 60_000)
     .sort((a, b) => a.offset - b.offset);
-  return matches[0] && matches[0].offset !== matches[1]?.offset ? matches[0].game : undefined;
+  const matches = rank("same");
+  if (matches[0]) return matches[0].offset !== matches[1]?.offset ? matches[0].game : undefined;
+  // Providers disagree on home/away for neutral-site and venue-swapped college games.
+  // Return the ESPN game with its sides swapped so they line up with the odds event.
+  const flipped = rank("flipped");
+  if (!flipped[0] || flipped[0].offset === flipped[1]?.offset) return undefined;
+  const g = flipped[0].game;
+  return { ...g, homeTeam: g.awayTeam, awayTeam: g.homeTeam, homeAbbr: g.awayAbbr, awayAbbr: g.homeAbbr,
+    homeTeamId: g.awayTeamId, awayTeamId: g.homeTeamId };
 }
