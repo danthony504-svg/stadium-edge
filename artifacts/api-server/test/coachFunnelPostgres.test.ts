@@ -72,4 +72,13 @@ test("Postgres persists once per request and counts unreconciled writes on their
     "ops:odds-daily:2026-12-07:unreconciledCoachFunnels",
     "ops:odds-daily:2026-12-08:unreconciledCoachFunnels",
   ]);
+  const cap = await Promise.all([
+    persistCoachFunnel(run("cap-a", 2), after, 2),
+    persistCoachFunnel(run("cap-b", 2), after, 2),
+  ]);
+  assert.deepEqual([...cap].sort(), ["accepted", "capacity"]);
+  assert.equal(await persistCoachFunnel(run("fresh", 2), after, 2), "accepted");
+  assert.equal((await pool.query(
+    "SELECT count(*)::int AS total FROM public.app_kv WHERE starts_with(key, 'ops:coach-funnel:')",
+  )).rows[0].total, 2);
 });

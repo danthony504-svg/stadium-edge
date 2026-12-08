@@ -1,13 +1,34 @@
 import { logger } from "./logger.js";
 import type { parseCoachFunnelRecord } from "./coachFunnelContract.js";
 
+const FUNNEL_MAX_ROWS = 10_000;
+
 export async function persistCoachFunnel(
   record: NonNullable<ReturnType<typeof parseCoachFunnelRecord>>,
   now = new Date(),
-): Promise<void> {
+  maxRows = FUNNEL_MAX_ROWS,
+): Promise<"accepted" | "capacity"> {
   const { pool } = await import("@workspace/db");
   const utcDay = now.toISOString().slice(0, 10);
-  const result = await pool.query(
+  const client = await pool.connect();
+  let counted: number | null;
+  try {
+    await client.query("BEGIN");
+    // Serialize capacity admission across API instances. Count after acquiring
+    // the lock so each transaction sees the preceding committed insert.
+    await client.query("SELECT pg_advisory_xact_lock(641018, 1)");
+    const key = `ops:coach-funnel:${record.requestId}`;
+    const { rows: [state] } = await client.query<{ duplicate: boolean; full: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM public.app_kv WHERE key = $1) AS duplicate,
+              EXISTS (SELECT 1 FROM public.app_kv WHERE starts_with(key, 'ops:coach-funnel:')
+                      OFFSET $2 LIMIT 1) AS full`,
+      [key, maxRows - 1],
+    );
+    if (state.duplicate || state.full) {
+      await client.query("COMMIT");
+      return state.duplicate ? "accepted" : "capacity";
+    }
+    counted = (await client.query(
     `WITH written AS (
        INSERT INTO public.app_kv(key, value) VALUES ($1, $2::jsonb)
        ON CONFLICT(key) DO NOTHING RETURNING key
@@ -18,20 +39,28 @@ export async function persistCoachFunnel(
        value = to_jsonb((app_kv.value #>> '{}')::bigint + 1), updated_at = now()`,
     [`ops:coach-funnel:${record.requestId}`, JSON.stringify({ ...record, receivedAt: now.toISOString() }),
       `ops:odds-daily:${utcDay}:unreconciledCoachFunnels`, !record.reconciled],
-  );
-  if (result.rowCount && !record.reconciled) {
+    )).rowCount;
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (counted && !record.reconciled) {
     logger.error({
       requestId: record.requestId, remainder: record.remainder,
       unreconciledCohorts: record.cohorts.filter(row => row.remainder !== 0)
         .map(({ sport, marketType, lineKind, remainder }) => ({ sport, marketType, lineKind, remainder })),
     }, "Coach funnel failed reconciliation");
   }
+  return "accepted";
 }
 
 // Provisional retention for review. The cap is enforced on each cleanup run.
 export async function pruneCoachFunnels(
   now = new Date(),
-  { maxAgeDays = 7, maxRows = 10_000 } = {},
+  { maxAgeDays = 7, maxRows = FUNNEL_MAX_ROWS } = {},
 ): Promise<number> {
   const { pool } = await import("@workspace/db");
   const cutoff = new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString();

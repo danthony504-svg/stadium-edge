@@ -221,7 +221,10 @@ router.post("/reliability/coach-funnel", candidateTrackingLimiter, async (req, r
   const record = parseCoachFunnelRecord(req.body);
   if (!record) { res.status(400).json({ error: "invalid Coach funnel" }); return; }
   try {
-    await persistCoachFunnel(record);
+    const outcome = await persistCoachFunnel(record);
+    if (outcome === "capacity") {
+      res.status(503).json({ error: "Coach funnel retention capacity reached" }); return;
+    }
     res.status(202).json({ accepted: true, requestId: record.requestId, reconciled: record.reconciled });
   } catch {
     logger.error({ requestId: record.requestId }, "Coach funnel persistence failed");
