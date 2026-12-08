@@ -28,8 +28,10 @@ test("an earlier seating pass does not settle a quote", () => {
 test("refuses to finish while any ingested quote lacks a terminal disposition", () => {
   const ledger = createCoachQuoteLedger("request-c");
   const id = ledger.ingest({ ...main, sport: "nfl", marketType: "player_sacks", lineKind: "alternate" });
+  ledger.provisional(id, 1, "game_cap", "pass");
+  assert.deepEqual(ledger.unsettledQuotes(), [{ quoteId: id, stage: "game_cap" }]);
   assert.throws(() => ledger.finish(), /lacks a terminal disposition: request-c:1/);
-  ledger.settle(id, 0, "opponent_history_too_short");
+  ledger.settle(id, 1, "opponent_history_too_short");
   assert.equal(ledger.finish().rows.length, 1);
 });
 

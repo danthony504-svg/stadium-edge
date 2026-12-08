@@ -5499,6 +5499,7 @@ export async function fetchFullBoardPropPool(
   const poolKey = (e: PropPoolEntry) =>
     JSON.stringify([e.sport, e.eventId ?? e.game, e.athleteId ?? e.player, e.marketKey, e.line, e.side, e.odds, e.sportsbook]);
   const registerQuote = quoteLedger?.beginIngestion();
+  const seenInFetch = new Set<string>();
   const seen = new Set(basePool.map(poolKey));
   const out = [...basePool];
 
@@ -5574,6 +5575,28 @@ export async function fetchFullBoardPropPool(
       // Source of Coach board prop↔game labels: never stamp Away @ Home onto a
       // player who is not on either ESPN team id for this event.
       const usable = new Set(filterPropsForGameTeams(priced, ids?.homeTeamId, ids?.awayTeamId));
+      function addSide(row: PropPoolEntry, matchesTeam: boolean, validThreshold: boolean) {
+        const key = poolKey(row);
+        const sourceKey = JSON.stringify([key, !!row.alt]);
+        const repeated = seenInFetch.has(sourceKey);
+        seenInFetch.add(sourceKey);
+        if (registerQuote && quoteLedger) {
+          const quoteId = registerQuote(sourceKey, {
+            sport: g.sport, marketType: row.marketKey ?? "unknown", lineKind: row.alt ? "alternate" : "main",
+          });
+          row.coachQuoteId = quoteId;
+          if (quoteLedger.wasFilteredAtFetch(quoteId)) return;
+          if (!matchesTeam || !validThreshold || repeated) {
+            quoteLedger.settleFetchExclusion(quoteId, !matchesTeam ? "wrong_team"
+              : !validThreshold ? "threshold_unavailable" : "duplicate_quote");
+            return;
+          }
+        }
+        if (matchesTeam && validThreshold && !seen.has(key)) {
+          seen.add(key);
+          out.push(row);
+        }
+      }
       for (const p of registerQuote ? priced : usable) {
         const marketLabel = propMarketLabel(p.market);
         const athleteId = p.athleteId ?? null;
@@ -5606,14 +5629,7 @@ export async function fetchFullBoardPropPool(
             sportsbook: p.overBook ?? null,
             sourceUpdatedAt: p.overSourceUpdatedAt ?? null,
           };
-          const k = poolKey(row);
-          if (registerQuote) row.coachQuoteId = registerQuote(JSON.stringify([k, !!row.alt]), {
-            sport: g.sport, marketType: p.market, lineKind: row.alt ? "alternate" : "main",
-          });
-          if (usable.has(p) && !seen.has(k)) {
-            seen.add(k);
-            out.push(row);
-          }
+          addSide(row, usable.has(p), true);
         }
         const validUnder = p.line != null || isBinaryNullLineMarket(p.market);
         if ((validUnder || registerQuote) && p.underPrice != null) {
@@ -5626,14 +5642,7 @@ export async function fetchFullBoardPropPool(
             sportsbook: p.underBook ?? null,
             sourceUpdatedAt: p.underSourceUpdatedAt ?? null,
           };
-          const k = poolKey(row);
-          if (registerQuote) row.coachQuoteId = registerQuote(JSON.stringify([k, !!row.alt]), {
-            sport: g.sport, marketType: p.market, lineKind: row.alt ? "alternate" : "main",
-          });
-          if (validUnder && usable.has(p) && !seen.has(k)) {
-            seen.add(k);
-            out.push(row);
-          }
+          addSide(row, usable.has(p), validUnder);
         }
       }
     }

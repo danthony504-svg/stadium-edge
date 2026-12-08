@@ -10,7 +10,9 @@ export type CoachQuoteExclusion = CoachQuoteEvidenceFailure
   | "edge" | "grading_signals" | "correlation" | "player_cap" | "game_cap"
   | "binding" | "grounding" | "confidence" | "exposure" | "scoring_failed" | "deadline";
 
-type Disposition = "seated" | "qualified_not_seated" | CoachQuoteExclusion;
+type FetchExclusion = "duplicate_quote" | "wrong_team" | "threshold_unavailable";
+
+type Disposition = "seated" | "qualified_not_seated" | CoachQuoteExclusion | FetchExclusion;
 type RepeatedGate = "correlation" | "player_cap" | "game_cap";
 type QuoteLine = {
   sport: string;
@@ -23,6 +25,7 @@ type QuoteState = {
   line: QuoteLine;
   decisions: Map<number, Map<RepeatedGate, "pass" | "excluded">>;
   latestPass: number;
+  stage: string;
   terminal?: { pass: number; disposition: Disposition };
 };
 
@@ -40,7 +43,7 @@ export function createCoachQuoteLedger(requestId: string) {
   function ingest(line: QuoteLine): string {
     if (closed) throw new Error("Coach quote ledger is closed");
     const quoteId = `${requestId}:${quotes.size + 1}`;
-    quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0 });
+    quotes.set(quoteId, { quoteId, line: { ...line }, decisions: new Map(), latestPass: 0, stage: "board_fetch" });
     return quoteId;
   }
   return {
@@ -59,10 +62,21 @@ export function createCoachQuoteLedger(requestId: string) {
         return id;
       };
     },
+    wasFilteredAtFetch(quoteId: string): boolean {
+      const disposition = quotes.get(quoteId)?.terminal?.disposition;
+      return disposition === "duplicate_quote" || disposition === "wrong_team" || disposition === "threshold_unavailable";
+    },
+    settleFetchExclusion(quoteId: string, disposition: FetchExclusion) {
+      // The same provider response can be replayed by another request pass.
+      const previous = quotes.get(quoteId)?.terminal;
+      if (previous?.pass === 0 && previous.disposition === disposition) return;
+      pending(quoteId).terminal = { pass: 0, disposition };
+    },
     provisional(quoteId: string, pass: number, gate: RepeatedGate, result: "pass" | "excluded") {
       const quote = pending(quoteId);
       if (!Number.isSafeInteger(pass) || pass < quote.latestPass) throw new Error("Stale Coach quote pass");
       quote.latestPass = pass;
+      quote.stage = gate;
       let gates = quote.decisions.get(pass);
       if (!gates) quote.decisions.set(pass, gates = new Map());
       if (gates.has(gate)) throw new Error(`Repeated Coach quote gate in pass ${pass}: ${gate}`);
@@ -72,6 +86,11 @@ export function createCoachQuoteLedger(requestId: string) {
       const quote = pending(quoteId);
       if (!Number.isSafeInteger(pass) || pass < quote.latestPass) throw new Error("Stale Coach quote pass");
       quote.terminal = { pass, disposition };
+    },
+    unsettledQuotes() {
+      return [...quotes.values()].flatMap(quote =>
+        quote.terminal ? [] : [{ quoteId: quote.quoteId, stage: quote.stage }],
+      );
     },
     finish() {
       if (closed) throw new Error("Coach quote ledger is closed");

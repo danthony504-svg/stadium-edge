@@ -64,9 +64,21 @@ export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null
 
 export function parseCoachFunnelRecord(input: unknown) {
   if (!input || typeof input !== "object") return null;
-  const { requestId, cohorts } = input as Record<string, unknown>;
+  const { requestId, cohorts, unsettledQuotes = [] } = input as Record<string, unknown>;
   if (typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(requestId)
-      || !Array.isArray(cohorts) || cohorts.length > 256) return null;
+      || !Array.isArray(cohorts) || cohorts.length > 256
+      || !Array.isArray(unsettledQuotes) || unsettledQuotes.length > 1_000) return null;
+  const unsettled = [];
+  const quoteIds = new Set<string>();
+  for (const quote of unsettledQuotes) {
+    if (!quote || typeof quote !== "object") return null;
+    const { quoteId, stage } = quote as Record<string, unknown>;
+    if (typeof quoteId !== "string" || !quoteId.startsWith(`${requestId}:`)
+        || !/^[a-zA-Z0-9_-]{1,120}:[1-9][0-9]{0,7}$/.test(quoteId)
+        || quoteIds.has(quoteId) || !isKey(stage)) return null;
+    quoteIds.add(quoteId);
+    unsettled.push({ quoteId, stage });
+  }
   const rows = [];
   const seen = new Set<string>();
   for (const entry of cohorts) {
@@ -78,8 +90,8 @@ export function parseCoachFunnelRecord(input: unknown) {
     rows.push({ ...row, remainder: coachFunnelRemainder(row) });
   }
   return {
-    requestId, cohorts: rows,
+    requestId, cohorts: rows, unsettledQuotes: unsettled,
     remainder: rows.reduce((total, row) => total + row.remainder, 0),
-    reconciled: rows.every(row => row.remainder === 0),
+    reconciled: unsettled.length === 0 && rows.every(row => row.remainder === 0),
   };
 }

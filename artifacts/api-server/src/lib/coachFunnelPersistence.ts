@@ -49,7 +49,7 @@ export async function persistCoachFunnel(
   }
   if (counted && !record.reconciled) {
     logger.error({
-      requestId: record.requestId, remainder: record.remainder,
+      requestId: record.requestId, remainder: record.remainder, unsettledQuotes: record.unsettledQuotes,
       unreconciledCohorts: record.cohorts.filter(row => row.remainder !== 0)
         .map(({ sport, marketType, lineKind, remainder }) => ({ sport, marketType, lineKind, remainder })),
     }, "Coach funnel failed reconciliation");

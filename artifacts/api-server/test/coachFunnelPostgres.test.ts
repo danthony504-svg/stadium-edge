@@ -53,7 +53,7 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal(entries.get("ops:odds-daily:2026-12-08:unreconciledCoachFunnels")?.value, 1);
   assert.equal(error.mock.callCount(), 2);
   assert.deepEqual(error.mock.calls[0].arguments, [{
-    requestId: "unreconciled", remainder: 0,
+    requestId: "unreconciled", remainder: 0, unsettledQuotes: [],
     unreconciledCohorts: [
       { sport: "nba", marketType: "player_points", lineKind: "main", remainder: 1 },
       { sport: "nhl", marketType: "player_points", lineKind: "main", remainder: -1 },
@@ -81,4 +81,21 @@ test("Postgres persists once per request and counts unreconciled writes on their
   assert.equal((await pool.query(
     "SELECT count(*)::int AS total FROM public.app_kv WHERE starts_with(key, 'ops:coach-funnel:')",
   )).rows[0].total, 2);
+  const unsettled = parseCoachFunnelRecord({
+    requestId: "unsettled", cohorts: [run("balanced", 2).cohorts[0]],
+    unsettledQuotes: [{ quoteId: "unsettled:1", stage: "screening" }],
+  });
+  assert.ok(unsettled);
+  assert.equal(unsettled.reconciled, false);
+  assert.equal(await persistCoachFunnel(unsettled, after), "accepted");
+  const persisted = await pool.query("SELECT value FROM public.app_kv WHERE key = $1", ["ops:coach-funnel:unsettled"]);
+  assert.equal(persisted.rows[0].value.reconciled, false);
+  assert.deepEqual(persisted.rows[0].value.unsettledQuotes, unsettled.unsettledQuotes);
+  assert.deepEqual(error.mock.calls.at(-1)?.arguments, [{
+    requestId: "unsettled", remainder: 0, unreconciledCohorts: [],
+    unsettledQuotes: [{ quoteId: "unsettled:1", stage: "screening" }],
+  }, "Coach funnel failed reconciliation"]);
+  const daily = await pool.query("SELECT value FROM public.app_kv WHERE key = $1",
+    ["ops:odds-daily:2026-12-08:unreconciledCoachFunnels"]);
+  assert.equal(daily.rows[0].value, 2);
 });

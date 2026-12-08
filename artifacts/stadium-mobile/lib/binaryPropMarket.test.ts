@@ -57,4 +57,8 @@ test("Coach board fetch retries reuse quote IDs before filtering team, line and 
   assert.ok(first[0]?.coachQuoteId);
   assert.deepEqual(retry.map(row => row.coachQuoteId), first.map(row => row.coachQuoteId));
   assert.equal(ledger.size, 4);
+  ledger.settle(first[0]!.coachQuoteId!, 1, "seated");
+  assert.deepEqual(ledger.finish().rows.map(row => row.disposition), [
+    "seated", "duplicate_quote", "wrong_team", "threshold_unavailable",
+  ]);
 });
