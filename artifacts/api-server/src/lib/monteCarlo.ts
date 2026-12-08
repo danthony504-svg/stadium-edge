@@ -22,6 +22,13 @@ export const DEEP_SIMULATIONS = 10_000;
 export const DEFAULT_SIMULATIONS = DEEP_SIMULATIONS;
 export const PROP_SIM_MODEL_VERSION = "count-distribution-v3";
 export const PROP_COUNT_PRIOR_GAMES = 12;
+
+/**
+ * Share of sack events credited as half sacks. Measured on 2,278 recent NFL
+ * game-log rows for 275 defenders (Dec 2026): 302 whole sacks and 103 half
+ * sacks, so 103 / 405 = 0.254. A league-wide constant, not a per-player fit.
+ */
+export const SACK_HALF_SHARE = 0.25;
 export const PROP_RECENT_HISTORY_WEIGHTS = { latestFive: 0.7, precedingFive: 0.3 } as const;
 
 export type PropSimSide = "Over" | "Under";
@@ -374,12 +381,19 @@ export function drawPropStatSamples(
   const historicalStd = sampleStd(vals);
   const std = Math.max(historicalStd, mean * 0.12, 0.35);
   const discrete = ctx.discrete ?? false;
-  // Official sacks can be credited in half units.
-  const countStep = /^player_sacks(?:_alternate)?$/.test(ctx.market) ? 0.5 : 1;
+  const isSacks = /^player_sacks(?:_alternate)?$/.test(ctx.market);
+  const countStep = 1;
   const samples: number[] = new Array(simulations);
   for (let i = 0; i < simulations; i++) {
     let draw: number;
-    if (discrete && mean < 4) {
+    if (isSacks) {
+      // A sack event is a whole sack or, when shared, a half sack. Draw whole
+      // and half events separately so the half units are not independent
+      // Poisson events: that would halve the chance of a first full sack.
+      const eventRate = mean / (1 - SACK_HALF_SHARE / 2);
+      draw = poissonSample(eventRate * (1 - SACK_HALF_SHARE), rng) +
+        0.5 * poissonSample(eventRate * SACK_HALF_SHARE, rng);
+    } else if (discrete && mean < 4) {
       draw = countStep * poissonSample(mean / countStep, rng);
     } else if (discrete) {
       draw = Math.max(0, countStep * Math.round(normalSample(mean, std, rng) / countStep));
