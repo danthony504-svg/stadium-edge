@@ -1,16 +1,16 @@
 # AI COACH QA REPORT
 
-Generated: 2026-10-06T01:38:12.384Z
+Generated: 2026-12-08T21:14:49.326Z
 Seed: 6092026
 
 ## Summary
 
 | Metric | Count |
 |---|---|
-| Total tests | 15007 |
-| Passed | 15007 |
+| Total tests | 15283 |
+| Passed | 15283 |
 | Failed | 0 |
-| Warnings | 96 |
+| Warnings | 109 |
 
 ## By category
 
@@ -22,9 +22,9 @@ Seed: 6092026
 | fuzz_parser | 500 | 0 | 0 |
 | fuzz_sequential | 4762 | 0 | 0 |
 | mapping | 9 | 0 | 0 |
-| market_coverage | 450 | 0 | 82 |
-| parser | 8268 | 0 | 0 |
-| performance | 66 | 0 | 0 |
+| market_coverage | 510 | 0 | 94 |
+| parser | 8484 | 0 | 0 |
+| performance | 66 | 0 | 1 |
 | pipeline_counts | 8 | 0 | 0 |
 | provider_integrity | 10 | 0 | 0 |
 | recovery_alt | 3 | 0 | 0 |
@@ -186,6 +186,8 @@ Seed: 6092026
 
 | Sport | Market family | Request type | Status |
 |---|---|---|---|
+| mlb | nba_double_double | explicit_lock | PASS |
+| mlb | nba_triple_double | explicit_lock | PASS |
 | mlb | mlb_strikeouts | explicit_lock | PASS |
 | mlb | mlb_home_runs | explicit_lock | PASS |
 | mlb | mlb_hits_runs_rbis | explicit_lock | PASS |
@@ -206,7 +208,11 @@ Seed: 6092026
 | mlb | fb_receptions | explicit_lock | PASS |
 | mlb | fb_sacks | explicit_lock | PASS |
 | mlb | fb_pass_ints | explicit_lock | PASS |
+| mlb | fb_pass_tds | explicit_lock | PASS |
+| mlb | fb_rush_tds | explicit_lock | PASS |
+| mlb | fb_receiving_tds | explicit_lock | PASS |
 | mlb | fb_first_td | explicit_lock | PASS |
+| mlb | fb_anytime_td | explicit_lock | PASS |
 | mlb | fb_touchdowns | explicit_lock | PASS |
 | mlb | fb_field_goals | explicit_lock | PASS |
 | mlb | soccer_nhl_goal_scorer | explicit_lock | PASS |
@@ -231,6 +237,8 @@ Seed: 6092026
 | mlb | spreads | game_line | PASS |
 | mlb | totals | game_line | PASS |
 | mlb | game lines only | game_line | PASS |
+| wnba | nba_double_double | explicit_lock | PASS |
+| wnba | nba_triple_double | explicit_lock | PASS |
 | wnba | mlb_strikeouts | explicit_lock | PASS |
 | wnba | mlb_home_runs | explicit_lock | PASS |
 | wnba | mlb_hits_runs_rbis | explicit_lock | PASS |
@@ -238,15 +246,7 @@ Seed: 6092026
 | wnba | mlb_total_bases | explicit_lock | PASS |
 | wnba | mlb_rbis | explicit_lock | PASS |
 | wnba | mlb_hits | explicit_lock | PASS |
-| wnba | mlb_runs | explicit_lock | PASS |
-| wnba | fb_pass_yds | explicit_lock | PASS |
-| wnba | fb_rush_yds | explicit_lock | PASS |
-| wnba | fb_rec_yds | explicit_lock | PASS |
-| wnba | fb_pass_attempts | explicit_lock | PASS |
-| wnba | fb_rush_attempts | explicit_lock | PASS |
-| wnba | fb_longest_completion | explicit_lock | PASS |
-| wnba | fb_longest_reception | explicit_lock | PASS |
-| … | 390 more rows in JSON | … | … |
+| … | 450 more rows in JSON | … | … |
 
 ## Notes
 
@@ -254,5 +254,5 @@ Seed: 6092026
 - Live A/B terminal audit (fresh 5 leg vs soccer→5 leg) runs from coachQa.harness.test.ts — parser suites alone cannot pass while the async pipeline hangs.
 - Documented intentional inheritance: propsOnly only onto explicit slate-day refinements (`N … for tomorrow/tonight/today`). Bare `5 leg` after soccer/player-props must NOT inherit (RC1 fix).
 - Screenshot sequence stale propsOnly confirmed=false
-- Matrix size=3125; sequential seeds=13
+- Matrix size=3221; sequential seeds=13
 - No production Coach thresholds, selection, merge, deploy, OTA, or EAS build were changed.

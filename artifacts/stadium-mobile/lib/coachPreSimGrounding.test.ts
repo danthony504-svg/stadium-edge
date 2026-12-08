@@ -33,3 +33,15 @@ test("game labels with ambiguous ESPN identities do not fabricate team mapping",
  const pick={...row("Uncertain","MIN",game.name,"nhl"),playerTeamId:"21"};
  assert.equal(filterUngroundedCoachPropPool([pick],[game,{...game,id:"g2"}]).length,1);
 });
+
+test("ESPN 'Away at Home' names ground college players by team id despite opaque abbreviations",()=>{
+ const game={id:"g9",sport:"ncaab",name:"Wagner Seahawks at St. John's Red Storm",shortName:"WAG @ SJU",homeTeam:"St. John's Red Storm",awayTeam:"Wagner Seahawks",homeTeamId:"2599",awayTeamId:"2681",status:"pre",startsAt:"2026-12-09T00:00:00Z"};
+ const label="Wagner Seahawks @ St. John's Red Storm";
+ const rowC=(player:string,playerTeamId:string,teamAbbr="SJU")=>({...row(player,teamAbbr,label,"ncaab"),playerTeamId});
+ const result=filterUngroundedCoachPropPool([rowC("Ian Jackson","2599"),rowC("Visitor","2681","WAG"),rowC("Wrong team","77")],[game]);
+ assert.deepEqual(result.map(x=>x.player),["Ian Jackson","Visitor"]);
+});
+test("college abbreviation without a name map is unknown identity, pro mismatches still reject",()=>{
+ assert.equal(filterUngroundedCoachPropPool([row("College","SJU","Wagner Seahawks @ St. John's Red Storm","ncaab")]).length,1);
+ assert.equal(filterUngroundedCoachPropPool([row("Pro","NYY","Columbus Blue Jackets @ Minnesota Wild","nhl")]).length,0);
+});

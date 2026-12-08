@@ -12,9 +12,14 @@ export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: 
     if (entry.player?.trim() && entry.game?.trim() && !entry.teamAbbr?.trim()) return reject("missing_player_team");
     // Authoritative ESPN game team IDs, when available, outrank the display
     // abbreviation. Ambiguous game labels are not used for identity inference.
+    // ESPN names games "Away at Home" while odds labels use "Away @ Home";
+    // compare on a normalized label and on the home/away team names too.
+    const labelKey = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/\s+at\s+/g, " @ ").replace(/\s+/g, " ");
+    const entryLabel = labelKey(entry.game);
     const matchingGames = games.filter((g) =>
       g.sport?.toLowerCase() === entry.sport?.toLowerCase() &&
-      [g.name, g.shortName].some((n) => String(n ?? "").trim().toLowerCase() === entry.game.trim().toLowerCase()),
+      [g.name, g.shortName, g.awayTeam && g.homeTeam ? `${g.awayTeam} @ ${g.homeTeam}` : ""]
+        .some((n) => labelKey(n) !== "" && labelKey(n) === entryLabel),
     );
     const ownTeamId = String(entry.playerTeamId ?? "").trim();
     if (ownTeamId && matchingGames.length === 1) {
@@ -22,6 +27,10 @@ export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: 
       const home = String(game.homeTeamId ?? "").trim();
       const away = String(game.awayTeamId ?? "").trim();
       if (home && away && ownTeamId !== home && ownTeamId !== away) return reject("espn_player_team_mismatch");
+      // Authoritative ESPN id matches one side of this exact game. Display
+      // abbreviations (e.g. SJU for St. John's) often cannot be derived from
+      // the team name, so the label check below would wrongly drop the player.
+      if (home && away) return true;
     }
     return !pickHasPlayerGameGroundingMismatch({
       game: entry.game,
