@@ -36,7 +36,7 @@ const isKey = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value);
 const reasonSet = new Set<string>(coachFunnelExclusionReasons);
 
-export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null {
+function parseCohortShape(input: unknown): CoachFunnelCohort | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const row = input as Record<string, unknown>;
   const { unit, sport, marketType, lineKind, simulatedExclusions } = row;
@@ -47,9 +47,39 @@ export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null
   const countEntries = coachFunnelCounters.map(key => [key, row[key]] as const);
   if (countEntries.some(([, count]) => !isCount(count))) return null;
   const counts = Object.fromEntries(countEntries) as Counts;
-  const excluded = reasonEntries.reduce((total, [, count]) => total + (count as number), 0);
-  if (counts.simulated !== counts.qualified + excluded
-      || counts.linesScreened > counts.rawLinesLoaded
+  if (counts.linesScreened > counts.rawLinesLoaded
       || counts.rungsSharingDraw > counts.ladderRungs) return null;
   return { ...counts, unit, sport, marketType, lineKind, simulatedExclusions: Object.fromEntries(reasonEntries) as Reasons };
+}
+
+export function coachFunnelRemainder(row: CoachFunnelCohort): number {
+  return row.simulated - row.qualified
+    - Object.values(row.simulatedExclusions).reduce((total, count) => total + count, 0);
+}
+
+export function parseCoachFunnelCohort(input: unknown): CoachFunnelCohort | null {
+  const row = parseCohortShape(input);
+  return row && coachFunnelRemainder(row) === 0 ? row : null;
+}
+
+export function parseCoachFunnelRecord(input: unknown) {
+  if (!input || typeof input !== "object") return null;
+  const { requestId, cohorts } = input as Record<string, unknown>;
+  if (typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(requestId)
+      || !Array.isArray(cohorts) || cohorts.length > 256) return null;
+  const rows = [];
+  const seen = new Set<string>();
+  for (const entry of cohorts) {
+    const row = parseCohortShape(entry);
+    if (!row) return null;
+    const key = [row.sport, row.marketType, row.lineKind].join(":");
+    if (seen.has(key)) return null;
+    seen.add(key);
+    rows.push({ ...row, remainder: coachFunnelRemainder(row) });
+  }
+  return {
+    requestId, cohorts: rows,
+    remainder: rows.reduce((total, row) => total + row.remainder, 0),
+    reconciled: rows.every(row => row.remainder === 0),
+  };
 }

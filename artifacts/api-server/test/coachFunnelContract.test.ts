@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coachFunnelCounters, parseCoachFunnelCohort } from "../src/lib/coachFunnelContract.ts";
+import { coachFunnelCounters, parseCoachFunnelCohort, parseCoachFunnelRecord } from "../src/lib/coachFunnelContract.ts";
 
 function fixture() {
   return {
@@ -43,4 +43,19 @@ test("a simulated quote that fails scoring can reconcile as a named exclusion", 
     ...input,
     simulatedExclusions: { ...input.simulatedExclusions, scoring_failed: 0 },
   }), null);
+});
+
+test("preserves distinct signed cohort remainders even when they cancel", () => {
+  const record = parseCoachFunnelRecord({
+    requestId: "fixture-1",
+    cohorts: [{ ...fixture(), simulated: 22 }, { ...fixture(), sport: "nhl", simulated: 20 }],
+  });
+  assert.deepEqual(record?.cohorts.map(row => row.remainder), [1, -1]);
+  assert.equal(record?.remainder, 0);
+  assert.equal(record?.reconciled, false);
+});
+
+test("accepts reconciled records and rejects duplicate cohorts", () => {
+  assert.equal(parseCoachFunnelRecord({ requestId: "fixture-2", cohorts: [fixture()] })?.reconciled, true);
+  assert.equal(parseCoachFunnelRecord({ requestId: "fixture-3", cohorts: [fixture(), fixture()] }), null);
 });

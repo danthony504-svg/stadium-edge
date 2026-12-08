@@ -1,3 +1,5 @@
+import { parseCoachFunnelRecord } from "../lib/coachFunnelContract.js";
+import { persistCoachFunnel } from "../lib/coachFunnelPersistence.js";
 import { parseCoachCandidateChunk } from "../lib/coachCandidateTracking.js";
 import { coachBuildBreakdown } from "../lib/coachBuildBreakdown.js";
 /**
@@ -207,6 +209,21 @@ router.post("/reliability/coach-candidates", candidateTrackingLimiter, (req, res
   if (!chunk) { res.status(400).json({ error: "invalid candidate diagnostics" }); return; }
   logger.info({ candidateTracking: chunk }, "[coach-candidates] build breakdown chunk");
   res.status(202).json({ accepted: true, requestId: chunk.requestId, chunkIndex: chunk.chunkIndex });
+});
+
+router.post("/reliability/coach-funnel", candidateTrackingLimiter, async (req, res) => {
+  if (rawBodyTooLarge(req, 100_000)) {
+    res.status(413).json({ error: "payload too large" }); return;
+  }
+  const record = parseCoachFunnelRecord(req.body);
+  if (!record) { res.status(400).json({ error: "invalid Coach funnel" }); return; }
+  try {
+    await persistCoachFunnel(record);
+    res.status(202).json({ accepted: true, requestId: record.requestId, reconciled: record.reconciled });
+  } catch {
+    logger.error({ requestId: record.requestId }, "Coach funnel persistence failed");
+    res.status(503).json({ error: "Coach funnel persistence unavailable" });
+  }
 });
 
 /**
