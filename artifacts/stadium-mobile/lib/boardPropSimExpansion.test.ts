@@ -428,8 +428,8 @@ test("screening recall reports full-board misses on a synthetic ranked slate", (
   // Independent fixture ranks put four highly scored candidates past the early
   // screen. This exercises shortlist recall, not simulator accuracy.
   const ranksByFinalScore = [0, 1, 2, 3, 4, 120, 5, 6, 7, 170, 8, 9, 10, 190, 235];
-  const ranked = Array.from({ length: 240 }, (_, index) =>
-    propLeg(`Player ${index}`, 1.5, 130, false, 240 - index).pick);
+  const ranked = Array.from({ length: 400 }, (_, index) =>
+    propLeg(`Player ${index}`, 1.5, 130, false, 400 - index).pick);
   const fullBoardTop = ranksByFinalScore.map(rank => ranked[rank]!);
   for (const [legs, expectedMissed] of [[6, 1], [10, 1], [15, 1]] as const) {
     const limit = boardScanMaxPropsToSim(legs, ranked.length);
@@ -439,4 +439,16 @@ test("screening recall reports full-board misses on a synthetic ranked slate", (
     t.diagnostic(`${legs} legs: ${missed.length} of the full-board top ${legs} missed (shortlist ${limit})`);
     assert.equal(missed.length, expectedMissed);
   }
+});
+
+test("selectBoardPropSimCandidates tops up extra rungs only with spare budget", () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({
+    game: "WAG @ SJU", market: "Points", pick: `Jackson Over ${5.5 + i} Points`, odds: -200 + i * 40,
+    isProp: true, sport: "ncaab", player: "Jackson", propLine: 5.5 + i, propSide: "Over",
+    propIsAlt: i > 0, propMarketKey: "player_points",
+  }));
+  // Spare budget: all 8 lines on one ladder get tested.
+  assert.equal(selectBoardPropSimCandidates(rows(8), 20).selected.length, 8);
+  // Tight budget: the first-pass cap per ladder is unchanged and the budget is never exceeded.
+  assert.equal(selectBoardPropSimCandidates(rows(8), 3).selected.length, 3);
 });

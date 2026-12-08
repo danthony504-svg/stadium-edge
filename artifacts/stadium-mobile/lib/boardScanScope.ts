@@ -2,8 +2,13 @@
 // candidates and strand Coach on "finishing your ticket" forever.
 // Does not change qualification thresholds — only how many rows reach deep sim.
 
+/** Boards at or under this many prop rows are simulated in full. */
+export const SMALL_BOARD_FULL_SIM_ROWS = 300;
+
 /** Maximum shortlisted quote sides eligible for full simulation. */
 export function boardScanMaxPropsToSim(targetLegs: number, poolSize: number): number {
+  // Small boards are cheap to simulate in full, so every posted line is tested.
+  if (poolSize <= SMALL_BOARD_FULL_SIM_ROWS) return poolSize;
   return Math.min(poolSize, Math.max(100, Math.min(200, targetLegs * 15)));
 }
 
