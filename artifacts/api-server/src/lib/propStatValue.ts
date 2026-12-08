@@ -40,8 +40,10 @@ const MARKET_SINGLE: Record<string, string[]> = {
   player_saves: ["SV", "SAVES", "SAV"],
   player_goalie_saves: ["SV", "SAVES", "SAV"],
   player_goal_scorer_anytime: ["G"],
-  player_shots: ["SH"],
-  player_shots_on_target: ["SOT"],
+  // Soccer: StatMuse rows use SH / SOT; ESPN soccer game logs label the same
+  // columns SHOT / SOG and expose totalShots / shotsOnTarget machine names.
+  player_shots: ["SH", "SHOT", "totalShots"],
+  player_shots_on_target: ["SOT", "SOG", "shotsOnTarget"],
   // Football game logs repeat display labels such as YDS, TD, and LNG across
   // passing, rushing, and receiving. The history route retains ESPN's stable
   // machine field names alongside those labels, so use the unambiguous names
