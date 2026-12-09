@@ -14,6 +14,7 @@ import {
 import { logger } from "./lib/logger";
 import { getCronHealth } from "./lib/notifyJobs";
 import { startOddsCacheSeed } from "./lib/oddsColdStart.js";
+import { startPrebuildScheduler, stopPrebuildScheduler } from "./lib/prebuildScheduler.js";
 
 // On boot, surface the state of the Scheduled Deployment that drives every
 // time-based feature (push triggers + abandoned-Coach-build sweeper). If a
@@ -97,11 +98,13 @@ const server = app.listen(port, (err) => {
   void logCronHealthOnBoot();
   queueNcaafResearchValidation();
   queueNcaabResearchValidation();
+  startPrebuildScheduler();
 });
 
 process.once("SIGTERM", () => {
   stopNcaafResearchValidation();
   stopNcaabResearchValidation();
+  stopPrebuildScheduler();
   server.close(() => process.exit(0));
   const deadline = setTimeout(() => process.exit(0), 25_000);
   deadline.unref();
