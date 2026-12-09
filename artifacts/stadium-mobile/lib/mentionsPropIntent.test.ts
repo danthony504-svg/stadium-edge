@@ -225,13 +225,13 @@ test("World Cup parlay for today's matches uses tonight slate", () => {
   assert.ok(wantsTonightSlate(ask));
 });
 
-test("filterTomorrowSlatePicks keeps only tomorrow kickoffs", () => {
+test("filterTomorrowSlatePicks keeps only tomorrow kickoffs", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 8, 22, 48) });
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
   tomorrow.setHours(17, 35, 0, 0);
   const today = new Date();
   today.setHours(23, 0, 0, 0);
-  if (today.getTime() <= Date.now()) today.setDate(today.getDate() + 1);
   const kept = filterPicksForSlateDay(
     [{ startsAt: tomorrow.toISOString() }, { startsAt: today.toISOString() }],
     "tomorrow",
