@@ -5,6 +5,8 @@
  * qualification floors. Nothing is re-implemented, so the floors cannot drift.
  */
 import { parsedPickFromPoolEntry, propSimLookupKey } from "../../stadium-mobile/lib/propSelection.ts";
+import { propMarketLabel } from "../../stadium-mobile/lib/propMarketLabel.ts";
+import { teamDefensePack } from "../../stadium-mobile/lib/propDefenseEvidence.ts";
 import { attachPickScores } from "../../stadium-mobile/lib/pickScoreContext.ts";
 import {
   COACH_PIPELINE_VERSION,
@@ -29,29 +31,82 @@ import {
 
 type Loose = any;
 
+export type Coach3Event = {
+  sport: string;
+  home: string;
+  away: string;
+  startsAt: string;
+  homeTeamId?: string | null;
+  awayTeamId?: string | null;
+  homeAbbr?: string | null;
+  awayAbbr?: string | null;
+};
+
+/** One posted rung, as the server's quote store holds it. */
+export type Coach3Rung = {
+  player: string;
+  athleteId: string | null;
+  marketKey: string;
+  side: "Over" | "Under";
+  line: number;
+  price: number;
+  book: string | null;
+  alt: boolean;
+  eventId: string | null;
+  providerUpdatedAt: string | null;
+  playerTeamId?: string | null;
+  position?: string | null;
+  edge?: number | null;
+  bookSpread?: number | null;
+};
+
 export type Coach3GradeLeg = {
-  /** Mobile PropPoolEntry: the exact rung as posted by the book. */
-  entry: Loose;
-  /** Exact-market sim for that rung. */
+  rung: Coach3Rung;
   sim: { hitProbability: number | null; simulations: number | null; nullReason?: string | null };
 };
 
 export type Coach3GradeRequest = {
+  event: Coach3Event;
   legs: Coach3GradeLeg[];
-  /** Extra pool rows for scoring context (line shopping). Defaults to the legs. */
-  propPool?: Loose[];
-  realOdds?: Loose[];
+  /** Player history slices keyed Player#athleteId, built on the server. */
   playerHistory?: Record<string, Loose>;
-  oppRushDefense?: Record<string, Loose>;
-  espnGames?: Loose[];
-  /** Entries of game label to team ids. */
-  teamIdEntries?: Array<[string, Loose]>;
+  /** Raw team-defense payloads for the two teams, from the team-defense route. */
+  teamDefenses?: Array<{ teamId: string; teamName?: string | null; def: Loose }>;
+  realOdds?: Loose[];
   injuryTeams?: Loose[];
   mlbPlatoon?: Record<string, Loose>;
   mlbGameEnv?: Record<string, Loose>;
   matchupHistory?: Record<string, Loose>;
   matchupInjuries?: Record<string, Loose>;
 };
+
+export function poolEntryFromRung(event: Coach3Event, r: Coach3Rung): Loose {
+  const teamAbbr =
+    r.playerTeamId && r.playerTeamId === event.homeTeamId ? event.homeAbbr ?? null
+    : r.playerTeamId && r.playerTeamId === event.awayTeamId ? event.awayAbbr ?? null
+    : null;
+  return {
+    sport: event.sport,
+    game: `${event.away} @ ${event.home}`,
+    marketLabel: propMarketLabel(r.marketKey),
+    marketKey: r.marketKey,
+    player: r.player,
+    line: r.line,
+    side: r.side,
+    odds: r.price,
+    athleteId: r.athleteId,
+    playerTeamId: r.playerTeamId ?? null,
+    position: r.position ?? null,
+    teamAbbr,
+    startsAt: event.startsAt,
+    alt: r.alt,
+    eventId: r.eventId,
+    sportsbook: r.book,
+    sourceUpdatedAt: r.providerUpdatedAt,
+    edge: r.edge ?? null,
+    bookSpread: r.bookSpread ?? null,
+  };
+}
 
 export type Coach3GradeResult = {
   index: number;
@@ -72,25 +127,43 @@ export const COACH3_GRADER_FLOORS = {
 } as const;
 
 export function gradePropBatch(req: Coach3GradeRequest): Coach3GradeResult[] {
-  const teamIdMap = new Map<string, Loose>(req.teamIdEntries ?? []);
-  const propPool = req.propPool ?? req.legs.map((l) => l.entry);
+  const ev = req.event;
+  const gameLabel = `${ev.away} @ ${ev.home}`;
+  const sport = String(ev.sport).toLowerCase();
+  const teamIdEntries: Array<[string, Loose]> =
+    ev.homeTeamId && ev.awayTeamId
+      ? [[gameLabel, { sport, homeTeamId: ev.homeTeamId, awayTeamId: ev.awayTeamId, homeTeam: ev.home, awayTeam: ev.away }]]
+      : [];
+  const teamIdMap = new Map<string, Loose>(teamIdEntries);
+  const espnGames: Loose[] = [{
+    sport, homeTeam: ev.home, awayTeam: ev.away, homeTeamId: ev.homeTeamId ?? null, awayTeamId: ev.awayTeamId ?? null,
+    homeAbbr: ev.homeAbbr ?? null, awayAbbr: ev.awayAbbr ?? null,
+  }];
+  const oppRushDefense: Record<string, Loose> = {};
+  for (const t of req.teamDefenses ?? []) {
+    const slice = t.def ? teamDefensePack(t.def, t.teamName ?? null) : null;
+    if (slice) oppRushDefense[`${sport}#${t.teamId}`] = slice;
+  }
+  const entries = req.legs.map((l) => poolEntryFromRung(ev, l.rung));
+  const propPool = entries;
   const propSimulations = new Map<string, Loose>();
   const picks: Loose[] = [];
-  for (const leg of req.legs) {
-    const pick = parsedPickFromPoolEntry(leg.entry);
+  req.legs.forEach((leg, i) => {
+    const entry = entries[i]!;
+    const pick = parsedPickFromPoolEntry(entry);
     picks.push(pick);
-    const key = propSimLookupKey(pick, leg.entry);
-    if (!key) continue;
+    const key = propSimLookupKey(pick, entry);
+    if (!key) return;
     const prov = exactMarket10kProvenance({
       hitProbability: leg.sim.hitProbability,
       simulations: leg.sim.simulations,
-      sport: leg.entry.sport,
-      marketKey: leg.entry.marketKey,
+      sport: entry.sport,
+      marketKey: entry.marketKey,
       nullReason: leg.sim.nullReason ?? null,
-      athleteId: leg.entry.athleteId,
-      eventId: leg.entry.eventId,
-      side: leg.entry.side,
-      line: leg.entry.line,
+      athleteId: entry.athleteId,
+      eventId: entry.eventId,
+      side: entry.side,
+      line: entry.line,
     });
     propSimulations.set(key, {
       hitProbability: prov.hitProbability,
@@ -98,7 +171,7 @@ export function gradePropBatch(req: Coach3GradeRequest): Coach3GradeResult[] {
       simulations: leg.sim.simulations,
       probabilityProvenance: prov,
     });
-  }
+  });
 
   const scored = attachPickScores(picks, {
     realOdds: req.realOdds,
@@ -109,8 +182,8 @@ export function gradePropBatch(req: Coach3GradeRequest): Coach3GradeResult[] {
     injuryTeams: req.injuryTeams,
     mlbPlatoon: req.mlbPlatoon,
     mlbGameEnv: req.mlbGameEnv,
-    oppRushDefense: req.oppRushDefense,
-    espnGames: req.espnGames,
+    oppRushDefense,
+    espnGames,
     teamIdMap,
     propSimulations,
   });
@@ -136,17 +209,17 @@ export function gradePropBatch(req: Coach3GradeRequest): Coach3GradeResult[] {
       sport: sportKey,
       opponentTeamId: opponentTeamIdForProp({
         sport: sportKey, game: pick.game, teamAbbr: poolRow?.teamAbbr,
-        espnGames: req.espnGames, teamIdMap,
+        espnGames: espnGames, teamIdMap,
       }),
-      map: req.oppRushDefense,
+      map: oppRushDefense,
     });
     const ownPack = ownTeamPackForProp({
       sport: sportKey,
       ownTeamId: ownTeamIdForProp({
         sport: sportKey, game: pick.game, teamAbbr: poolRow?.teamAbbr,
-        espnGames: req.espnGames, teamIdMap,
+        espnGames: espnGames, teamIdMap,
       }),
-      map: req.oppRushDefense,
+      map: oppRushDefense,
     });
     const ph: Loose =
       (req.playerHistory &&

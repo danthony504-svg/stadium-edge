@@ -7,19 +7,45 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+export type Coach3Event = {
+  sport: string;
+  home: string;
+  away: string;
+  startsAt: string;
+  homeTeamId?: string | null;
+  awayTeamId?: string | null;
+  homeAbbr?: string | null;
+  awayAbbr?: string | null;
+};
+
+export type Coach3Rung = {
+  player: string;
+  athleteId: string | null;
+  marketKey: string;
+  side: "Over" | "Under";
+  line: number;
+  price: number;
+  book: string | null;
+  alt: boolean;
+  eventId: string | null;
+  providerUpdatedAt: string | null;
+  playerTeamId?: string | null;
+  position?: string | null;
+  edge?: number | null;
+  bookSpread?: number | null;
+};
+
 export type Coach3GradeLeg = {
-  entry: Record<string, unknown>;
+  rung: Coach3Rung;
   sim: { hitProbability: number | null; simulations: number | null; nullReason?: string | null };
 };
 
 export type Coach3GradeRequest = {
+  event: Coach3Event;
   legs: Coach3GradeLeg[];
-  propPool?: unknown[];
-  realOdds?: unknown[];
   playerHistory?: Record<string, unknown>;
-  oppRushDefense?: Record<string, unknown>;
-  espnGames?: unknown[];
-  teamIdEntries?: Array<[string, unknown]>;
+  teamDefenses?: Array<{ teamId: string; teamName?: string | null; def: unknown }>;
+  realOdds?: unknown[];
   injuryTeams?: unknown[];
   mlbPlatoon?: Record<string, unknown>;
   mlbGameEnv?: Record<string, unknown>;

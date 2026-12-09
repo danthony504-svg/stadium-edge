@@ -14,6 +14,8 @@ export type EventMeta = {
   startsAt: string;
   homeTeamId?: string | null;
   awayTeamId?: string | null;
+  homeAbbr?: string | null;
+  awayAbbr?: string | null;
 };
 
 export type StoredQuote = {
@@ -32,6 +34,11 @@ export type StoredQuote = {
   /** Provider last_update; null means the quote age cannot be verified. */
   providerUpdatedAt: string | null;
   fetchedAt: number;
+  /** Scoring context carried from the props row. Never invented; null when absent. */
+  playerTeamId: string | null;
+  position: string | null;
+  edge: number | null;
+  bookSpread: number | null;
 };
 
 export type Ladder = {
@@ -89,6 +96,10 @@ export class QuoteStore {
           alt: row.alt === true,
           providerUpdatedAt: stamp(side === "Over" ? row.overSourceUpdatedAt : row.underSourceUpdatedAt),
           fetchedAt,
+          playerTeamId: typeof row.playerTeamId === "string" && row.playerTeamId ? row.playerTeamId : row.playerTeamId != null ? String(row.playerTeamId) : null,
+          position: typeof row.position === "string" && row.position ? row.position : null,
+          edge: row.evSide === side && finite(row.edge) ? row.edge : null,
+          bookSpread: finite(side === "Over" ? row.overSpread : row.underSpread) ? (side === "Over" ? row.overSpread : row.underSpread) as number : null,
         });
       }
     }

@@ -51,7 +51,7 @@ export async function runQuoteTick(deps: QuoteLoopDeps): Promise<QuoteTickResult
 }
 
 type GameRow = { id: string; startsAt: string; status?: string; state?: string | null;
-  homeTeam: string | null; awayTeam: string | null; homeTeamId?: string | null; awayTeamId?: string | null };
+  homeTeam: string | null; awayTeam: string | null; homeTeamId?: string | null; awayTeamId?: string | null; homeAbbr?: string | null; awayAbbr?: string | null };
 
 function apiBase(): string {
   return `http://127.0.0.1:${process.env.PORT || "5000"}/api`;
@@ -80,7 +80,8 @@ async function listUpcomingEvents(): Promise<EventMeta[]> {
       if (state === "post" || status === "final" || !g.homeTeam || !g.awayTeam) continue;
       if (!MARKETS_BY_SPORT[sport]) continue;
       events.push({ sport, gameId: g.id, home: g.homeTeam, away: g.awayTeam, startsAt: g.startsAt,
-        homeTeamId: g.homeTeamId ?? null, awayTeamId: g.awayTeamId ?? null });
+        homeTeamId: g.homeTeamId ?? null, awayTeamId: g.awayTeamId ?? null,
+        homeAbbr: g.homeAbbr ?? null, awayAbbr: g.awayAbbr ?? null });
     }
   }
   eventListCache = { at: Date.now(), events };
