@@ -46,14 +46,15 @@ test("HR exhaust boards get a longer prop-phase deadline", () => {
 });
 
 test("generic tickets shortlist a bounded share of a 16,912-side board", () => {
-  assert.equal(boardScanMaxPropsToSim(6, 16_912), 100);
-  assert.equal(boardScanMaxPropsToSim(10, 16_912), 150);
-  assert.equal(boardScanMaxPropsToSim(15, 16_912), 200);
+  assert.equal(boardScanMaxPropsToSim(6, 16_912), 360);
+  assert.equal(boardScanMaxPropsToSim(10, 16_912), 600);
+  assert.equal(boardScanMaxPropsToSim(15, 16_912), 600);
   assert.equal(boardScanMaxPropsToSim(6, 35), 35);
 });
 
 test("small boards are simulated in full, large boards keep the capped budget", () => {
   assert.equal(boardScanMaxPropsToSim(7, 263), 263);
   assert.equal(boardScanMaxPropsToSim(7, 300), 300);
-  assert.equal(boardScanMaxPropsToSim(7, 301), 105);
+  assert.equal(boardScanMaxPropsToSim(7, 301), 301);
+  assert.equal(boardScanMaxPropsToSim(7, 2488), 420);
 });

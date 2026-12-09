@@ -9,7 +9,9 @@ export const SMALL_BOARD_FULL_SIM_ROWS = 300;
 export function boardScanMaxPropsToSim(targetLegs: number, poolSize: number): number {
   // Small boards are cheap to simulate in full, so every posted line is tested.
   if (poolSize <= SMALL_BOARD_FULL_SIM_ROWS) return poolSize;
-  return Math.min(poolSize, Math.max(100, Math.min(200, targetLegs * 15)));
+  // Large boards: the sim loop still stops at the ticket target or the prop-phase
+  // deadline, so a wider shortlist only costs time when the ticket is short.
+  return Math.min(poolSize, Math.max(300, Math.min(600, targetLegs * 60)));
 }
 
 /** Per-batch deep prop-sim wall timeout (ms).

@@ -431,7 +431,7 @@ test("screening recall reports full-board misses on a synthetic ranked slate", (
   const ranked = Array.from({ length: 400 }, (_, index) =>
     propLeg(`Player ${index}`, 1.5, 130, false, 400 - index).pick);
   const fullBoardTop = ranksByFinalScore.map(rank => ranked[rank]!);
-  for (const [legs, expectedMissed] of [[6, 1], [10, 1], [15, 1]] as const) {
+  for (const [legs, expectedMissed] of [[6, 0], [10, 0], [15, 0]] as const) {
     const limit = boardScanMaxPropsToSim(legs, ranked.length);
     const { selected } = selectBoardPropSimCandidates(ranked, limit);
     const kept = new Set(selected);
