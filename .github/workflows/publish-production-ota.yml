@@ -12,6 +12,10 @@ on:
         description: Roll back to embedded bundle before publishing (clears corrupt OTA)
         required: false
         default: "0"
+      coach_jit_refresh:
+        description: Bundle Coach build-time quote refresh (EXPO_PUBLIC_COACH_JIT_REFRESH). 1 = on, 0 = off. Needs COACH_JIT_REFRESH_ENABLED=1 on the API to take effect.
+        required: false
+        default: "1"
       runtime_version:
         description: Optional Expo runtimeVersion override for this run only (blank = use app.json, currently 1.1.0). Mismatch fails closed.
         required: false
@@ -93,6 +97,7 @@ jobs:
           EXPO_PUBLIC_APP_REVIEW_MODE: "false"
           EXPO_PUBLIC_OTA_BOOTSTRAP: "true"
           EXPO_PUBLIC_OTA_USER_BANNER: "true"
+          EXPO_PUBLIC_COACH_JIT_REFRESH: ${{ github.event.inputs.coach_jit_refresh || '1' }}
           EXPO_PUBLIC_GIT_COMMIT: ${{ github.sha }}
           EXPO_PUBLIC_DEPLOY_MESSAGE: DEPLOY-VERIFY ${{ github.sha }}-${{ github.run_id }}
         run: pnpm exec expo export --platform ios --output-dir /tmp/expo-ota-check
@@ -105,6 +110,7 @@ jobs:
           EXPO_PUBLIC_APP_REVIEW_MODE: "false"
           EXPO_PUBLIC_OTA_BOOTSTRAP: "true"
           EXPO_PUBLIC_OTA_USER_BANNER: "true"
+          EXPO_PUBLIC_COACH_JIT_REFRESH: ${{ github.event.inputs.coach_jit_refresh || '1' }}
           EXPO_PUBLIC_GIT_COMMIT: ${{ github.sha }}
           EXPO_PUBLIC_DEPLOY_MESSAGE: DEPLOY-VERIFY ${{ github.sha }}-${{ github.run_id }}
           ROLLBACK_EMBEDDED: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_embedded || '0' }}
