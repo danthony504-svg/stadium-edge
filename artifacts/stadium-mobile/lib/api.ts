@@ -5545,6 +5545,7 @@ export async function fetchFullBoardPropPool(
       const { r, ids } = fetched;
       const game = `${g.awayTeam} @ ${g.homeTeam}`;
       const priced = (r.props ?? []).filter((p) => p.overPrice != null || p.underPrice != null);
+      circuit.noteEvent(r.source === "coach_odds_cache_miss", priced.length > 0);
       // Source of Coach board prop↔game labels: never stamp Away @ Home onto a
       // player who is not on either ESPN team id for this event.
       const usable = filterPropsForGameTeams(priced, ids?.homeTeamId, ids?.awayTeamId);

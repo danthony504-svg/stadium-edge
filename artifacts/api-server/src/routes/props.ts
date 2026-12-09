@@ -1192,6 +1192,7 @@ router.get("/sports/props", withOddsRequestTelemetry, async (req, res): Promise<
     if (err instanceof CoachOddsCacheMiss) {
       res.json(buildPropsResponsePayload({
         home: homeName || null, away: awayName || null, props: [], sport, identity: identityDiag,
+        source: "coach_odds_cache_miss",
       }));
       return;
     }

@@ -5,6 +5,10 @@ export type CoachPropBoardHealth = {
   propLoadMs: number;
   circuitOpen: boolean;
   quotaResetAt?: string;
+  /** Events answered from an empty server odds cache (no props loaded for them). */
+  cacheMissEvents?: number;
+  /** Events that returned at least one priced prop. */
+  eventsWithProps?: number;
 };
 
 export function createCoachPropBoardHealth(
@@ -18,8 +22,11 @@ export function createCoachPropBoardHealth(
   let consecutive502 = 0;
   let circuitOpen = false;
   let quotaResetAt: string | undefined;
+  let cacheMissEvents = 0;
+  let eventsWithProps = 0;
   const snapshot = (): CoachPropBoardHealth => ({
     attempts, gatewayFailures, failedAttemptMs, propLoadMs: now() - startedAt, circuitOpen, ...(quotaResetAt ? { quotaResetAt } : {}),
+    ...(cacheMissEvents ? { cacheMissEvents } : {}), ...(eventsWithProps ? { eventsWithProps } : {}),
   });
   return {
     allowsAttempt: () => !circuitOpen,
@@ -33,6 +40,10 @@ export function createCoachPropBoardHealth(
         circuitOpen = true;
         onOpen?.(snapshot());
       }
+    },
+    noteEvent(cacheMiss: boolean, hadProps: boolean) {
+      if (cacheMiss) cacheMissEvents++;
+      if (hadProps) eventsWithProps++;
     },
     snapshot,
   };
@@ -52,6 +63,11 @@ export function propBoardPauseMessage(health?: CoachPropBoardHealth): string {
       return `Prop data paused until the provider quota resets (${reset} Central).`;
     }
     return "Prop data paused until the provider quota resets.";
+  }
+  // Server odds cache empty (for example just after a restart): say so rather than
+  // reporting that no usable odds exist.
+  if (health?.cacheMissEvents && !health.eventsWithProps) {
+    return "Prop odds are still loading on the server after a restart. Try again in a minute.";
   }
   return health?.circuitOpen ? "Prop markets unavailable right now." : "";
 }
