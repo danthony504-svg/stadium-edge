@@ -17,3 +17,23 @@ test('football receiving evidence uses unique named group team totals, never pas
  const ambiguous=boxes.map(b=>({...b,boxscore:{...b.boxscore,players:[...b.boxscore.players,...b.boxscore.players]}}));
  assert.equal(aggregateOpponentMarkets('nfl','a',ambiguous,Date.parse('2026-10-20')).some(r=>r.market==='player_receptions'),false);
 });
+
+test('nhl assists and points come from complete skater rows only', () => {
+  const skater = (team: string, g: string[], a: string[]) => ({ team: { id: team }, statistics: [
+    { name: 'forwards', labels: ['G', 'A'], athletes: g.slice(0, 2).map((x, i) => ({ stats: [x, a[i]!] })) },
+    { name: 'defenses', labels: ['G', 'A'], athletes: g.slice(2).map((x, i) => ({ stats: [x, a[i + 2]!] })) },
+  ] });
+  const mk = (i: number, oppGoals: string, rowGoals: string[]) => ({
+    header: { id: String(i), competitions: [{ date: `2026-10-0${i}T00:00Z`, status: { type: { completed: true } },
+      competitors: [{ team: { id: 'D' }, score: '1' }, { team: { id: 'O' }, score: oppGoals }] }] },
+    boxscore: { teams: [{ team: { id: 'O' }, statistics: [{ name: 'shotsTotal', value: 30 }] }],
+      players: [skater('O', rowGoals, ['1', '1', '1', '0'])] },
+  });
+  const ok = [1, 2, 3].map(i => mk(i, '3', ['1', '1', '1', '0']));
+  const rows = aggregateOpponentMarkets('nhl', 'D', ok, Date.parse('2026-10-20'));
+  assert.equal(rows.find(r => r.market === 'player_assists')?.perGame, 3);
+  assert.equal(rows.find(r => r.market === 'player_points')?.perGame, 6);
+  // Goals in the rows do not match the final score: roster rows are incomplete, so withhold.
+  const bad = [1, 2, 3].map(i => mk(i, '5', ['1', '1', '1', '0']));
+  assert.ok(!aggregateOpponentMarkets('nhl', 'D', bad, Date.parse('2026-10-20')).some(r => r.market === 'player_assists' || r.market === 'player_points'));
+});

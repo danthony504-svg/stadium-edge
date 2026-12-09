@@ -1,6 +1,6 @@
 /** Verified team-level context. A team total is never an individual projection. */
 export type MarketAllowanceRow={games?:Array<{eventId:string;date:string;value:number}>;market:string;perGame:number;sampleSize:number;firstGame:string;lastGame:string;scope:'team_allowed'|'team_offensive_exposure';source:string};
-export type MarketAllowanceBox={header?:{id?:string;competitions?:Array<{date?:string;status?:{type?:{completed?:boolean}};competitors?:Array<{team?:{id?:string};score?:string|number}>}>};boxscore?:{players?:Array<{team?:{id?:string};statistics?:Array<{name?:string;labels?:string[];totals?:string[]}>}>;teams?:Array<{team?:{id?:string};statistics?:Array<{name?:string;value?:number|string;displayValue?:string}>}>}};
+export type MarketAllowanceBox={header?:{id?:string;competitions?:Array<{date?:string;status?:{type?:{completed?:boolean}};competitors?:Array<{team?:{id?:string};score?:string|number}>}>};boxscore?:{players?:Array<{team?:{id?:string};statistics?:Array<{name?:string;labels?:string[];totals?:string[];athletes?:Array<{stats?:string[]}>}>}>;teams?:Array<{team?:{id?:string};statistics?:Array<{name?:string;value?:number|string;displayValue?:string}>}>}};
 type Rule={market:string;fields:string[][];scope:'team_allowed'|'team_offensive_exposure'};
 const rule=(market:string,fields:string[][],scope:Rule['scope']='team_allowed'):Rule=>({market,fields,scope});
 export function opponentMarketRules(sport:string):Rule[]{
@@ -45,6 +45,22 @@ export function aggregateOpponentMarkets(sport:string,teamId:string,boxes:Market
     add('receiving','REC','receptions');
     add('receiving','YDS','receivingYards');
     add('rushing','CAR','rushingAttempts');
+   }
+   // NHL team statistics carry no assists. Sum the skater rows only when both
+   // skater groups are present and their goals add up to the final score, which
+   // proves the roster rows are complete. Anything else is withheld.
+   if(sport==='nhl'&&!statRows.some(s=>s.name==='assists')){
+    const groups=(b.boxscore?.players??[]).filter(p=>p.team?.id===target).flatMap(p=>p.statistics??[]).filter(g=>g.name==='forwards'||g.name==='defenses');
+    const score=Number(c.competitors?.find(t=>t.team?.id===target)?.score);
+    const one=(n:string)=>groups.filter(g=>g.name===n).length===1;
+    if(one('forwards')&&one('defenses')&&Number.isSafeInteger(score)){
+     let goals=0,assists=0,ok=true;
+     for(const g of groups){const L=g.labels??[],gi=L.indexOf('G'),ai=L.indexOf('A');
+      if(gi<0||ai<0||L.lastIndexOf('G')!==gi||L.lastIndexOf('A')!==ai||!g.athletes?.length){ok=false;break;}
+      for(const a of g.athletes){const gv=a.stats?.[gi],av=a.stats?.[ai];if(gv==null||av==null||!/^\d+$/.test(gv)||!/^\d+$/.test(av)){ok=false;break;}goals+=Number(gv);assists+=Number(av);}
+      if(!ok)break;}
+     if(ok&&goals===score)statRows=[...statRows,{name:'assists',value:assists}];
+    }
    }
    // Explicit ESPN made/attempted pair fields, never inferred from percentages.
    const pair=(name:string,pattern:RegExp,names:string[])=>{const cells=statRows.filter(s=>s.name===name);if(cells.length!==1)return;const match=String(cells[0]!.displayValue??cells[0]!.value??'').match(pattern);if(!match)return;names.forEach((name,i)=>{if(!statRows.some(s=>s.name===name))statRows=[...statRows,{name,value:Number(match[i+1])}];});};
