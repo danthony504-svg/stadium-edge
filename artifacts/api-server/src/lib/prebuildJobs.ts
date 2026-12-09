@@ -1,4 +1,5 @@
 import { opponentMarketAllowance } from "./loadOpponentMarketAllowance.js";
+import { opponentMarketRules } from "./opponentMarketAllowance.js";
 import { warmPreparedGameContexts } from "./preparedGameContext.js";
 import { loadAuthoritativePlayerHistory } from "./authoritativePlayerHistory";
 import { fetchEspnInjuries } from "./espnInjuries";
@@ -175,13 +176,18 @@ async function warmSport(
     if (result?.history) histories++;
   });
   let opponentTeams = 0;
-  if (sport === "nba") {
+  // Coach reads opponent evidence from cache only, so warm it for every sport
+  // that has opponent market rules, not just NBA. Both variants are read by
+  // /defense. Box scores are ESPN reads (no Odds API credits) and are cached
+  // per event, so the second variant is cheap.
+  if (opponentMarketRules(sport).length) {
     const cutoff = Date.now() + 48 * 60 * 60_000;
     const ids = [...new Set(future.filter(g => Date.parse(g.startsAt) <= cutoff)
       .flatMap(g => [g.homeTeamId, g.awayTeamId]))]
-      .filter((id): id is string => Boolean(id)).slice(0, 24);
+      .filter((id): id is string => Boolean(id)).slice(0, sport === "ncaab" ? 40 : 24);
     await pooled(ids, 2, async id => {
       if ((await opponentMarketAllowance(sport, id, true)).length) opponentTeams++;
+      await opponentMarketAllowance(sport, id, true, true);
     });
   }
   const contexts = await warmPreparedGameContexts(sport, rows);
