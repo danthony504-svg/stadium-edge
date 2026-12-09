@@ -1,5 +1,6 @@
 import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
 import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
+import { JIT_MIN_REMAINING_MS, jitPickKey, jitRefreshEnabled, refreshQualifiedQuotes, type JitQuoteMap } from "./jitQuoteRefresh.ts";
 import { createCoachWorkPhases, type CoachWorkPhases } from "./coachWorkPhases.ts";
 import { summarizeCoachGameLineDecisions } from "../coachGameLineProgress.ts";
 import { propBoardPauseMessage, type CoachPropBoardHealth } from "../coachPropBoardHealth.ts";
@@ -1962,6 +1963,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     ].filter(Boolean).join("\n\n");
   };
   let expiredQuotes = false;
+  let jitQuotes: JitQuoteMap = new Map();
   let indexedPool: CoachTimingBoard["propPool"];
   let lookupProp = createExactPropPoolLookup<PropPoolEntry>([]);
   function applyQuoteAge(pick: ParsedPick): ParsedPick & { maxQuoteAgeMinutes: number } {
@@ -1976,7 +1978,9 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         row.game === pick.game && row.market === market && row.pick === selection &&
         row.odds === odds && row.startsAt === pick.startsAt);
     const quote = pick.isProp ? lookupProp(pick) : gameQuote(pick.pick, pick.market, pick.odds);
-    const sourceUpdatedAt = quote ? quote.sourceUpdatedAt : pick.sourceUpdatedAt;
+    const jit = pick.isProp ? jitQuotes.get(jitPickKey(pick)) : undefined;
+    const fresh = jit && jit !== "moved" ? jit : undefined;
+    const sourceUpdatedAt = fresh ? fresh.sourceUpdatedAt : quote ? quote.sourceUpdatedAt : pick.sourceUpdatedAt;
     const maxQuoteAgeMinutes = coachQuoteMaxAgeMinutes(pick.market, pick.isProp, pick.propIsAlt, pick.startsAt);
     const freshRung = (rung: NonNullable<ParsedPick["simAltLines"]>[number] | NonNullable<NonNullable<ParsedPick["altOptions"]>["cushion"]>) => {
       const market = rung.market ?? pick.market;
@@ -1995,7 +1999,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         if (rung && !freshRung(rung)) delete altOptions[type];
       }
     }
-    return { ...pick, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
+    return { ...pick, odds: fresh ? fresh.price : pick.odds, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
       simAltLines: pick.simAltLines?.filter(freshRung) };
   }
   const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({
@@ -2008,6 +2012,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     },
     picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
+    if (p.isProp && jitQuotes.get(jitPickKey(p)) === "moved") issues.push("quote_moved");
     const freshnessFailure = coachQuoteRejection(p);
     if (freshnessFailure) {
       expiredQuotes = true;
@@ -2117,6 +2122,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         },
       });
     }, coachRemainingBudgetMs(requestStartedAtMs, budgetMs), opts.signal);
+    if (jitRefreshEnabled() && !opts.signal.aborted) {
+      const remainingMs = coachRemainingBudgetMs(requestStartedAtMs, budgetMs);
+      if (remainingMs >= JIT_MIN_REMAINING_MS) {
+        const aged = [...result.picks, ...(result.timedOut ? [...lastQualified, ...lastCutoffCandidates] : [])].map(applyQuoteAge);
+        jitQuotes = await refreshQualifiedQuotes(aged, { signal: opts.signal, timeoutMs: remainingMs - 1_000 });
+      }
+    }
     const scopedPicks = safePicks(result.picks);
     const mixUnavailable = scopedPicks.length > 0 && !satisfiesExplicitGamePropMix(opts.askText, scopedPicks);
     const buffered = result.timedOut ? safePicks(lastQualified.length >= lastCutoffCandidates.length
