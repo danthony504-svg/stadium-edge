@@ -32,7 +32,7 @@ for (const sport of ["nba", "wnba", "ncaab", "nfl", "ncaaf", "nhl", "mlb", "socc
       assert.equal(inputs.oddsGames.length, 0);
       assert.equal(propCalls, 0);
       assert.deepEqual(inputs.boardAvailability, {failedSports: 0, receivedGames: 3,
-        startedGames: 2, outsideHorizonGames: 1, invalidStartGames: 0, pregameGames: 0});
+        startedGames: 2, outsideHorizonGames: 1, invalidStartGames: 0, pregameGames: 0, requestedSports: 1});
       assert.equal(emptyCoachBoardReason(inputs.boardAvailability)?.code, "NO_UPCOMING_ODDS");
     } finally { globalThis.fetch = previous; }
   });
@@ -173,3 +173,46 @@ for (const reverse of [false, true]) {
     }
   });
 }
+
+test("a dropped odds request is retried once and the retry result is used", async () => {
+  const previous = globalThis.fetch;
+  let oddsCalls = 0;
+  const upcoming = new Date(Date.now() + 3600_000).toISOString();
+  globalThis.fetch = async input => {
+    const url = String(input);
+    if (url.includes("/sports/odds?")) {
+      oddsCalls++;
+      return oddsCalls === 1
+        ? new Response("unavailable", { status: 503 })
+        : new Response(JSON.stringify([{ id: "a".repeat(32), sport: "nba", homeTeam: "A", awayTeam: "B", commenceTime: upcoming, markets: [] }]));
+    }
+    return new Response(JSON.stringify(url.includes("live-odds") ? { games: [], odds: [] } : []));
+  };
+  try {
+    const inputs = await loadScanInputs(new AbortController().signal, 10, "10 leg NBA");
+    assert.equal(oddsCalls, 2);
+    assert.equal(inputs.boardAvailability.failedSports, 0);
+    assert.equal(inputs.boardAvailability.receivedGames, 1);
+  } finally { globalThis.fetch = previous; }
+});
+
+test("an empty board across every sport is retried once, then reported as a load failure", async () => {
+  const previous = globalThis.fetch;
+  let oddsCalls = 0;
+  globalThis.fetch = async input => {
+    const url = String(input);
+    if (url.includes("/sports/odds?")) oddsCalls++;
+    return new Response(JSON.stringify(url.includes("live-odds") ? { games: [], odds: [] } : []));
+  };
+  try {
+    const inputs = await loadScanInputs(new AbortController().signal, 9, "9 leg");
+    const sports = inputs.boardAvailability.requestedSports!;
+    assert.ok(sports >= 5);
+    assert.equal(oddsCalls, sports * 2);
+    assert.equal(emptyCoachBoardReason(inputs.boardAvailability)?.code, "ODDS_BOARD_LOAD_FAILED");
+  } finally { globalThis.fetch = previous; }
+});
+
+test("one empty league is not called a load failure", () => {
+  assert.equal(emptyCoachBoardReason(summarizeCoachBoard([], 0, 1)), null);
+});
