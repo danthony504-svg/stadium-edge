@@ -1,5 +1,6 @@
 /** Manual live-data replay. Run from stadium-mobile with:
  * EXPO_PUBLIC_DOMAIN=stadium-edge.onrender.com node --import ./test/register-hooks.mjs scripts/audit-coach-prop-delivery.mjs '7 leg' audit
+ * The leg count is read from the ask text ('9 leg', '15-leg', '12 legs'); it defaults to 7 when the ask has none.
  * Uses production selection and terminal checks; only native UI/network adapters
  * are replaced by the existing test resolver. Reliability/learning POSTs are
  * suppressed. Does not publish or measure native iPhone rendering speed.
@@ -8,7 +9,8 @@ import {writeFileSync} from 'node:fs';
 import {buildCoachParlay} from '../lib/coach/buildParlay.ts';
 import {resolveCoachTerminalPicks,coachTerminalTicketIsComplete} from '../lib/coachTicketHold.ts';
 import {latestCoachPropAudit} from '../lib/coachPropAudit.ts';
-const ask=process.argv[2]||'7 leg',label=(process.argv[3]||'audit').replace(/[^a-zA-Z0-9_-]/g,'_'),target=7;
+function replayLegCount(text){const m=/(\d{1,2})\s*-?\s*legs?\b/i.exec(text);const n=m?Number(m[1]):7;if(!Number.isInteger(n)||n<1||n>20){console.error(`Leg count ${n} is out of range (1 to 20).`);process.exit(2);}return n;}
+const ask=process.argv[2]||'7 leg',label=(process.argv[3]||'audit').replace(/[^a-zA-Z0-9_-]/g,'_'),target=replayLegCount(process.argv[2]||'7 leg');
 const realFetch=globalThis.fetch, requests=[],stages=[];let live=0,high=0;
 globalThis.fetch=async(input,init)=>{
  const u=new URL(String(input));
@@ -28,6 +30,6 @@ try{result=await buildCoachParlay({requestedLegs:target,askText:ask,signal:ac.si
 }});}catch(e){error=String(e);}finally{clearTimeout(kill);}
 await new Promise(r=>setTimeout(r,800));
 const audit=latestCoachPropAudit(),picks=delivered??result?.picks??[];
-const summary={label,ask,durationMs:Math.round(performance.now()-start),deliveredLegs:picks.length,deliveredProps:picks.filter(x=>x.isProp).length,pool:result?.propPoolSize,timedOut:result?.timedOut,error:delivered?null:error,phoneEarlySuccess:!!delivered,note:result?.note,perf:result?.perf,timing:result?.timing,delivered:picks.map(p=>({sport:p.sport,isProp:p.isProp,market:p.propMarketKey??p.market,grade:p.finalAiScore?.grade??p.aiGrade,confidence:p.finalAiScore?.confidencePct,edge:p.finalAiScore?.edgePct,source:(p.propProbabilityProvenance??p.finalAiScore?.propProbabilityProvenance)?.source,simulations:(p.propProbabilityProvenance??p.finalAiScore?.propProbabilityProvenance)?.simulations})),highConcurrent:high,auditCounts:audit?.counts,auditRows:audit?.rows.map(({sport,market,stage,reason,nullReason,issues,historyGames})=>({sport,market,stage,reason,nullReason,issues,historyGames})),requests,stages};
+const summary={label,ask,requestedLegs:target,durationMs:Math.round(performance.now()-start),deliveredLegs:picks.length,deliveredProps:picks.filter(x=>x.isProp).length,pool:result?.propPoolSize,timedOut:result?.timedOut,error:delivered?null:error,phoneEarlySuccess:!!delivered,note:result?.note,perf:result?.perf,timing:result?.timing,delivered:picks.map(p=>({sport:p.sport,isProp:p.isProp,market:p.propMarketKey??p.market,grade:p.finalAiScore?.grade??p.aiGrade,confidence:p.finalAiScore?.confidencePct,edge:p.finalAiScore?.edgePct,source:(p.propProbabilityProvenance??p.finalAiScore?.propProbabilityProvenance)?.source,simulations:(p.propProbabilityProvenance??p.finalAiScore?.propProbabilityProvenance)?.simulations})),highConcurrent:high,auditCounts:audit?.counts,auditRows:audit?.rows.map(({sport,market,stage,reason,nullReason,issues,historyGames})=>({sport,market,stage,reason,nullReason,issues,historyGames})),requests,stages};
 writeFileSync(`/tmp/coach-${label}.json`,JSON.stringify(summary,null,2));console.log('SUMMARY',JSON.stringify({...summary,requests:undefined,stages:undefined,auditRows:undefined}));
 process.exit(0);

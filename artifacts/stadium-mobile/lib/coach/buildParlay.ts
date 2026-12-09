@@ -302,21 +302,14 @@ export async function loadScanInputs(
 
   // "7 leg for today" / "tonight" / "tomorrow" — restrict the board BEFORE props
   // and game lines are discovered so recovery/top-up cannot reintroduce other days.
-  // Generic asks prefer the local day and also include games in the next six hours.
+  // Generic asks ("9 leg") use the normal 48h bettable window, as documented in
+  // lib/slate.ts. Narrowing them to the local calendar day emptied the board in
+  // the evening, when only live or finished games remain today. Explicit
+  // today / tonight / tomorrow asks still narrow the slate here.
   const requestedSlateDay = slateDayFromThread(askText ?? "", priorUserTexts);
-  const slateDay = requestedSlateDay ?? "tonight";
-  // Honor explicit date requests. For a generic ask shortly before midnight,
-  // also admit the next six hours.
-  const now = Date.now();
-  const horizon = now + 6 * 60 * 60_000;
-  const startsSoon = (at?: string | null) => {
-    const start = Date.parse(at ?? "");
-    return start > now && start <= horizon;
-  };
-  oddsGames = oddsGames.filter(game => (!requestedSlateDay && startsSoon(game.commenceTime)) ||
-    filterOddsGamesForSlateDay([game], slateDay).length > 0);
-  espnGames = espnGames.filter(game => (!requestedSlateDay && startsSoon(game.startsAt)) ||
-    filterOddsForSlateDay([game], slateDay).length > 0);
+  const slateDay = requestedSlateDay;
+  oddsGames = oddsGames.filter(game => filterOddsGamesForSlateDay([game], slateDay).length > 0);
+  espnGames = espnGames.filter(game => filterOddsForSlateDay([game], slateDay).length > 0);
 
   // Generic asks: prioritize leagues that actually have upcoming events + odds
   // (NHL/WNBA/tennis on a thin tonight slate — not empty NFL/NCAAF inject).
@@ -346,8 +339,7 @@ export async function loadScanInputs(
   const liveFeed = await liveFeedPromise;
   const rawPropPool = propPool;
   // Belt: drop any row whose kickoff slipped outside the requested local day.
-  propPool = propPool.filter(row => (!requestedSlateDay && startsSoon(row.startsAt)) ||
-    filterOddsForSlateDay([row], slateDay).length > 0);
+  propPool = propPool.filter(row => filterOddsForSlateDay([row], slateDay).length > 0);
   // Exclusions already removed games before prop fetch; belt-and-suspenders on
   // pool rows so a stale basePool cannot reintroduce an excluded matchup.
   propPool = filterPicksForCoachAskTeams(propPool, teamScope, excludedTeams);
