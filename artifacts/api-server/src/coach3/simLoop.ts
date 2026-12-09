@@ -3,6 +3,9 @@ import { coach3Store } from "./quoteLoop.js";
 import type { EventMeta, QuoteStore } from "./quoteStore.js";
 import { planEventSim, pickSimEvents, type SimJob } from "./simPlanner.js";
 import { SimPool } from "./simPool.js";
+import { runGradeTick, type GradeTickResult } from "./gradeStep.js";
+import { defaultInputDeps } from "./graderInputs.js";
+import { loadCoach3Grader } from "./graderLoader.js";
 
 // In-process simulation loop for the Coach v3 rung pool. Off unless
 // COACH3_SIM_POOL=1 (and it only has work when the quote store is on). Bounded
@@ -64,6 +67,11 @@ let timer: NodeJS.Timeout | null = null;
 let first: NodeJS.Timeout | null = null;
 let running = false;
 let lastTick: (SimTickResult & { at: number }) | null = null;
+let lastGrade: (GradeTickResult & { at: number }) | null = null;
+export function lastGradeTick() { return lastGrade; }
+export function coach3GradePoolEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.COACH3_GRADE_POOL === "1" && coach3SimPoolEnabled(env);
+}
 export function lastSimTick() { return lastTick; }
 
 export function startSimLoop(overrides: { simulate?: SimRunner } = {}): void {
@@ -75,6 +83,12 @@ export function startSimLoop(overrides: { simulate?: SimRunner } = {}): void {
       const result = await runSimTick({ store: coach3Store, pool: coach3SimPool, simulate: overrides.simulate ?? simulateWithServerEngine, now: Date.now, maxEvents: 1 });
       lastTick = { ...result, at: Date.now() };
       if (result.events) logger.info({ result }, "coach3 sim tick");
+      if (coach3GradePoolEnabled()) {
+        const g = await runGradeTick({ store: coach3Store, pool: coach3SimPool, now: Date.now, maxEvents: 1,
+          getGrader: () => loadCoach3Grader(), inputs: defaultInputDeps() });
+        lastGrade = { ...g, at: Date.now() };
+        if (g.events) logger.info({ result: g }, "coach3 grade tick");
+      }
     } catch (err) { logger.warn({ err }, "coach3 sim tick failed"); }
     finally { running = false; }
   };
