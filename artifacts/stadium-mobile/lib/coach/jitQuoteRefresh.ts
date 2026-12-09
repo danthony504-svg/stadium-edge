@@ -13,12 +13,13 @@ export const JIT_MAX_WAIT_MS = 4_000;
 export type JitFreshQuote = { price: number; sourceUpdatedAt: string };
 export type JitQuoteMap = Map<string, JitFreshQuote | "moved">;
 
-export function jitRefreshEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.EXPO_PUBLIC_COACH_JIT_REFRESH === "1";
+export function jitRefreshEnabled(env?: Record<string, string | undefined>): boolean {
+  // Expo inlines only a direct process.env.EXPO_PUBLIC_* reference.
+  return (env ? env.EXPO_PUBLIC_COACH_JIT_REFRESH : process.env.EXPO_PUBLIC_COACH_JIT_REFRESH) === "1";
 }
 
-export function jitPickKey(pick: Pick<ParsedPick, "eventId" | "athleteId" | "propMarketKey" | "propLine" | "propSide">): string {
-  return [pick.eventId, pick.athleteId, pick.propMarketKey, pick.propLine, pick.propSide?.toLowerCase()].join("|");
+export function jitPickKey(pick: Pick<ParsedPick, "eventId" | "athleteId" | "player" | "propMarketKey" | "propLine" | "propSide" | "propIsAlt">): string {
+  return [pick.eventId, pick.athleteId ?? pick.player, pick.propMarketKey, pick.propLine, pick.propSide?.toLowerCase(), pick.propIsAlt ? "alt" : "main"].join("|");
 }
 
 /** Qualified prop legs whose only blocker so far is quote age. */
@@ -68,7 +69,10 @@ export async function refreshQualifiedQuotes(
     const body = (await response.json()) as { quotes?: ServerQuote[] };
     for (const quote of body.quotes ?? []) {
       const pick = targets[Number(quote.id)];
-      if (!pick || quote.status !== "fresh" || typeof quote.price !== "number" || !quote.sourceUpdatedAt) continue;
+      if (!pick || quote.status !== "fresh" || typeof quote.price !== "number" ||
+          !Number.isFinite(quote.price) || Math.abs(quote.price) < 100 || !quote.sourceUpdatedAt) continue;
+      if (coachQuoteRejection({ ...pick, sourceUpdatedAt: quote.sourceUpdatedAt,
+        maxQuoteAgeMinutes: pick.maxQuoteAgeMinutes ?? 3 }, opts.now)) continue;
       out.set(jitPickKey(pick), quote.price >= pick.odds
         ? { price: quote.price, sourceUpdatedAt: quote.sourceUpdatedAt } : "moved");
     }

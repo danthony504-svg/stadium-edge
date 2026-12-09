@@ -216,3 +216,50 @@ test("an empty board across every sport is retried once, then reported as a load
 test("one empty league is not called a load failure", () => {
   assert.equal(emptyCoachBoardReason(summarizeCoachBoard([], 0, 1)), null);
 });
+
+test("late 7- and 10-leg asks load tomorrow's pregame board through a partial cache failure", async t => {
+  const now = new Date(2026, 11, 8, 22, 48);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const startsAt = new Date(2026, 11, 9, 19).toISOString();
+  const game = { id: "future-nba", sport: "nba", homeTeam: "Boston Celtics", awayTeam: "Atlanta Hawks",
+    startsAt, commenceTime: startsAt, markets: [] };
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+    const url = new URL(String(input));
+    const sport = url.searchParams.get("sport");
+    if (url.pathname.endsWith("/sports/odds") && sport === "tennis") return new Response(null, { status: 409 });
+    if (url.pathname.endsWith("/sports/live-odds")) return Response.json({ games: [], odds: [] });
+    if (url.pathname.endsWith("/sports/odds") || url.pathname.endsWith("/sports/games")) {
+      return Response.json(sport === "nba" ? [game] : []);
+    }
+    return Response.json({ props: [] });
+  });
+  for (const count of [7, 10]) {
+    const generic = await loadScanInputs(new AbortController().signal, count, `${count} leg`);
+    assert.equal(generic.slateDay, null);
+    assert.deepEqual(generic.oddsGames.map(row => row.id), [game.id]);
+    assert.equal(emptyCoachBoardReason(generic.boardAvailability), null);
+  }
+  const tonight = await loadScanInputs(new AbortController().signal, 7, "7 leg tonight");
+  assert.deepEqual(tonight.oddsGames, []);
+  assert.equal(tonight.boardAvailability.scheduledPregameGamesWithoutOdds, undefined);
+});
+
+test("upcoming NBA games with a twice-empty odds feed report a load failure", async t => {
+  let oddsRequests = 0;
+  const startsAt = new Date(Date.now() + 3600_000).toISOString();
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+    const { pathname } = new URL(String(input));
+    if (pathname.endsWith("/sports/games")) return Response.json([{
+      id: "future-nba", sport: "nba", homeTeam: "Boston Celtics", awayTeam: "Atlanta Hawks", startsAt, state: "pre",
+    }]);
+    if (pathname.endsWith("/sports/odds")) oddsRequests++;
+    if (pathname.endsWith("/sports/live-odds")) return Response.json({ games: [], odds: [] });
+    return Response.json([]);
+  });
+  const result = await buildCoachParlay({ requestedLegs: 10, askText: "10 leg NBA", signal: AbortSignal.timeout(10_000) });
+  assert.equal(oddsRequests, 2);
+  assert.equal(result.picks.length, 0);
+  assert.equal(result.timedOut, false);
+  assert.equal(result.scan?.failureReason?.code, "ODDS_BOARD_LOAD_FAILED");
+  assert.match(result.note, /Upcoming games were found, but their odds could not be loaded/);
+});

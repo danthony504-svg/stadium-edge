@@ -128,6 +128,7 @@ import {
   filterOddsForSlateDay,
   filterOddsGamesForSlateDay,
   filterPicksForSlateDay,
+  isSimulatorEligible,
   slateDayFromThread,
   type SlateDay,
 } from "@/lib/slate";
@@ -334,6 +335,10 @@ export async function loadScanInputs(
   const slateDay = requestedSlateDay;
   oddsGames = oddsGames.filter(game => filterOddsGamesForSlateDay([game], slateDay).length > 0);
   espnGames = espnGames.filter(game => filterOddsForSlateDay([game], slateDay).length > 0);
+  if (oddsGames.length === 0) {
+    const scheduledPregameGames = espnGames.filter(isSimulatorEligible).length;
+    if (scheduledPregameGames > 0) boardAvailability.scheduledPregameGamesWithoutOdds = scheduledPregameGames;
+  }
 
   // Generic asks: prioritize leagues that actually have upcoming events + odds
   // (NHL/WNBA/tennis on a thin tonight slate — not empty NFL/NCAAF inject).

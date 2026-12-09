@@ -51,3 +51,32 @@ test("a failed, disabled or unavailable refresh leaves every leg untouched", asy
   assert.equal(jitRefreshEnabled({}), false);
   assert.equal(jitRefreshEnabled({ EXPO_PUBLIC_COACH_JIT_REFRESH: "1" }), true);
 });
+
+test("main and alternate quotes at the same line refresh independently", async () => {
+  const main = pick();
+  const alt = pick({ propIsAlt: true, maxQuoteAgeMinutes: 2 });
+  assert.equal(jitRefreshCandidates([main, alt], now).length, 2);
+  const stamp = new Date(now).toISOString();
+  const quotes = await refreshQualifiedQuotes([main, alt], { now, fetchImpl: async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.legs.map((leg: { alt: boolean }) => leg.alt), [false, true]);
+    return Response.json({ quotes: [
+      { id: "0", status: "fresh", price: -110, sourceUpdatedAt: stamp },
+      { id: "1", status: "fresh", price: -125, sourceUpdatedAt: stamp },
+    ] });
+  } });
+  assert.deepEqual(quotes.get(jitPickKey(main)), { price: -110, sourceUpdatedAt: stamp });
+  assert.equal(quotes.get(jitPickKey(alt)), "moved");
+});
+
+test("a refreshed alternate with a stale timestamp or invalid price stays blocked", async () => {
+  const alt = pick({ propIsAlt: true, maxQuoteAgeMinutes: 2 });
+  for (const [price, sourceUpdatedAt] of [
+    [-110, new Date(now - 3 * 60_000).toISOString()],
+    [0, new Date(now).toISOString()],
+  ]) {
+    const quotes = await refreshQualifiedQuotes([alt], { now, fetchImpl: async () =>
+      Response.json({ quotes: [{ id: "0", status: "fresh", price, sourceUpdatedAt }] }) });
+    assert.equal(quotes.size, 0);
+  }
+});

@@ -9,6 +9,7 @@ export type CoachBoardAvailability = {
   outsideHorizonGames: number;
   invalidStartGames: number;
   pregameGames: number;
+  scheduledPregameGamesWithoutOdds?: number;
   /** Sports asked for; an empty board across many of them is a load problem. */
   requestedSports?: number;
 };
@@ -30,10 +31,14 @@ export function summarizeCoachBoard(
 }
 
 export function emptyCoachBoardReason(c: CoachBoardAvailability): CoachScanFailureReason | null {
-  // Do not replace scope/market/quality diagnoses when pregame rows were loaded.
-  if (c.pregameGames > 0) return null;
+  // An upcoming game outside the requested scope cannot establish board health.
+  if (c.pregameGames > 0 && !c.scheduledPregameGamesWithoutOdds) return null;
   if (c.failedSports > 0) return { code: "ODDS_BOARD_LOAD_FAILED",
     detail: c.unavailableOddsCacheSports ? "Shared odds cache is empty or expired." : `odds board request failed for ${c.failedSports} sport(s); usable availability unknown` };
+  if (c.scheduledPregameGamesWithoutOdds) return {
+    code: "ODDS_BOARD_LOAD_FAILED",
+    detail: "Upcoming games were found, but their odds could not be loaded.",
+  };
   // Every league empty with no error is a failed load, not proof of no odds.
   if (c.receivedGames === 0 && (c.requestedSports ?? 0) >= 5) return { code: "ODDS_BOARD_LOAD_FAILED",
     detail: `odds board returned no games for any of ${c.requestedSports} sports after one retry; usable availability unknown` };
