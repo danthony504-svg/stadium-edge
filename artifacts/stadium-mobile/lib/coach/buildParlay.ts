@@ -269,24 +269,48 @@ export async function loadScanInputs(
   // Live enrichment must not serialize the start of the full prop-board load.
   const measureOdds = <T,>(work: () => Promise<T>) => workPhases ? workPhases.measureAsync("oddsFetchMs", work) : work();
   const liveFeedPromise = openingPass ? Promise.resolve({ odds: [] as RealOddsEntry[] }) : measureOdds(() => getLiveOdds(sports, signal)).catch(() => ({ games: [], odds: [] as RealOddsEntry[] }));
-  let failedOddsSports = 0;
   let unavailableOddsCacheSports = 0;
+  // One result per sport so a failed or empty fetch can be retried once.
+  const loadCoachOdds = async (list: readonly string[]): Promise<Array<{ sport: string; rows: OddsGame[]; failed: boolean }>> =>
+    Promise.all(list.map(async (s) => {
+      try {
+        return { sport: s, rows: await getCoachOdds(s, signal, requestId), failed: false };
+      } catch (error: unknown) {
+        if (error instanceof Error && error.message === "HTTP 409") unavailableOddsCacheSports++;
+        return { sport: s, rows: [] as OddsGame[], failed: true };
+      }
+    }));
+  let failedOddsSports = 0;
   const [espnGamesRaw, receivedOdds] = slateReuse?.snapshot
     ? [slateReuse.snapshot.espnGames, slateReuse.snapshot.odds]
     : await Promise.all([
     Promise.all(sports.map((s) => getGames(s, signal).catch(() => [] as EspnGame[]))).then((rows) =>
       rows.flat(),
     ),
-    measureOdds(() => Promise.all(sports.map((s) => getCoachOdds(s, signal, requestId).catch((error: unknown) => {
-      if (error instanceof Error && error.message === "HTTP 409") unavailableOddsCacheSports++;
-      failedOddsSports++;
-      return [] as OddsGame[];
-    }))).then(rows => rows.flat())),
+    measureOdds(async () => {
+      let results = await loadCoachOdds(sports);
+      // A dropped request or an empty board across every sport is retried once
+      // before the ask is answered, so a transient load failure is not reported
+      // as "no usable odds".
+      const retryList = results.every((r) => r.rows.length === 0)
+        ? sports
+        : results.filter((r) => r.failed).map((r) => r.sport);
+      if (retryList.length > 0 && !signal.aborted) {
+        unavailableOddsCacheSports = 0;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        if (!signal.aborted) {
+          const retried = new Map((await loadCoachOdds(retryList)).map((r) => [r.sport, r]));
+          results = results.map((r) => retried.get(r.sport) ?? r);
+        }
+      }
+      failedOddsSports = results.filter((r) => r.failed).length;
+      return results.flatMap((r) => r.rows);
+    }),
   ]);
   if (openingPass && slateReuse && !signal.aborted && failedOddsSports === 0 && espnGamesRaw.length > 0) {
     slateReuse.snapshot = { espnGames: espnGamesRaw, odds: receivedOdds };
   }
-  const boardAvailability = summarizeCoachBoard(receivedOdds, failedOddsSports);
+  const boardAvailability = summarizeCoachBoard(receivedOdds, failedOddsSports, sports.length);
   if (unavailableOddsCacheSports > 0) boardAvailability.unavailableOddsCacheSports = unavailableOddsCacheSports;
   const oddsRaw = filterBettableOddsGames(receivedOdds);
 
