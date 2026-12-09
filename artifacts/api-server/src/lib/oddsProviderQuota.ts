@@ -20,7 +20,7 @@ export class OddsQuotaExhausted extends Error {
 }
 
 export type OddsCaller = "scheduled_refresh" | "coach_build" | "first_basket_collection" |
-  "admin_test" | "live_probe" | "app_browse" | "unattributed" | "odds_cache_bootstrap" | "odds_cache_fallback";
+  "admin_test" | "live_probe" | "app_browse" | "unattributed" | "odds_cache_bootstrap" | "odds_cache_fallback" | "coach_jit_refresh";
 
 let notifiedPeriod = "";
 const notifiedThresholds = new Set<number>();
@@ -69,14 +69,15 @@ async function fetchMeteredOdds(url: string, endpoint: URL, caller: OddsCaller, 
   }
   const fixedCap = caller === "odds_cache_bootstrap" ? 20 : caller === "odds_cache_fallback" ? 60 : undefined;
   const budget = process.env[`ODDS_DAILY_BUDGET_${caller.toUpperCase()}`];
+  const jitCap = caller === "coach_jit_refresh" ? (budget != null && /^\d+$/.test(budget) ? Number(budget) : 500) : undefined;
   const key = createHash("sha256").update(endpoint.searchParams.get("apiKey") ?? "").digest("hex");
   const paused = pausedKeys.get(key);
   if (paused && Date.parse(paused) > Date.now()) throw new OddsQuotaExhausted(paused);
-  if (isTestKey || fixedCap != null || (budget != null && /^\d+$/.test(budget))) {
+  if (isTestKey || fixedCap != null || jitCap != null || (budget != null && /^\d+$/.test(budget))) {
     const markets = endpoint.searchParams.get("markets")?.split(",").length ?? 0;
     const regions = endpoint.searchParams.get("regions")?.split(",").length ?? 1;
     const reserved = markets * regions;
-    const cap = fixedCap ?? (budget != null && /^\d+$/.test(budget) ? Number(budget) : 25);
+    const cap = fixedCap ?? jitCap ?? (budget != null && /^\d+$/.test(budget) ? Number(budget) : 25);
     if (!await reserveDailyOddsCredits(isTestKey ? "test_key" : caller, reserved, isTestKey ? Math.min(25, cap) : cap, isTestKey)) {
       logger.warn({ ...trace, caller, day, reserved, cap }, "odds provider daily budget reached");
       if (!isTestKey) countOddsOperationalEvent("budgetBlocks");
