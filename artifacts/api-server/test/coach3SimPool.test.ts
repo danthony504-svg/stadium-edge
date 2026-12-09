@@ -24,7 +24,7 @@ test("a fresh sim at the same price is not redone; a price move or an old sim is
   store.ingest(meta("g1"), [row()], NOW);
   const pool = new SimPool();
   const entry = (side: "Over" | "Under", at: number, price: number) => ({ sport: "nba", gameId: "g1", player: "P One", athleteId: "1", marketKey: "player_points",
-    side, line: 20.5, simulatedPrice: price, simulatedAt: at, hitProbability: 0.55, raw: {} });
+    side, line: 20.5, simulatedPrice: price, simulatedAt: at, hitProbability: 0.55, simulations: 10000, raw: {} });
   pool.set(entry("Over", NOW - 60_000, -110));
   pool.set(entry("Under", NOW - 60_000, -110));
   assert.equal(planEventSim(meta("g1"), store.ladders("nba", "g1"), pool, NOW), null);
@@ -48,12 +48,13 @@ test("a tick stores sim results with the price they were run at, and survives fa
   const pool = new SimPool();
   const sent: number[] = [];
   const result = await runSimTick({ store, pool, now: () => NOW, maxEvents: 2,
-    simulate: async job => { sent.push(job.rungs.length); return job.rungs.map(r => ({ player: r.player, market: r.marketKey, line: r.line, side: r.side, hitProbability: r.side === "Over" ? 0.6 : 0.4, provenance: "x" })); } });
+    simulate: async job => { sent.push(job.rungs.length); return job.rungs.map(r => ({ player: r.player, market: r.marketKey, line: r.line, side: r.side, hitProbability: r.side === "Over" ? 0.6 : 0.4, simulations: 10000, provenance: "x" })); } });
   assert.equal(result.rungsStored, 4);
   assert.deepEqual(sent, [4]);
   assert.equal(pool.get(key(22.5, "Over"))!.simulatedPrice, -130);
   assert.equal(pool.get(key(22.5, "Over"))!.hitProbability, 0.6);
   assert.equal(pool.get(key(22.5, "Under"))!.raw.provenance, "x");
+  assert.equal(pool.get(key(22.5, "Over"))!.simulations, 10000);
   assert.equal(pool.stats(NOW).withHit, 4);
   const again = await runSimTick({ store, pool, now: () => NOW, maxEvents: 2, simulate: async () => { throw new Error("must not run"); } });
   assert.equal(again.events, 0);

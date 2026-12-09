@@ -32,7 +32,8 @@ export async function runSimTick(deps: { store: QuoteStore; pool: SimPool; simul
         const r = sent.get(`${row.player}|${row.market}|${row.line}|${row.side}`);
         if (!r) continue;
         deps.pool.set({ sport: meta.sport, gameId: meta.gameId, player: r.player, athleteId: r.athleteId, marketKey: r.marketKey,
-          side: r.side, line: r.line, simulatedPrice: r.price, simulatedAt: at, hitProbability: hit, raw: row });
+          side: r.side, line: r.line, simulatedPrice: r.price, simulatedAt: at, hitProbability: hit,
+          simulations: typeof row.simulations === "number" && Number.isFinite(row.simulations) ? row.simulations : null, raw: row });
         result.rungsStored++;
       }
       deps.pool.markGameSimulated(meta.sport, meta.gameId, at);
@@ -44,7 +45,9 @@ export async function runSimTick(deps: { store: QuoteStore; pool: SimPool; simul
 
 async function simulateWithServerEngine(job: SimJob): Promise<Array<Record<string, unknown>> | null> {
   const { runPropSimsInProcess } = await import("../lib/coachSlateInProcessSims.js");
-  const tier = process.env.COACH3_SIM_TIER === "deep" ? "deep" : "quick";
+  // Deep is the default: the quick tier runs 1,000 draws and can never meet the
+  // 10,000-draw exact-market rule the grader enforces. Quick is opt-in for debugging.
+  const tier = process.env.COACH3_SIM_TIER === "quick" ? "quick" : "deep";
   const out = await runPropSimsInProcess({
     sport: job.meta.sport, startsAt: job.meta.startsAt, tier, homeTeam: job.meta.home, awayTeam: job.meta.away,
     homeTeamId: job.meta.homeTeamId ?? undefined, awayTeamId: job.meta.awayTeamId ?? undefined,

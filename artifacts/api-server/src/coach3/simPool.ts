@@ -17,6 +17,8 @@ export type SimEntry = {
   simulatedPrice: number;
   simulatedAt: number;
   hitProbability: number | null;
+  /** Draws behind the hit probability. The exact-market rule needs 10,000. */
+  simulations: number | null;
   /** The sim's full result row, kept so the grader can read provenance and context. */
   raw: Record<string, unknown>;
 };

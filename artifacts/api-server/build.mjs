@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
 import { rm } from "node:fs/promises";
+import { buildCoach3Grader } from "./build-coach3-grader.mjs";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
 globalThis.require = createRequire(import.meta.url);
@@ -135,7 +136,17 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
   });
 }
 
-buildAll().catch((err) => {
+async function buildAllWithGrader() {
+  await buildAll();
+  // Fail-soft: a grader bundle problem must not block the API deploy.
+  try {
+    await buildCoach3Grader(path.resolve(artifactDir, "dist/coach3Grader.mjs"));
+  } catch (err) {
+    console.error("coach3 grader build failed (non-fatal):", err?.message ?? err);
+  }
+}
+
+buildAllWithGrader().catch((err) => {
   console.error(err);
   process.exit(1);
 });
