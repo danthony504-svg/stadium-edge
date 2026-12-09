@@ -1,0 +1,66 @@
+// Coach v3, phase 2a: simulated rung pool.
+//
+// One entry per posted rung (event, player, market, side, line) holding the
+// simulation result and the exact quote it was simulated against. A rung is
+// stale for grading when the price moved or the sim is older than its allowed
+// age. Grading itself is phase 2b and reads from here.
+
+export type SimEntry = {
+  sport: string;
+  gameId: string;
+  player: string;
+  athleteId: string | null;
+  marketKey: string;
+  side: "Over" | "Under";
+  line: number;
+  /** Price the sim was run against. */
+  simulatedPrice: number;
+  simulatedAt: number;
+  hitProbability: number | null;
+  /** The sim's full result row, kept so the grader can read provenance and context. */
+  raw: Record<string, unknown>;
+};
+
+export const rungKey = (e: { sport: string; gameId: string; athleteId: string | null; player: string; marketKey: string; side: string; line: number }) =>
+  `${e.sport}:${e.gameId}:${e.athleteId ?? e.player}:${e.marketKey}:${e.side}:${e.line}`;
+
+export class SimPool {
+  private entries = new Map<string, SimEntry>();
+  private lastSimAt = new Map<string, number>();
+  private readonly maxEntries: number;
+  constructor(maxEntries = 20_000) { this.maxEntries = maxEntries; }
+
+  set(entry: SimEntry): void {
+    this.entries.set(rungKey(entry), entry);
+    if (this.entries.size > this.maxEntries) {
+      const oldest = [...this.entries.entries()].sort((a, b) => a[1].simulatedAt - b[1].simulatedAt);
+      for (const [key] of oldest.slice(0, this.entries.size - this.maxEntries)) this.entries.delete(key);
+    }
+  }
+
+  get(key: string): SimEntry | undefined { return this.entries.get(key); }
+  forEvent(sport: string, gameId: string): SimEntry[] {
+    return [...this.entries.values()].filter(e => e.sport === sport && e.gameId === gameId);
+  }
+  markGameSimulated(sport: string, gameId: string, at: number): void { this.lastSimAt.set(`${sport}:${gameId}`, at); }
+  lastGameSimAt(sport: string, gameId: string): number | undefined { return this.lastSimAt.get(`${sport}:${gameId}`); }
+
+  dropEvent(sport: string, gameId: string): void {
+    for (const [key, e] of this.entries) if (e.sport === sport && e.gameId === gameId) this.entries.delete(key);
+    this.lastSimAt.delete(`${sport}:${gameId}`);
+  }
+
+  stats(now: number): { rungs: number; withHit: number; ageMinutes: { p50: number | null; max: number | null }; bySport: Record<string, number> } {
+    const ages: number[] = [];
+    const bySport: Record<string, number> = {};
+    let withHit = 0;
+    for (const e of this.entries.values()) {
+      if (e.hitProbability != null) withHit++;
+      bySport[e.sport] = (bySport[e.sport] ?? 0) + 1;
+      ages.push(Math.max(0, now - e.simulatedAt) / 60_000);
+    }
+    ages.sort((a, b) => a - b);
+    const r = (v: number | undefined) => (v === undefined ? null : Math.round(v * 10) / 10);
+    return { rungs: this.entries.size, withHit, ageMinutes: { p50: r(ages[Math.floor(ages.length / 2)]), max: r(ages[ages.length - 1]) }, bySport };
+  }
+}

@@ -128,7 +128,7 @@ export async function runPropSimsInProcess(body: {
     opponentTeamId?: string | null;
   }>;
   simulations?: number;
-}): Promise<{ props: InProcessPropSimRow[]; simulations: number } | null> {
+}): Promise<{ props: InProcessPropSimRow[]; simulations: number; rawRows?: Array<Record<string, unknown>> } | null> {
   const sport = String(body.sport ?? "").toLowerCase();
   const props = body.props ?? [];
   if (!sport || !props.length) return null;
@@ -239,6 +239,7 @@ export async function runPropSimsInProcess(body: {
   }
   return {
     simulations,
+    rawRows: rows as unknown as Array<Record<string, unknown>>,
     props: rows.map((row) => ({
       player: row.player,
       market: row.market,
