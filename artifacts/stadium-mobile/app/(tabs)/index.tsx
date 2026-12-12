@@ -1927,7 +1927,7 @@ export default function HomeScreen() {
           ref={searchTourRef}
           onPress={() =>
             router.push({
-              pathname: "/props",
+              pathname: "/search",
               params: featuredEnabled ? { sp: sport } : {},
             })
           }
