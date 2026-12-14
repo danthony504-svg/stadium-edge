@@ -18,6 +18,7 @@ import {
   COACH_EVENT_MAX_BODY_BYTES,
   isCoachReliabilityTestFixture,
   parseCoachReliabilityIngestBody,
+  parseCoachRequestStart,
 } from "../lib/coachReliabilityIngest";
 import {
   coachReliabilityDigestStats,
@@ -47,6 +48,7 @@ import {
   sendTelegramMessage,
 } from "../lib/telegramAlert";
 import type { HealthCheckId } from "../lib/reliabilityHealthChecks";
+import { recordCoachRequestStart } from "../lib/oddsOperationalSummary.js";
 import { authorizeCronRequest } from "../lib/cronAuth";
 
 const router: IRouter = Router();
@@ -154,6 +156,22 @@ router.post(
         fixture: true,
         alerted: false,
       });
+      return;
+    }
+    if (req.body?.eventType === "parlay_requested" && "startedAtMs" in req.body) {
+      const start = parseCoachRequestStart(req.body);
+      if (!start) {
+        res.status(400).json({ error: "invalid coach request start" });
+        return;
+      }
+      try {
+        const signedIn = !!getAuth(req)?.userId;
+        const accepted = await recordCoachRequestStart(start, signedIn);
+        res.status(202).json({ ok: true, accepted, deduped: !accepted, alerted: false });
+      } catch {
+        logger.warn("Coach request start telemetry unavailable");
+        res.status(202).json({ ok: true, accepted: false, alerted: false });
+      }
       return;
     }
     const event = parseCoachReliabilityIngestBody(req.body);

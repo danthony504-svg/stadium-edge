@@ -88,7 +88,7 @@ import {
 import { shouldSkipScannerPropExpand, propBoardGamesForScope } from "@/lib/coach/propPoolPolicy";
 import { prioritySportsForAsk } from "@/lib/chatContextPriority";
 import { classifySportCategoryFromAsk } from "@/lib/coachReliabilityClassify";
-import { reportCoachScanReliability } from "@/lib/coachReliabilityReporter";
+import { reportCoachRequestStart, reportCoachScanReliability } from "@/lib/coachReliabilityReporter";
 import {
   createCoachPerfCounters,
   resolveCoachClientUpdateId,
@@ -1894,6 +1894,8 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const release = coachContextWarmer.beginForeground();
   const releaseAudit = beginCoachPropAuditForeground();
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `candidate-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+  reportCoachRequestStart(opts.reliabilityRequestId!, classifySportCategoryFromAsk(opts.askText ?? ""),
+    opts.requestStartedAtMs ?? Date.now());
   const uploadToken = beginCoachCandidateUpload(opts.reliabilityRequestId!);
   const tracking = createCandidateTracking(opts.reliabilityRequestId!, Math.max(1, Math.min(opts.requestedLegs || 6, 15)));
   const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!), tracking);

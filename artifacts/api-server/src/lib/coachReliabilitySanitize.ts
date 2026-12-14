@@ -50,6 +50,7 @@ export const COACH_ALERT_EVENT_TYPES: ReadonlySet<CoachEventType> = new Set([
 export type CoachSportCategory =
   | "nfl"
   | "ncaaf"
+  | "ncaab"
   | "nba"
   | "wnba"
   | "mlb"

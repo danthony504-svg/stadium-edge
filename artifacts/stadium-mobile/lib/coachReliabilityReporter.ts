@@ -4,6 +4,7 @@
  * never changes selection / grading / simulation / UI.
  */
 
+import { getAuthTokenGetter } from "./authToken.ts";
 import { shouldSendCrashReports } from "./crashReportingGate.ts";
 import { mapScanFailureCode } from "./coachReliabilityClassify.ts";
 import {
@@ -157,6 +158,31 @@ function eventTypeCandidateFromBody(
     return `scan:${body.scanFailureCode}`;
   }
   return null;
+}
+
+export function reportCoachRequestStart(requestId: string, sportCategory: string, startedAtMs: number): void {
+  if (!shouldSendCrashReports()) return;
+  void (async () => {
+    // Keep start telemetry independent of the terminal report's in-flight cap
+    // and dedupe. Derive signed-in status from the session on the server.
+    const session = await getAuthTokenGetter()?.();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REPORT_TIMEOUT_MS);
+    try {
+      await fetch(`${API_BASE}/reliability/coach-events`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(await import("./appVersionGate.ts").then(module => module.appVersionRequestHeaders()).catch(() => ({}))),
+          ...(session ? { Authorization: `Bearer ${session}` } : {}),
+        },
+        body: JSON.stringify({ eventType: "parlay_requested", requestId, sportCategory, startedAtMs }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  })().catch(() => { /* Diagnostics never affect the ticket. */ });
 }
 
 /**
