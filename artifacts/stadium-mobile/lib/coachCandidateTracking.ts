@@ -8,6 +8,8 @@ export type CandidateRow = {
   sport: string; eventId: string; athleteId: string; market: string; selection: string; game: string; sportsbook: string;
   side: string; line: number | null; odds: number | null;
   qualified: boolean;
+  evidencePassed?: boolean;
+  team?: string;
   opponentEvidence?: NonNullable<PropAuditDetail["opponentEvidence"]>;
   observations: CandidateObservation[]; omittedTransitions: number;
   disposition: "selected" | "excluded" | "evaluated_not_selected" | "evaluation_incomplete" | "not_evaluated";
@@ -54,7 +56,9 @@ export function createCandidateTracking(requestId: string, requested: number, ma
       row = { candidateId, kind: p.isProp ? "prop" : "game_line", sport: code(p.sport), eventId: code(p.eventId), athleteId: code(p.athleteId), market: code(p.propMarketKey ?? p.market), selection: p.isProp ? "" : code(p.pick), game: code(p.game), sportsbook: code(p.sportsbook), side: code(p.propSide ?? p.teamAbbr), line: typeof p.propLine === "number" && Number.isFinite(p.propLine) ? p.propLine : null, odds: Number.isFinite(p.odds) ? p.odds : null, qualified: false, observations: [], omittedTransitions: 0, disposition: "not_evaluated" };
       rows.set(key, row);
     }
+    if (p.teamAbbr) row.team = code(p.teamAbbr);
     if (detail?.opponentEvidence) row.opponentEvidence = detail.opponentEvidence;
+    if (reason === "opponent_evidence_ready") row.evidencePassed = true;
     if (reason === "qualified_for_staging" || stage === "selected") row.qualified = true;
     const observation = { stage, reason: code(detail?.ledgerReason ?? reason, 240),
       finalGate: detail?.finalGate ?? (reason === "qualified_for_staging" ? "qualification" : stage) };

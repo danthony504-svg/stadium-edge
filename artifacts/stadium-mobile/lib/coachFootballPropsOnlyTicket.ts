@@ -749,7 +749,7 @@ export async function buildFootballPropsOnlyTicket(
       pack: pack ?? allowanceRowsForAudit(opts.oppRushDefense, entry.sport, opponentTeamId), passed: !missing,
       pending: opponentPackPending(opts.oppRushDefense, entry.sport, opponentTeamId) });
     if (!missing) {
-      if (pack) opts.propAudit?.recordOpponentEvidence?.(p, opponentEvidence);
+      opts.propAudit?.recordOpponentEvidence?.(p, pack ? opponentEvidence : undefined);
       return true;
     }
     missingOpponentCount++;

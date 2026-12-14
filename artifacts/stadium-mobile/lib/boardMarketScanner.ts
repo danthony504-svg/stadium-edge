@@ -896,7 +896,7 @@ export async function simPropPoolUntilQualified(
         pack: pack ?? allowanceRowsForAudit(opts.oppRushDefense, sport, opponentTeamId), passed: !missing,
         pending: opponentPackPending(opts.oppRushDefense, sport, opponentTeamId) });
       if (!missing) {
-        if (pack) opts.propAudit?.recordOpponentEvidence?.(pick, opponentEvidence);
+        opts.propAudit?.recordOpponentEvidence?.(pick, pack ? opponentEvidence : undefined);
         return true;
       }
       opts.propAudit?.observe(pick, "grading", opponentEvidence.reason, { opponentEvidence, finalGate: "opponent_evidence" });

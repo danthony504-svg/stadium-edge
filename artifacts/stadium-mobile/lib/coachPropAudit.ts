@@ -148,7 +148,7 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
   return { observe, deliveryIssues, finish, recordUnboundEvent: (key: string) => { if (!closed) unbound.add(key); } };
 }
 export type CoachPropAudit = ReturnType<typeof createCoachPropAudit> & {
-  recordOpponentEvidence?: (pick: ParsedPick, evidence: CoachOpponentEvidenceDiagnostic) => void;
+  recordOpponentEvidence?: (pick: ParsedPick, evidence?: CoachOpponentEvidenceDiagnostic) => void;
 };
 export function latestCoachPropAudit(): PropAuditReport | null { return latest[0] ?? null; }
 

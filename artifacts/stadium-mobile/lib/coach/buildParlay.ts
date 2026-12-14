@@ -8,7 +8,7 @@ import { recordCoachTimingBoard, type CoachTimingBoard } from "../coachTimingBoa
 import { capCoachMoneylineGrade, capCoachPropGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
 import { confirmedSingleGameAsk } from "../coachConfirmedSingleGame.ts";
 import { createCandidateTracking, trackCandidateAudit } from "../coachCandidateTracking.ts";
-import { reportCoachCandidates } from "../coachCandidateReporter.ts";
+import { beginCoachCandidateUpload, reportCoachCandidates } from "../coachCandidateReporter.ts";
 import { pendingPropPreview } from "../coachPendingPropPreview.ts";
 import { CoachWorkTimeout, runCoachBounded } from "../coachAbortable.ts";
 import { satisfiesExplicitGamePropMix } from "../slate.ts";
@@ -1894,10 +1894,11 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const release = coachContextWarmer.beginForeground();
   const releaseAudit = beginCoachPropAuditForeground();
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `candidate-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+  const uploadToken = beginCoachCandidateUpload(opts.reliabilityRequestId!);
   const tracking = createCandidateTracking(opts.reliabilityRequestId!, Math.max(1, Math.min(opts.requestedLegs || 6, 15)));
   const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!), tracking);
   const reportCandidateTerminal = (picks: readonly ParsedPick[], terminal: "completed" | "timed_out" | "cancelled" | "error") => {
-    try { reportCoachCandidates(tracking.finish(picks, terminal)); } catch { /* Observability cannot break delivery. */ }
+    try { reportCoachCandidates(tracking.finish(picks, terminal), uploadToken); } catch { /* Observability cannot break delivery. */ }
   };
   const terminalTarget = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
   const terminalConstraint = parseCoachAskMarketConstraint(opts.askText);
