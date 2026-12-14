@@ -9,6 +9,7 @@
     "start": "node --enable-source-maps ./dist/index.mjs",
     "start:coach-slate-worker": "node --enable-source-maps ./dist/coachSlateWorker.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "coach:ledger": "esbuild src/readCoachCandidateLedger.ts --bundle --platform=node --format=esm --external:pg-native --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/readCoachCandidateLedger.mjs && node dist/readCoachCandidateLedger.mjs",
     "test": "node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test 'test/**/*.test.ts'",
     "test:live:wnba": "RUN_LIVE_PROBES=1 node --import ./test/register-hooks.mjs --test test/wnbaBoardQualifyProbe.test.ts"
   },

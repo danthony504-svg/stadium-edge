@@ -1,4 +1,4 @@
-import {opponentMarketAllowance} from "../lib/loadOpponentMarketAllowance.js";
+import {opponentMarketAllowance, opponentMarketAllowanceWithState} from "../lib/loadOpponentMarketAllowance.js";
 import {loadNhlShotAllowance} from "../lib/loadNhlShotAllowance.js";
 import { basketballDefenseAllowed } from "../lib/basketballDefenseAllowed.js";
 import { Router, type IRouter } from "express";
@@ -243,8 +243,8 @@ router.get("/sports/team-defense", async (req, res): Promise<void> => {
         passDefense,
       };
     });
-    const opponentMarkets = await opponentMarketAllowance(sportId, teamId, withPositions);
-    res.json({...out, opponentMarkets});
+    const allowance = await opponentMarketAllowanceWithState(sportId, teamId, withPositions);
+    res.json({ ...out, opponentMarkets: allowance.rows, opponentMarketState: allowance.state });
   } catch (err) {
     req.log.error({ err }, "Failed to fetch team defense");
     res.json({

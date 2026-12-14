@@ -67,3 +67,19 @@ test('a real quality rejection remains excluded after an incomplete attempt', ()
  t.observe(p, 'grading', 'quality_grade_floor');
  assert.equal(t.finish([], 'completed').rows[0].disposition, 'excluded');
 });
+
+test('preserves the qualified-to-seated difference and exact ticket and freshness gates', () => {
+  const t = createCandidateTracking('request', 7);
+  const picks = ['seated', 'stale', 'unverified', 'cap'].map(athleteId => pick({ athleteId }));
+  for (const p of picks) t.observe(p, 'grading', 'qualified_for_staging');
+  t.observe(picks[1], 'delivery_blocked', 'delivery_blocked:multiple', { finalGate: 'quote_freshness', ledgerReason: 'quote_expired' });
+  t.observe(picks[2], 'delivery_blocked', 'delivery_blocked:multiple', { finalGate: 'quote_freshness', ledgerReason: 'quote_timestamp_unverified' });
+  t.observe(picks[3], 'delivery_blocked', 'ticket_constraint:same_game_prop_cap', { finalGate: 'ticket_constraint' });
+  const updated = { ...picks[0], odds: -115 };
+  t.linkRepriced(picks[0], updated);
+  const rows = t.finish([updated], 'completed').rows;
+  assert.deepEqual(rows.filter(r => r.qualified).map(r => r.candidateId), [1, 2, 3, 4]);
+  assert.deepEqual(rows.filter(r => r.disposition === 'selected').map(r => r.candidateId), [1]);
+  assert.deepEqual(rows.slice(1).map(r => r.observations.at(-1)?.reason),
+    ['quote_expired', 'quote_timestamp_unverified', 'ticket_constraint:same_game_prop_cap']);
+});

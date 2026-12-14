@@ -35,3 +35,49 @@ export function parseCoachCandidateChunk(raw: unknown) {
     returned: b.returned as number, omittedObservations: b.omittedObservations as number, chunkIndex: b.chunkIndex as number,
     totalChunks: b.totalChunks as number, coverage: 'observed_pipeline_candidates', evidenceSource: 'client_reported', rows };
 }
+
+const has = (value: unknown, allowed: string[]) => typeof value === "string" && allowed.includes(value);
+const nullableCount = (value: unknown) => value === null || integer(value, 100_000);
+
+export function isCoachCandidateRequestId(value: unknown): value is string {
+  return code(value, 100) && !!value;
+}
+
+/** Validate and project v2 telemetry before persistence. Ignore unrecognized fields. */
+export function parseCoachCandidateLedgerChunk(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const b = raw as Record<string, any>;
+  if (b.version !== 2 || !isCoachCandidateRequestId(b.requestId) || !terminals.has(b.terminal)
+    || !integer(b.requested, 15) || !integer(b.returned, 15) || !integer(b.omittedObservations, 1_000_000)
+    || !integer(b.totalChunks, 500) || b.totalChunks < 1 || !integer(b.chunkIndex, 499) || b.chunkIndex >= b.totalChunks
+    || !Array.isArray(b.rows) || b.rows.length > 100) return null;
+  const seen = new Set<number>();
+  const rows = [];
+  for (const r of b.rows) {
+    if (!r || !integer(r.candidateKey, 50_000) || r.candidateKey < 1 || seen.has(r.candidateKey)
+      || !stages.has(r.stage) || !code(r.finalGate, 50) || !code(r.reason, 240)
+      || typeof r.qualified !== "boolean" || typeof r.seated !== "boolean" || (r.seated && !r.qualified)
+      || !['sport', 'eventId', 'athleteId', 'market', 'side', 'sportsbook'].every(k => code(r[k], 96))
+      || ![r.line, r.odds].every(v => v === null || (typeof v === "number" && Number.isFinite(v)))) return null;
+    const e = r.opponentEvidence;
+    if (e !== null && (!e || !has(e.mappingResult, ["resolved", "unresolved"])
+      || !(e.opponentTeamId === null || (typeof e.opponentTeamId === "string" && /^[0-9]{1,24}$/.test(e.opponentTeamId)))
+      || (e.mappingResult === "resolved") !== (e.opponentTeamId !== null)
+      || !has(e.packState, ["pending", "missing", "loaded"]) || !code(e.allowanceKey, 96)
+      || !has(e.rowLookup, ["not_checked", "missing", "thin", "unusable", "usable"])
+      || !nullableCount(e.sampleCount) || !nullableCount(e.requiredMinimum))) return null;
+    seen.add(r.candidateKey);
+    rows.push({
+      candidate_key: r.candidateKey, stage: r.stage, final_gate: r.finalGate, reason: r.reason,
+      qualified: r.qualified, seated: r.seated,
+      identity: { sport: r.sport, eventId: r.eventId, athleteId: r.athleteId,
+        market: r.market, side: r.side, sportsbook: r.sportsbook, line: r.line, odds: r.odds },
+      opponent_evidence: e === null ? null : { opponentTeamId: e.opponentTeamId, mappingResult: e.mappingResult,
+        packState: e.packState, allowanceKey: e.allowanceKey, rowLookup: e.rowLookup,
+        sampleCount: e.sampleCount, requiredMinimum: e.requiredMinimum },
+    });
+  }
+  return { requestId: b.requestId as string, terminal: b.terminal as string, requested: b.requested as number,
+    returned: b.returned as number, omittedObservations: b.omittedObservations as number, chunkIndex: b.chunkIndex as number,
+    totalChunks: b.totalChunks as number, rows };
+}

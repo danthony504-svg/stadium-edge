@@ -1,4 +1,5 @@
-import { parseCoachCandidateChunk } from "../lib/coachCandidateTracking.js";
+import { persistCoachCandidateLedger, pruneCoachCandidateLedger } from "../lib/coachCandidateLedgerStore.js";
+import { parseCoachCandidateChunk, parseCoachCandidateLedgerChunk } from "../lib/coachCandidateTracking.js";
 import { coachBuildBreakdown } from "../lib/coachBuildBreakdown.js";
 /**
  * Reliability Center — crash ingest, Coach events, daily digest, 90m health.
@@ -195,13 +196,27 @@ router.post(
   },
 );
 
-/** Bounded per-candidate diagnostics. Logs only; never triggers Telegram/push. */
+/** Bounded per-candidate diagnostics. Never triggers Telegram/push. */
 const candidateTrackingLimiter = crashIngestRateLimit({
   windowMs: 10 * 60 * 1000, max: 120, name: "reliability-coach-candidates",
 });
-router.post("/reliability/coach-candidates", candidateTrackingLimiter, (req, res) => {
+router.post("/reliability/coach-candidates", candidateTrackingLimiter, async (req, res) => {
   if (rawBodyTooLarge(req, 100_000)) {
     res.status(413).json({ error: "payload too large" }); return;
+  }
+  if (req.body?.version === 2) {
+    const chunk = parseCoachCandidateLedgerChunk(req.body);
+    if (!chunk) { res.status(400).json({ error: "invalid candidate ledger" }); return; }
+    try {
+      if (!await persistCoachCandidateLedger(chunk)) {
+        res.status(409).json({ error: "candidate ledger conflict" }); return;
+      }
+      res.status(202).json({ accepted: true, chunkIndex: chunk.chunkIndex });
+    } catch {
+      logger.warn("Coach candidate ledger write failed");
+      res.status(503).json({ error: "candidate ledger unavailable" });
+    }
+    return;
   }
   const chunk = parseCoachCandidateChunk(req.body);
   if (!chunk) { res.status(400).json({ error: "invalid candidate diagnostics" }); return; }
@@ -221,6 +236,7 @@ router.post("/reliability/cron/digest", async (req, res) => {
   try {
     // Prune first — retention must run even if Telegram is off.
     const pruned = await pruneReliabilityEvents();
+    await pruneCoachCandidateLedger().catch(() => logger.warn("Coach candidate ledger prune failed"));
     const stats = await reliabilityDigestStats(24);
     const coach = await coachReliabilityDigestStats(24);
     // Snapshot only — individual fail/recovery pages come from the 90m monitor.

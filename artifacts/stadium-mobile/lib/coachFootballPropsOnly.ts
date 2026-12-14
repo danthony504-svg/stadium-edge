@@ -244,6 +244,7 @@ function stageFootballPropsOnlyLegsWithCap(
     askText?: string | null;
     ticketStyle?: string | null;
     allowRareMultiCount?: boolean;
+    observe?: (pick: ParsedPick, reason: string, qualified: boolean) => void;
   },
 ): ParsedPick[] {
   // Always tally stage rejects for failDiag (samples only when PROPS_ONLY_STAGE_AUDIT=1).
@@ -286,6 +287,7 @@ function stageFootballPropsOnlyLegsWithCap(
     if (picks.length >= target) break;
     const p = normalizePropsOnlyPick(leg.pick);
     if (!propsOnlyLegClearsOdds(p, leg.simHit, oddsSlack)) {
+      seatOpts?.observe?.(p, "props_only_odds_gate", false);
       bumpFail("odds");
       continue;
     }
@@ -317,6 +319,7 @@ function stageFootballPropsOnlyLegsWithCap(
       { requestStyle: "props_only", isProp: true },
     );
     if (qualified.qualificationStatus !== "qualified") {
+      seatOpts?.observe?.(p, `quality_${qualified.qualificationReason ?? "rejected"}`, false);
       bumpFail(`qualify:${qualified.qualificationReason ?? "rejected"}`, {
         player: p.player,
         market: p.propMarketKey ?? p.market,
@@ -346,6 +349,7 @@ function stageFootballPropsOnlyLegsWithCap(
         },
       )
     ) {
+      seatOpts?.observe?.(p, "rare_multi_count_gate", false);
       bumpFail("rare", {
         player: p.player,
         market: p.propMarketKey ?? p.market,
@@ -372,6 +376,7 @@ function stageFootballPropsOnlyLegsWithCap(
         },
       )
     ) {
+      seatOpts?.observe?.(p, "anytime_td_reliability_gate", false);
       bumpFail("anytime", {
         player: p.player,
         market: p.propMarketKey ?? p.market,
@@ -389,18 +394,22 @@ function stageFootballPropsOnlyLegsWithCap(
       continue;
     }
     // Canonical ladder — main + `_alternate` share one seat per player.
+    seatOpts?.observe?.(p, "qualified_for_staging", true);
     const pm = propsOnlyCollapseLadderKey(p);
     if (usedPlayerMarket.has(pm)) {
+      seatOpts?.observe?.(p, "duplicate_market_ladder", true);
       bumpFail("ladder");
       continue;
     }
     if (wouldRepeatPlayerProp({ ...p, isProp: true }, picks)) {
+      seatOpts?.observe?.(p, "same_player_exposure", true);
       bumpFail("ladder");
       continue;
     }
     const gameKey = String(p.game ?? "");
     const gameCount = usedGames.get(gameKey) ?? 0;
     if (gameCount >= maxPerGame) {
+      seatOpts?.observe?.(p, "same_game_prop_cap", true);
       bumpFail("per_game");
       continue;
     }
@@ -410,6 +419,7 @@ function stageFootballPropsOnlyLegsWithCap(
     const gameMarketSide = `${gameKey}|${marketSide}`;
     const gmsCount = usedGameMarketSide.get(gameMarketSide) ?? 0;
     if (gmsCount >= maxSameGameMarketSide) {
+      seatOpts?.observe?.(p, "same_game_market_side_cap", true);
       bumpFail("market_side");
       continue;
     }
@@ -422,6 +432,7 @@ function stageFootballPropsOnlyLegsWithCap(
         const rareCount = usedRareGameFamily.get(rareKey) ?? 0;
         // One seat per same-event rare family on generic mixed asks.
         if (rareCount >= 1) {
+          seatOpts?.observe?.(p, "rare_family_cap", true);
           bumpFail("rare_family");
           continue;
         }
@@ -453,6 +464,7 @@ function stageFootballPropsOnlyLegsWithCap(
 }
 
 export type StageFootballPropsOnlyOpts = {
+  observe?: (pick: ParsedPick, reason: string, qualified: boolean) => void;
   /** Explicit HR / SB / goals asks may fill multiple rare-family seats. */
   allowRareCountFamilyStack?: boolean;
   /** Raw ask — opens lottery / 2+ rare multi-count path when matched. */
@@ -487,9 +499,14 @@ export function stageFootballPropsOnlyLegs(
   // Prefer 1× same market+side per game on multi-game boards; raise only to fill.
   let best: ParsedPick[] = [];
   let bestAudit: PropsOnlyStageAudit | null = null;
+  let bestObservations: Parameters<NonNullable<StageFootballPropsOnlyOpts["observe"]>>[] = [];
+  const publishBest = () => {
+    for (const observation of bestObservations) opts?.observe?.(...observation);
+  };
   for (let cap = Math.min(3, ceiling); cap <= ceiling; cap++) {
     const msStart = thinSlate ? cap : 1;
     for (let msCap = msStart; msCap <= cap; msCap++) {
+      const observations: typeof bestObservations = [];
       const staged = stageFootballPropsOnlyLegsWithCap(
         ordered,
         target,
@@ -497,23 +514,27 @@ export function stageFootballPropsOnlyLegs(
         msCap,
         oddsSlack,
         allowRare,
-        seatOpts,
+        { ...seatOpts, observe: opts?.observe ? (...args) => observations.push(args) : undefined },
       );
       // Retry constraints can change which valid seats survive. Never replace
       // the best already-qualified ticket with a shorter retry result.
+      if (!bestObservations.length) bestObservations = observations;
       if (staged.length > best.length) {
         best = staged;
         // Diagnostics must describe the delivered ticket, not the last
         // (possibly shorter) staging attempt.
         bestAudit = propsOnlyStageAudit;
+        bestObservations = observations;
       }
       if (best.length >= target) {
         propsOnlyStageAudit = bestAudit;
+        publishBest();
         return best;
       }
     }
   }
   propsOnlyStageAudit = bestAudit;
+  publishBest();
   return best;
 }
 

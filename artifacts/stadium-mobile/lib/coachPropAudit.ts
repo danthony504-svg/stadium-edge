@@ -5,6 +5,15 @@ import { checkPropProviderProvenance } from "./propProviderProvenance.ts";
 import { propProvenanceAllowsSeating } from "./coachPropProbabilityProvenance.ts";
 import { pickHasPlayerGameGroundingMismatch } from "./coachReliabilityGrounding.ts";
 
+import type { CoachOpponentEvidenceDiagnostic } from "./coachOpponentEvidenceDiagnostic.ts";
+
+export type PropAuditDetail = {
+  nullReason?: string | null;
+  historyGames?: number | null;
+  opponentEvidence?: CoachOpponentEvidenceDiagnostic;
+  finalGate?: string;
+  ledgerReason?: string;
+};
 export type PropAuditStage = "not_evaluated" | "posted" | "scope_excluded" | "eligible" | "simulation" | "grading" | "delivery_blocked" | "selected";
 export type PropAuditRow = {
   key: string; sport: string; eventId: string; athleteId: string; player: string;
@@ -51,7 +60,7 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
   const quotes = new Set<string>();
   const unbound = new Set<string>();
   let omittedObservations = 0, closed = false;
-  function observe(p: ParsedPick, stage: PropAuditStage, reason: string, detail?: { nullReason?: string | null; historyGames?: number | null }) {
+  function observe(p: ParsedPick, stage: PropAuditStage, reason: string, detail?: PropAuditDetail) {
     if (closed || !p.isProp) return;
     const key = propAuditKey(p), prior = entries.get(key);
     if (stage === "posted") quotes.add(key);
@@ -138,7 +147,9 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
   }
   return { observe, deliveryIssues, finish, recordUnboundEvent: (key: string) => { if (!closed) unbound.add(key); } };
 }
-export type CoachPropAudit = ReturnType<typeof createCoachPropAudit>;
+export type CoachPropAudit = ReturnType<typeof createCoachPropAudit> & {
+  recordOpponentEvidence?: (pick: ParsedPick, evidence: CoachOpponentEvidenceDiagnostic) => void;
+};
 export function latestCoachPropAudit(): PropAuditReport | null { return latest[0] ?? null; }
 
 /** Source age does not assert that a quote remains executable. */
