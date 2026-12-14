@@ -1,9 +1,28 @@
+import type { PoolClient } from "@workspace/db";
 import { logger } from "./logger.js";
 
 const prefix = "ops:odds-daily:";
+const startPrefix = "coach-start:";
+const dayMs = 86_400_000;
 type Counter = "cacheLookups" | "cacheMisses" | "budgetBlocks" | "groundingFailures";
 const counters: Counter[] = ["cacheLookups", "cacheMisses", "budgetBlocks", "groundingFailures"];
 const utcDay = (date: Date) => date.toISOString().slice(0, 10);
+
+type CoachStartBucket = {
+  sport: string;
+  utcHour: number;
+  signedIn: number;
+  guest: number;
+  ledgersReceived: number;
+};
+
+type CoachRequestStarts = {
+  signedIn: number;
+  guest: number;
+  total: number;
+  ledgersReceived: number;
+  bySportUtcHour: CoachStartBucket[];
+};
 
 export function countOddsOperationalEvent(counter: Counter, now = new Date()): void {
   void import("@workspace/db").then(({ pool }) => pool.query(
@@ -14,23 +33,64 @@ export function countOddsOperationalEvent(counter: Counter, now = new Date()): v
   )).catch(() => logger.warn({ counter }, "odds operational counter write failed"));
 }
 
-export async function logDailyOddsOperationalSummary(now = new Date()): Promise<void> {
-  const day = utcDay(new Date(now.getTime() - 86_400_000));
+/** Dedupe retransmissions without folding unrelated requests or retaining a user identity. */
+export async function recordCoachRequestStart(
+  start: { requestId: string; sport: string; startedAt: Date },
+  signedIn: boolean,
+  database?: Pick<PoolClient, "query">,
+): Promise<boolean> {
+  const pool = database ?? (await import("@workspace/db")).pool;
+  const { rowCount } = await pool.query(
+    `INSERT INTO public.app_kv(key, value) VALUES($1, $2::jsonb)
+     ON CONFLICT(key) DO NOTHING`,
+    [`${prefix}${utcDay(start.startedAt)}:${startPrefix}${start.requestId}`, JSON.stringify({
+      sport: start.sport, utcHour: start.startedAt.getUTCHours(), signedIn,
+    })],
+  );
+  return rowCount === 1;
+}
+
+export async function saveDailyOddsOperationalSummary(database: Pick<PoolClient, "query">, day: string) {
   const key = `${prefix}${day}:`;
+  const { rows } = await database.query<{ value: Record<Counter, number> & { coachRequestStarts: CoachRequestStarts } }>(
+    `WITH coach_buckets AS (
+       SELECT s.value->>'sport' AS sport, (s.value->>'utcHour')::int AS "utcHour",
+         count(*) FILTER (WHERE (s.value->>'signedIn')::boolean) AS "signedIn",
+         count(*) FILTER (WHERE NOT (s.value->>'signedIn')::boolean) AS guest,
+         count(l.request_id) AS "ledgersReceived"
+       FROM public.app_kv s
+       LEFT JOIN coach_candidate_requests l ON l.request_id = substr(s.key, length($4) + 1)
+       WHERE s.key LIKE $4 || '%'
+       GROUP BY 1, 2
+     ), coach AS (
+       SELECT jsonb_build_object(
+         'signedIn', coalesce(sum("signedIn"), 0),
+         'guest', coalesce(sum(guest), 0),
+         'total', coalesce(sum("signedIn" + guest), 0),
+         'ledgersReceived', coalesce(sum("ledgersReceived"), 0),
+         'bySportUtcHour', coalesce(jsonb_agg(to_jsonb(coach_buckets) ORDER BY "utcHour", sport), '[]'::jsonb)
+       ) AS value FROM coach_buckets
+     )
+     INSERT INTO public.app_kv(key, value)
+     SELECT $1, jsonb_object_agg(counter, coalesce(app_kv.value, '0'::jsonb))
+       || jsonb_build_object('coachRequestStarts', (SELECT value FROM coach))
+     FROM unnest($3::text[]) AS counts(counter)
+     LEFT JOIN public.app_kv ON app_kv.key = $2 || counter
+     ON CONFLICT(key) DO NOTHING RETURNING value`,
+    [`${key}summary`, key, counters, `${key}${startPrefix}`],
+  );
+  return rows[0]?.value;
+}
+
+export async function logDailyOddsOperationalSummary(now = new Date()): Promise<void> {
+  const day = utcDay(new Date(now.getTime() - dayMs));
   try {
     const { pool } = await import("@workspace/db");
-    const { rows } = await pool.query<{ value: Record<Counter, number> }>(
-      `INSERT INTO public.app_kv(key, value)
-       SELECT $1, jsonb_object_agg(counter, coalesce(app_kv.value, '0'::jsonb))
-       FROM unnest($3::text[]) AS counts(counter)
-       LEFT JOIN public.app_kv ON app_kv.key = $2 || counter
-       ON CONFLICT(key) DO NOTHING RETURNING value`,
-      [`${key}summary`, key, counters],
-    );
-    if (!rows[0]) return;
-    logger.info({ utcDay: day, ...rows[0].value }, "odds operational daily summary");
+    const summary = await saveDailyOddsOperationalSummary(pool, day);
+    if (!summary) return;
+    logger.info({ utcDay: day, ...summary }, "odds operational daily summary");
     await pool.query("DELETE FROM public.app_kv WHERE key >= $1 AND key < $2", [
-      prefix, `${prefix}${utcDay(new Date(now.getTime() - 30 * 86_400_000))}`,
+      prefix, `${prefix}${utcDay(new Date(now.getTime() - 30 * dayMs))}`,
     ]);
   } catch {
     logger.warn({ utcDay: day }, "odds operational daily summary failed");

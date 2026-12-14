@@ -17,6 +17,25 @@ export type FootballOppDefenseMap = Record<string, FootballOppDefenseSlice>;
 export { opponentTeamIdForProp, ownTeamIdForProp } from "./footballOppTeamId.ts";
 export type { OppTeamIdEspnGame } from "./footballOppTeamId.ts";
 
+export function opponentPackPending(map: FootballOppDefenseMap | null | undefined, sport: string | null | undefined, id: string | null) {
+  if (!map || !id || !sport) return false;
+  const key = teamKey(sport.toLowerCase(), id);
+  return pendingLookups.get(map)?.has(key) === true || serverPending.get(map)?.has(key) === true;
+}
+
+export function allowanceRowsForAudit(
+  map: FootballOppDefenseMap | null | undefined, sport: string | null | undefined, id: string | null,
+): FootballOppDefenseSlice | null {
+  if (!map || !sport || !id) return null;
+  return thinPacks.get(map)?.get(teamKey(sport.toLowerCase(), id)) ?? null;
+}
+
+// The scoring mapper discards packs with only sub-minimum allowance rows.
+// Retain those rows separately so the ledger can explain the existing gate.
+const thinPacks = new WeakMap<FootballOppDefenseMap, Map<string, FootballOppDefenseSlice>>();
+const serverPending = new WeakMap<FootballOppDefenseMap, Set<string>>();
+const pendingLookups = new WeakMap<FootballOppDefenseMap, Set<string>>();
+
 const MAX_TEAMS = 24;
 const CONCURRENCY = 4;
 
@@ -52,6 +71,7 @@ function sportPriority(sport: string): number {
 export async function loadFootballOppRushDefense(opts: {
   espnGames: EspnGame[];
   signal?: AbortSignal;
+  deadlineFallback?: FootballOppDefenseMap;
   priorityGames?: readonly { sport?: string | null; game: string }[];
 }): Promise<FootballOppDefenseMap> {
   const out: FootballOppDefenseMap = {};
@@ -112,22 +132,36 @@ export async function loadFootballOppRushDefense(opts: {
     if (wanted.length >= MAX_TEAMS) break;
   }
 
+  const pending = new Set<string>();
+  const thin = new Map<string, FootballOppDefenseSlice>();
+  thinPacks.set(out, thin);
+  const pendingAllowance = new Set<string>();
+  serverPending.set(out, pendingAllowance);
+  pendingLookups.set(out, pending);
+  if (opts.deadlineFallback) pendingLookups.set(opts.deadlineFallback, pending);
   for (let i = 0; i < wanted.length; i += CONCURRENCY) {
     if (opts.signal?.aborted) break;
     const batch = wanted.slice(i, i + CONCURRENCY);
     const rows = await Promise.all(
       batch.map(async (w) => {
+        const key = teamKey(w.sport, w.teamId);
+        pending.add(key);
         try {
           const def: TeamDefense = await getTeamDefense(w.sport, w.teamId, opts.signal);
           const slice = teamDefensePack(def, w.teamName);
-          return slice ? { key: teamKey(w.sport, w.teamId), slice } : null;
+          return { key, slice, rows: def.opponentMarkets, allowancePending: def.opponentMarketState === "pending" };
         } catch {
           return null;
+        } finally {
+          // Keep requests interrupted by the deadline observable as pending.
+          if (!opts.signal?.aborted) pending.delete(key);
         }
       }),
     );
     for (const row of rows) {
-      if (row) out[row.key] = row.slice;
+      if (row?.allowancePending) pendingAllowance.add(row.key);
+      if (row?.slice) out[row.key] = row.slice;
+      else if (row?.rows?.length) thin.set(row.key, { opponentMarkets: row.rows });
     }
   }
   return out;

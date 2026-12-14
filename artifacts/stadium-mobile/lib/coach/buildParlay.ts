@@ -8,7 +8,7 @@ import { recordCoachTimingBoard, type CoachTimingBoard } from "../coachTimingBoa
 import { capCoachMoneylineGrade, capCoachPropGrade, coachLineHoldReason, coachTimeBudgetNote, coachTotalIsUncalibrated } from "../coachSpreadPolicy.ts";
 import { confirmedSingleGameAsk } from "../coachConfirmedSingleGame.ts";
 import { createCandidateTracking, trackCandidateAudit } from "../coachCandidateTracking.ts";
-import { reportCoachCandidates } from "../coachCandidateReporter.ts";
+import { beginCoachCandidateUpload, reportCoachCandidates } from "../coachCandidateReporter.ts";
 import { pendingPropPreview } from "../coachPendingPropPreview.ts";
 import { CoachWorkTimeout, runCoachBounded } from "../coachAbortable.ts";
 import { satisfiesExplicitGamePropMix } from "../slate.ts";
@@ -88,7 +88,7 @@ import {
 import { shouldSkipScannerPropExpand, propBoardGamesForScope } from "@/lib/coach/propPoolPolicy";
 import { prioritySportsForAsk } from "@/lib/chatContextPriority";
 import { classifySportCategoryFromAsk } from "@/lib/coachReliabilityClassify";
-import { reportCoachScanReliability } from "@/lib/coachReliabilityReporter";
+import { reportCoachRequestStart, reportCoachScanReliability } from "@/lib/coachReliabilityReporter";
 import {
   createCoachPerfCounters,
   resolveCoachClientUpdateId,
@@ -389,6 +389,16 @@ export async function loadScanInputs(
     oddsGamesBeforeTeamFilter,
     boardAvailability,
   };
+}
+
+function recordFilteredSeats(before: ParsedPick[], after: ParsedPick[], audit: CoachPropAudit | undefined, reason: string) {
+  if (audit && before.length !== after.length) {
+    const kept = new Set(after);
+    for (const pick of before) if (!kept.has(pick)) {
+      audit.observe(pick, "delivery_blocked", reason, { finalGate: "ticket_constraint" });
+    }
+  }
+  return after;
 }
 
 async function buildCoachParlayImpl(opts: {
@@ -727,6 +737,7 @@ async function buildCoachParlayImpl(opts: {
     remainingMs: coachRemainingBudgetMs(requestStartedAtMs, budgetMs),
   });
   const contextSignal = contextArm.signal;
+  const defenseDeadlineFallback = {};
   const context = await collectCoachContext(
     [
       {
@@ -787,8 +798,7 @@ async function buildCoachParlayImpl(opts: {
               ),
       },
       {
-        fallback:
-          {} as import("@/lib/footballOppDefenseContext").FootballOppDefenseMap,
+        fallback: defenseDeadlineFallback,
         run: async (signal) =>
           (!opts.openingPass || activePropPool.length > 0) && boardSports.some((s) =>
             [
@@ -804,6 +814,7 @@ async function buildCoachParlayImpl(opts: {
           )
             ? loadFootballOppRushDefense({
                 priorityGames: inputs.propPool,
+                deadlineFallback: defenseDeadlineFallback,
                 espnGames: inputs.espnGames,
                 signal: signal,
               }).catch(() => ({}))
@@ -1246,8 +1257,8 @@ async function buildCoachParlayImpl(opts: {
     );
     // Final belt — recovery/top-up must not reintroduce another local day
     // or an explicitly excluded matchup.
-    picks = filterPicksForSlateDay(picks, inputs.slateDay);
-    picks = filterPicksForCoachAskTeams(picks, inputs.teamScope, inputs.excludedTeams);
+    picks = recordFilteredSeats(picks, filterPicksForSlateDay(picks, inputs.slateDay), opts.propAudit, "requested_slate_day");
+    picks = recordFilteredSeats(picks, filterPicksForCoachAskTeams(picks, inputs.teamScope, inputs.excludedTeams), opts.propAudit, "requested_team_scope");
     // Delivery grounding — remove proven player/team/game mismatches; refill
     // only from qualified leftovers. Unknown identity stays on the ticket.
     // Props-only has no leftover pool → strip + honest shortfall (no refill).
@@ -1257,13 +1268,14 @@ async function buildCoachParlayImpl(opts: {
       qualifiedCandidates: [],
       onRejected: (pick, reason) => {
         rejectedAtDelivery.add(reason);
-        opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
+        opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`, { finalGate: "ticket_constraint" });
       },
       target,
       legsPerGameCap: terminalSeatCaps?.maxGameEventLines ?? legsPerGameCap,
       maxPropsPerGameCap: terminalSeatCaps?.maxProps,
     });
-    picks = filterPreparedDeliveryPicks(deliveryGrounding.picks, inputs.espnGames);
+    picks = recordFilteredSeats(deliveryGrounding.picks, filterPreparedDeliveryPicks(deliveryGrounding.picks, inputs.espnGames),
+      opts.propAudit, "prepared_player_game_grounding");
     const shortfall = resolveCoachParlayShortfallLead({
       askText: opts.askText ?? "",
       requestedLegs: target,
@@ -1440,7 +1452,7 @@ async function buildCoachParlayImpl(opts: {
       .includes("ncaaf"),
     mlbPlatoon,
     mlbGameEnv,
-    oppRushDefense: Object.keys(oppRushDefense).length ? oppRushDefense : undefined,
+    oppRushDefense,
     matchupInjuries: Object.keys(matchupInjuries).length ? matchupInjuries : undefined,
     injuryTeams: injuryTeams.length ? injuryTeams : undefined,
     playerHistory,
@@ -1714,12 +1726,13 @@ async function buildCoachParlayImpl(opts: {
     }
   }
   // Same-ticket ladder ban — never ship Colts +4.5 and +3.5 together.
-  picks = dedupePicksByMarketLadder(picks);
+  picks = dedupePicksByMarketLadder(picks, p =>
+    opts.propAudit?.observe(p, "delivery_blocked", "ticket_constraint:duplicate_market_ladder", { finalGate: "ticket_constraint" }));
   // Final belt — staging/top-up must not reintroduce another local day
   // or an explicitly excluded matchup / other league.
-  picks = filterPicksForSlateDay(picks, inputs.slateDay);
-  picks = filterPicksForCoachAskTeams(picks, teamScope, inputs.excludedTeams);
-  picks = filterPicksByAllowedSports(picks, askSportScope, inputs.espnGames);
+  picks = recordFilteredSeats(picks, filterPicksForSlateDay(picks, inputs.slateDay), opts.propAudit, "requested_slate_day");
+  picks = recordFilteredSeats(picks, filterPicksForCoachAskTeams(picks, teamScope, inputs.excludedTeams), opts.propAudit, "requested_team_scope");
+  picks = recordFilteredSeats(picks, filterPicksByAllowedSports(picks, askSportScope, inputs.espnGames), opts.propAudit, "requested_sport_scope");
   // Delivery grounding — after belts, before shortfall + reliability report.
   // ALT/backfill/recovery/top-up cannot bypass: this is the last seat check.
   // Final pregame + quality + grounding re-check (incl. ALT). Games can tip
@@ -1751,10 +1764,10 @@ async function buildCoachParlayImpl(opts: {
     maxPropsPerGameCap: terminalSeatCaps?.maxProps,
     onRejected: (pick, reason) => {
       terminalConstraintReasons.add(reason);
-      opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
+      opts.propAudit?.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`, { finalGate: "ticket_constraint" });
     },
   });
-  picks = filterPreparedDeliveryPicks(picks, inputs.espnGames);
+  picks = recordFilteredSeats(picks, filterPreparedDeliveryPicks(picks, inputs.espnGames), opts.propAudit, "prepared_player_game_grounding");
   if (picks.length && !opts.openingPass && !opts.signal.aborted) rememberParlayBuild(picks);
   const teamMiss = coachAskTeamMissNote(teamScope, inputs.oddsGames.length);
   const teamShortfall = coachAskTeamShortfallNote(
@@ -1881,10 +1894,13 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   const release = coachContextWarmer.beginForeground();
   const releaseAudit = beginCoachPropAuditForeground();
   opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || `candidate-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+  reportCoachRequestStart(opts.reliabilityRequestId!, classifySportCategoryFromAsk(opts.askText ?? ""),
+    opts.requestStartedAtMs ?? Date.now());
+  const uploadToken = beginCoachCandidateUpload(opts.reliabilityRequestId!);
   const tracking = createCandidateTracking(opts.reliabilityRequestId!, Math.max(1, Math.min(opts.requestedLegs || 6, 15)));
   const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!), tracking);
   const reportCandidateTerminal = (picks: readonly ParsedPick[], terminal: "completed" | "timed_out" | "cancelled" | "error") => {
-    try { reportCoachCandidates(tracking.finish(picks, terminal)); } catch { /* Observability cannot break delivery. */ }
+    try { reportCoachCandidates(tracking.finish(picks, terminal), uploadToken); } catch { /* Observability cannot break delivery. */ }
   };
   const terminalTarget = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
   const terminalConstraint = parseCoachAskMarketConstraint(opts.askText);
@@ -2015,18 +2031,23 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         if (rung && !freshRung(rung)) delete altOptions[type];
       }
     }
-    return { ...pick, odds: fresh ? fresh.price : pick.odds, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
+    const aged = { ...pick, odds: fresh ? fresh.price : pick.odds, sourceUpdatedAt, maxQuoteAgeMinutes, altOptions,
       simAltLines: pick.simAltLines?.filter(freshRung) };
+    tracking.linkRepriced(pick, aged);
+    return aged;
   }
+  const ticketDrop = (pick: ParsedPick, reason: string) =>
+    audit.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`, { finalGate: "ticket_constraint" });
   const safePicks = (picks: ParsedPick[]) => applyDeliveryGroundingGate({
     enforceLongTicketLimits: terminalTarget >= 15,
     target: terminalTarget, legsPerGameCap: terminalCaps?.maxGameEventLines ?? terminalGameCap,
     maxPropsPerGameCap: terminalCaps?.maxProps,
     onRejected: (pick, reason) => {
       if (reason.startsWith("game_market_family_cap:")) capsHit.add(reason.split(":")[1]!);
-      audit.observe(pick, "delivery_blocked", `ticket_constraint:${reason}`);
+      ticketDrop(pick, reason);
     },
-    picks: dedupePicksByMarketLadder(filterPicksByAskMarketConstraint(picks, terminalConstraint).map(applyQuoteAge).filter(p => {
+    picks: dedupePicksByMarketLadder(recordFilteredSeats(picks, filterPicksByAskMarketConstraint(picks, terminalConstraint),
+      audit, "requested_market_scope").map(applyQuoteAge).filter(p => {
     const issues = audit.deliveryIssues(p);
     if (p.isProp && jitQuotes.get(jitPickKey(p)) === "moved") issues.push("quote_moved");
     const freshnessFailure = coachQuoteRejection(p);
@@ -2044,9 +2065,12 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     if (p0UnvalidatedSimDecision(p)) issues.push("unvalidated_market");
     if (!Number.isFinite(p.odds) || p.odds === 0) issues.push("invalid_price");
     if (!issues.length) return true;
-    audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`);
+    audit.observe(p, "delivery_blocked", `delivery_blocked:${issues.join(",")}`, {
+      finalGate: freshnessFailure ? "quote_freshness" : "final_quality_or_evidence",
+      ledgerReason: freshnessFailure ?? issues[0],
+    });
     return false;
-  })),
+  }), p => ticketDrop(p, "duplicate_market_ladder")),
   }).picks.map(pick => capCoachMoneylineGrade(capCoachPropGrade(pick)));
   const limitPartialMix = (picks: ParsedPick[]) => !satisfiesExplicitGamePropMix(opts.askText, picks)
     ? picks.slice(0, terminalTarget - 1)
@@ -2130,6 +2154,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         onReadyToScan: info => { if (!closed) { propPoolSize = info.propPoolSize; opts.onReadyToScan?.(info); } },
         onPartialPicks: picks => {
           if (closed || signal.aborted) return;
+          for (const pick of picks) audit.observe(pick, "grading", "qualified_for_staging");
           const scoped = limitPartialMix(safePicks(picks));
           if (scoped.length >= lastQualified.length) lastQualified = scoped;
           if (satisfiesExplicitGamePropMix(opts.askText, scoped)) {
@@ -2145,6 +2170,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
         jitQuotes = await refreshQualifiedQuotes(aged, { signal: opts.signal, timeoutMs: remainingMs - 1_000 });
       }
     }
+    for (const pick of result.picks) audit.observe(pick, "grading", "qualified_for_staging");
     const scopedPicks = safePicks(result.picks);
     const mixUnavailable = scopedPicks.length > 0 && !satisfiesExplicitGamePropMix(opts.askText, scopedPicks);
     const buffered = result.timedOut ? safePicks(lastQualified.length >= lastCutoffCandidates.length
@@ -2152,6 +2178,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
     const picks = result.timedOut
       ? limitPartialMix(buffered.length > scopedPicks.length ? buffered : scopedPicks)
       : (mixUnavailable ? [] : scopedPicks);
+    if (mixUnavailable && !result.timedOut) for (const pick of scopedPicks) ticketDrop(pick, "requested_game_prop_mix");
     reportCandidateTerminal(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed");
     audit.finish(picks, opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed", report => { void persistCoachPropAudit(report); });
     const deliveryReason = expiredQuotes

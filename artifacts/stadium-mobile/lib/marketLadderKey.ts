@@ -159,7 +159,7 @@ export function wouldRepeatMarketLadder(
  * Phone: Colts +4.5 and Colts +3.5 1H alt spreads on the same ticket.
  * Phone: Cowboys -5.5 FG and Dallas Cowboys -8.5 FG on the same ticket.
  */
-export function dedupePicksByMarketLadder<T extends ParsedPick>(picks: T[]): T[] {
+export function dedupePicksByMarketLadder<T extends ParsedPick>(picks: T[], onDuplicate?: (pick: T) => void): T[] {
   if (picks.length <= 1) return picks;
   const best = new Map<string, T>();
   const order: string[] = [];
@@ -173,7 +173,10 @@ export function dedupePicksByMarketLadder<T extends ParsedPick>(picks: T[]): T[]
     }
     const prevRank = prev.finalAiScore?.composite ?? prev.scores?.composite ?? 0;
     const nextRank = p.finalAiScore?.composite ?? p.scores?.composite ?? 0;
-    if (nextRank > prevRank) best.set(key, p);
+    if (nextRank > prevRank) {
+      best.set(key, p);
+      onDuplicate?.(prev);
+    } else onDuplicate?.(p);
   }
   return order.map((k) => best.get(k)!).filter(Boolean);
 }

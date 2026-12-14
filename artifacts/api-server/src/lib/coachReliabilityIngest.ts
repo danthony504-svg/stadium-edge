@@ -13,12 +13,14 @@ import {
   type CoachQuestionKind,
   type CoachSportCategory,
 } from "./coachReliabilitySanitize.js";
+import { isCoachCandidateRequestId } from "./coachCandidateTracking.js";
 import type { RecordCoachEventInput } from "./coachReliabilityStore.js";
 import { sanitizeReliabilityText } from "./reliabilitySanitize.js";
 
 const SPORT: ReadonlySet<string> = new Set([
   "nfl",
   "ncaaf",
+  "ncaab",
   "nba",
   "wnba",
   "mlb",
@@ -41,6 +43,18 @@ const KINDS: ReadonlySet<string> = new Set([
 ]);
 
 export const COACH_EVENT_MAX_BODY_BYTES = 4_096;
+
+export function parseCoachRequestStart(body: Record<string, unknown>, now = new Date()) {
+  const { requestId, startedAtMs, sportCategory } = body;
+  if (body.eventType !== "parlay_requested" || !isCoachCandidateRequestId(requestId)
+    || typeof startedAtMs !== "number" || !Number.isSafeInteger(startedAtMs)
+    || startedAtMs < now.getTime() - 600_000 || startedAtMs > now.getTime() + 60_000) return null;
+  return {
+    requestId,
+    startedAt: new Date(startedAtMs),
+    sport: typeof sportCategory === "string" && SPORT.has(sportCategory) ? sportCategory : "unspecified",
+  };
+}
 
 /** Known synthetic fixtures must never page production Telegram. */
 const TEST_FIXTURE_REQUEST_IDS = new Set([

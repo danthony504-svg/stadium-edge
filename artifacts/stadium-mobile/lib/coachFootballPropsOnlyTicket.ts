@@ -1,3 +1,4 @@
+import { opponentEvidenceDiagnostic } from "./coachOpponentEvidenceDiagnostic.ts";
 import type { CoachWorkPhases } from "./coach/coachWorkPhases.ts";
 import { runCoachBounded } from "./coachAbortable.ts";
 import type { CoachPropAudit } from "./coachPropAudit.ts";
@@ -75,6 +76,8 @@ import {
   opponentTeamIdForProp,
   ownTeamIdForProp,
   oppDefensePackForOpponent,
+  opponentPackPending,
+  allowanceRowsForAudit,
   ownTeamPackForProp,
   type FootballOppDefenseMap,
 } from "./footballOppDefenseContext.ts";
@@ -366,7 +369,16 @@ function scoredLegFromHit(
       vsOpponentGames,
     })
   ) {
-    return reject("missing_opponent_defense");
+    const postScreen = !missingRequiredOpponentEvidence({ sport, market: marketKey, pack });
+    const isNhlShots = /^player_shots_on_goal(?:_alternate)?$/.test(marketKey);
+    const opponentEvidence = opponentEvidenceDiagnostic({ sport, market: marketKey, opponentTeamId: oppId,
+      pack: pack ?? allowanceRowsForAudit(rushCtx?.oppRushDefense, sport, oppId),
+      pending: opponentPackPending(rushCtx?.oppRushDefense, sport, oppId),
+      requiresShotsAgainst: postScreen && sport === "nhl" && isNhlShots,
+      goalieContext: postScreen && sport === "nhl" && !isNhlShots,
+    });
+    rushCtx?.propAudit?.observe(norm, "grading", opponentEvidence.reason, { opponentEvidence, finalGate: "opponent_evidence" });
+    return null;
   }
   if (
     shouldBlockRushOverVsDefense({
@@ -730,9 +742,18 @@ export async function buildFootballPropsOnlyTicket(
     const opponentTeamId = opponentTeamIdForProp({ sport: entry.sport, game: entry.game,
       teamAbbr: entry.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdMap });
     const pack = oppDefensePackForOpponent({ sport: entry.sport, opponentTeamId, map: opts.oppRushDefense });
-    if (!missingRequiredOpponentEvidence({ sport: entry.sport, market: entry.marketKey, pack })) return true;
+    const missing = missingRequiredOpponentEvidence({ sport: entry.sport, market: entry.marketKey, pack });
+    if (!missing && !opts.propAudit?.recordOpponentEvidence) return true;
+    const opponentEvidence = opponentEvidenceDiagnostic({ sport: entry.sport,
+      market: entry.marketKey ?? p.market, opponentTeamId,
+      pack: pack ?? allowanceRowsForAudit(opts.oppRushDefense, entry.sport, opponentTeamId), passed: !missing,
+      pending: opponentPackPending(opts.oppRushDefense, entry.sport, opponentTeamId) });
+    if (!missing) {
+      opts.propAudit?.recordOpponentEvidence?.(p, pack ? opponentEvidence : undefined);
+      return true;
+    }
     missingOpponentCount++;
-    opts.propAudit?.observe(p, "eligible", "missing_opponent_defense");
+    opts.propAudit?.observe(p, "grading", opponentEvidence.reason, { opponentEvidence, finalGate: "opponent_evidence" });
     return false;
   });
   const candidatesPoolAfter = scopedPool.length;
@@ -1080,19 +1101,12 @@ export async function buildFootballPropsOnlyTicket(
         const r = propsOnlyPoolRowForPick(p, scopedPool) as PropPoolEntry | undefined;
         const sp = p.sport ?? r?.sport ?? sport;
         const abbr = r?.teamAbbr ?? p.teamAbbr;
+        const opponentTeamId = opponentTeamIdForProp({
+          sport: sp, game: p.game, teamAbbr: abbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdMap,
+        });
         return {
-          row: r,
-          pack: oppDefensePackForOpponent({
-            sport: sp,
-            opponentTeamId: opponentTeamIdForProp({
-              sport: sp,
-              game: p.game,
-              teamAbbr: abbr,
-              espnGames: opts.espnGames,
-              teamIdMap: opts.teamIdMap,
-            }),
-            map: opts.oppRushDefense,
-          }),
+          row: r, opponentTeamId,
+          pack: oppDefensePackForOpponent({ sport: sp, opponentTeamId, map: opts.oppRushDefense }),
           ownPack: ownTeamPackForProp({
             sport: sp,
             ownTeamId: ownTeamIdForProp({
@@ -1112,7 +1126,7 @@ export async function buildFootballPropsOnlyTicket(
             )?.vsOpponent?.length ?? 0,
         };
       };
-      const { pack, ownPack, vsOpponentGames } = resolvePack(pick);
+      const { pack, ownPack, vsOpponentGames, opponentTeamId } = resolvePack(pick);
       if (
         shouldDropPropMissingOppDefense({
           sport,
@@ -1123,6 +1137,15 @@ export async function buildFootballPropsOnlyTicket(
           vsOpponentGames,
         })
       ) {
+        const market = pick.propMarketKey ?? pick.market;
+        const postScreen = !missingRequiredOpponentEvidence({ sport, market, pack });
+        const opponentEvidence = opponentEvidenceDiagnostic({ sport, market, opponentTeamId,
+          pack: pack ?? allowanceRowsForAudit(opts.oppRushDefense, sport, opponentTeamId),
+          pending: opponentPackPending(opts.oppRushDefense, sport, opponentTeamId),
+          requiresShotsAgainst: postScreen && sport === "nhl" && /^player_shots_on_goal(?:_alternate)?$/.test(market),
+          goalieContext: postScreen && sport === "nhl" && !/^player_shots_on_goal(?:_alternate)?$/.test(market),
+        });
+        opts.propAudit?.observe(pick, "grading", opponentEvidence.reason, { opponentEvidence, finalGate: "opponent_evidence" });
         // Rare Over ≥1.5 missing Match — try Under/softer alt; keep Over if none.
         if (String(pick.propSide ?? "").toLowerCase() === "over") {
           const alt = keepOrSwapDefenseAwareSide(pick, normalizedCandidates);
@@ -1138,12 +1161,10 @@ export async function buildFootballPropsOnlyTicket(
             })
           ) {
             // Still missing Match after swap (or same Over) — demote via rank later.
-            opts.propAudit?.observe(pick, "simulation", "missing_opponent_defense");
             return alt === pick ? [] : [alt];
           }
           return [alt];
         }
-        opts.propAudit?.observe(pick, "simulation", "missing_opponent_defense");
         return [];
       }
       if (
@@ -1225,6 +1246,10 @@ export async function buildFootballPropsOnlyTicket(
   endScoring?.();
   const endOptimizer = opts.workPhases?.begin("optimizerMs");
   const stagedRaw = stageFootballPropsOnlyLegs(propScored, opts.target, oddsSlack, {
+    observe: opts.propAudit ? (pick, reason, qualified) =>
+      opts.propAudit?.observe(pick, qualified && reason !== "qualified_for_staging" ? "delivery_blocked" : "grading",
+        reason, { finalGate: qualified && reason !== "qualified_for_staging" ? "ticket_constraint" : "qualification" })
+      : undefined,
     allowRareCountFamilyStack: !!opts.allowRareCountFamilyStack,
     askText: opts.askText,
     ticketStyle: opts.ticketStyle,

@@ -1,4 +1,7 @@
-import { parseCoachCandidateChunk } from "../lib/coachCandidateTracking.js";
+import { getAuth } from "@clerk/express";
+import { mintCoachLedgerToken, verifyCoachLedgerToken } from "../lib/coachCandidateLedgerToken.js";
+import { CoachLedgerMinuteLimit, CoachLedgerRequestLimit, persistCoachCandidateLedger, pruneCoachCandidateLedger } from "../lib/coachCandidateLedgerStore.js";
+import { isCoachCandidateRequestId, parseCoachCandidateLedgerChunk } from "../lib/coachCandidateTracking.js";
 import { coachBuildBreakdown } from "../lib/coachBuildBreakdown.js";
 /**
  * Reliability Center — crash ingest, Coach events, daily digest, 90m health.
@@ -15,6 +18,7 @@ import {
   COACH_EVENT_MAX_BODY_BYTES,
   isCoachReliabilityTestFixture,
   parseCoachReliabilityIngestBody,
+  parseCoachRequestStart,
 } from "../lib/coachReliabilityIngest";
 import {
   coachReliabilityDigestStats,
@@ -44,6 +48,7 @@ import {
   sendTelegramMessage,
 } from "../lib/telegramAlert";
 import type { HealthCheckId } from "../lib/reliabilityHealthChecks";
+import { recordCoachRequestStart } from "../lib/oddsOperationalSummary.js";
 import { authorizeCronRequest } from "../lib/cronAuth";
 
 const router: IRouter = Router();
@@ -153,6 +158,22 @@ router.post(
       });
       return;
     }
+    if (req.body?.eventType === "parlay_requested" && "startedAtMs" in req.body) {
+      const start = parseCoachRequestStart(req.body);
+      if (!start) {
+        res.status(400).json({ error: "invalid coach request start" });
+        return;
+      }
+      try {
+        const signedIn = !!getAuth(req)?.userId;
+        const accepted = await recordCoachRequestStart(start, signedIn);
+        res.status(202).json({ ok: true, accepted, deduped: !accepted, alerted: false });
+      } catch {
+        logger.warn("Coach request start telemetry unavailable");
+        res.status(202).json({ ok: true, accepted: false, alerted: false });
+      }
+      return;
+    }
     const event = parseCoachReliabilityIngestBody(req.body);
     if (!event) {
       res.status(400).json({ error: "invalid coach reliability payload" });
@@ -195,18 +216,51 @@ router.post(
   },
 );
 
-/** Bounded per-candidate diagnostics. Logs only; never triggers Telegram/push. */
+/** Signed, bounded per-candidate diagnostics. */
 const candidateTrackingLimiter = crashIngestRateLimit({
   windowMs: 10 * 60 * 1000, max: 120, name: "reliability-coach-candidates",
 });
-router.post("/reliability/coach-candidates", candidateTrackingLimiter, (req, res) => {
-  if (rawBodyTooLarge(req, 100_000)) {
-    res.status(413).json({ error: "payload too large" }); return;
+const candidateStartLimiter = crashIngestRateLimit({
+  windowMs: 60_000, max: 30, name: "reliability-coach-candidate-start",
+});
+router.post("/reliability/coach-candidates/start", candidateStartLimiter, (req, res) => {
+  if (rawBodyTooLarge(req, 1024)) { res.status(413).json({ error: "payload too large" }); return; }
+  let signedIn = false;
+  try { signedIn = !!getAuth(req)?.userId; } catch { /* Require an authenticated Clerk session. */ }
+  if (!signedIn) { res.status(401).json({ error: "Coach session required" }); return; }
+  const requestId = req.body?.requestId;
+  if (!isCoachCandidateRequestId(requestId)) { res.status(400).json({ error: "invalid request id" }); return; }
+  const secret = process.env.COACH_LEDGER_HMAC_SECRET;
+  if (!secret || Buffer.byteLength(secret) < 32) { res.status(503).json({ error: "candidate ledger unavailable" }); return; }
+  res.set("Cache-Control", "no-store").json({ token: mintCoachLedgerToken(secret, requestId) });
+});
+
+router.post("/reliability/coach-candidates", candidateTrackingLimiter, async (req, res) => {
+  if (rawBodyTooLarge(req, 100_000)) { res.status(413).json({ error: "payload too large" }); return; }
+  const token = /^Bearer (\S+)$/i.exec(req.get("Authorization") ?? "")?.[1];
+  const requestId = req.body?.requestId;
+  const secret = process.env.COACH_LEDGER_HMAC_SECRET;
+  if (!token || !isCoachCandidateRequestId(requestId) || !secret || Buffer.byteLength(secret) < 32
+    || !verifyCoachLedgerToken(secret, requestId, token)) {
+    res.status(401).json({ error: "invalid candidate ledger token" }); return;
   }
-  const chunk = parseCoachCandidateChunk(req.body);
-  if (!chunk) { res.status(400).json({ error: "invalid candidate diagnostics" }); return; }
-  logger.info({ candidateTracking: chunk }, "[coach-candidates] build breakdown chunk");
-  res.status(202).json({ accepted: true, requestId: chunk.requestId, chunkIndex: chunk.chunkIndex });
+  const chunk = parseCoachCandidateLedgerChunk(req.body);
+  if (!chunk) { res.status(400).json({ error: "invalid candidate ledger" }); return; }
+  try {
+    if (!await persistCoachCandidateLedger(chunk)) {
+      res.status(409).json({ error: "candidate ledger conflict" }); return;
+    }
+    res.status(202).json({ accepted: true, chunkIndex: chunk.chunkIndex });
+  } catch (error) {
+    if (error instanceof CoachLedgerMinuteLimit) {
+      res.set("Retry-After", "60").status(429).json({ error: "candidate ledger row rate limit" }); return;
+    }
+    if (error instanceof CoachLedgerRequestLimit) {
+      res.status(400).json({ error: "candidate ledger request row limit" }); return;
+    }
+    logger.warn("Coach candidate ledger write failed");
+    res.status(503).json({ error: "candidate ledger unavailable" });
+  }
 });
 
 /**
@@ -221,6 +275,7 @@ router.post("/reliability/cron/digest", async (req, res) => {
   try {
     // Prune first — retention must run even if Telegram is off.
     const pruned = await pruneReliabilityEvents();
+    await pruneCoachCandidateLedger().catch(() => logger.warn("Coach candidate ledger prune failed"));
     const stats = await reliabilityDigestStats(24);
     const coach = await coachReliabilityDigestStats(24);
     // Snapshot only — individual fail/recovery pages come from the 90m monitor.

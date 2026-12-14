@@ -87,6 +87,7 @@ export function classifySportCategoryFromAsk(text: string): string {
   const hits: string[] = [];
   if (/\bnfl\b/.test(t)) hits.push("nfl");
   if (/\bncaaf\b|\bcfb\b|\bcollege\s+football\b/.test(t)) hits.push("ncaaf");
+  if (/\bncaab\b|\bcollege\s+basketball\b/.test(t)) hits.push("ncaab");
   if (/\bnba\b/.test(t)) hits.push("nba");
   if (/\bwnba\b/.test(t)) hits.push("wnba");
   if (/\bmlb\b|\bbaseball\b/.test(t)) hits.push("mlb");

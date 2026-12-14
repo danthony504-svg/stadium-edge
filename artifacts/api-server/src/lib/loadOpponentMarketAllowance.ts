@@ -4,13 +4,19 @@ import {aggregateOpponentMarkets,opponentMarketRules,type MarketAllowanceBox,typ
 const ready=new Map<string,{expires:number;rows:MarketAllowanceRow[]}>(),pending=new Map<string,Promise<MarketAllowanceRow[]>>();
 /** Coach gets cached evidence immediately; cold work prewarms in background, not on ticket's critical path. */
 export async function opponentMarketAllowance(sport:string,teamId:string,wait=false,ownProduction=false):Promise<MarketAllowanceRow[]>{
- if(!opponentMarketRules(sport).length)return [];
- const key=sport+':'+teamId+(ownProduction?':production':''),old=ready.get(key);if(old?.rows.length&&old.expires>Date.now())return old.rows;
+ return (await opponentMarketAllowanceWithState(sport, teamId, wait, ownProduction)).rows;
+}
+
+export async function opponentMarketAllowanceWithState(
+ sport: string, teamId: string, wait = false, ownProduction = false,
+): Promise<{ rows: MarketAllowanceRow[]; state: "settled" | "pending" | "unavailable" }> {
+ if(!opponentMarketRules(sport).length)return { rows: [], state: "unavailable" };
+ const key=sport+':'+teamId+(ownProduction?':production':''),old=ready.get(key);if(old?.rows.length&&old.expires>Date.now())return { rows: old.rows, state: "settled" };
  const cacheKey = `opponent-markets:${key}:v5`;
  const shared = await cacheGet<MarketAllowanceRow[]>(cacheKey).catch(() => undefined);
- if (shared?.length) return shared;
- if (old && old.expires > Date.now()) return old.rows;
- let work=pending.get(key);if(!work&&pending.size>=8)return [];if(!work){work=cachedJson(cacheKey,60*60*1000,async()=>{
+ if (shared?.length) return { rows: shared, state: "settled" };
+ if (old && old.expires > Date.now()) return { rows: old.rows, state: "settled" };
+ let work=pending.get(key);if(!work&&pending.size>=8)return { rows: [], state: "unavailable" };if(!work){work=cachedJson(cacheKey,60*60*1000,async()=>{
   const path=ESPN_SPORT_PATHS[sport],read=async(url:string)=>{const r=await fetch(url,{signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error('opponent source unavailable');return r.json();};
   let schedule=await read(`https://site.api.espn.com/apis/site/v2/sports/${path}/teams/${encodeURIComponent(teamId)}/schedule`) as {season?:{year?:number;type?:number};events?:Array<{id?:string;date?:string;competitions?:Array<{status?:{type?:{completed?:boolean}}}>}>};
   if ((schedule.events??[]).filter(e=>e.competitions?.[0]?.status?.type?.completed).length < 3 && Number.isSafeInteger(schedule.season?.year) && schedule.season?.type !== 2) {
@@ -23,5 +29,5 @@ export async function opponentMarketAllowance(sport:string,teamId:string,wait=fa
   if (!rows.length) throw new Error("No verified opponent market samples");
   return rows;
  }).catch(()=>[]).then(rows=>{if(ready.size>=256)ready.delete(ready.keys().next().value!);ready.set(key,{expires:Date.now()+(rows.length?60*60*1000:60*1000),rows});return rows;}).finally(()=>pending.delete(key));pending.set(key,work);}
- return wait?work:[];
+ return wait ? { rows: await work, state: "settled" } : { rows: [], state: "pending" };
 }

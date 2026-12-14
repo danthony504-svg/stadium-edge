@@ -325,3 +325,37 @@ test("cancelled builds are recorded as cancellations rather than exceptions", ()
   assert.equal(body?.failureReason,"cancelled");
   assert.equal(body?.terminalStatus,"cancelled");
 });
+
+test("Coach request starts use the existing telemetry endpoint for guests and signed-in users", async () => {
+  const { reportCoachRequestStart } = await import("./coachReliabilityReporter.ts");
+  const { setAuthTokenGetter } = await import("./authToken.ts");
+  const oldFetch = globalThis.fetch;
+  const oldDisabled = process.env.CRASH_REPORTING_DISABLED;
+  const oldReporting = process.env.EXPO_PUBLIC_CRASH_REPORTING;
+  delete process.env.CRASH_REPORTING_DISABLED;
+  process.env.EXPO_PUBLIC_CRASH_REPORTING = "1";
+  try {
+    for (const bearer of [null, "fixture-session"]) {
+      setAuthTokenGetter(async () => bearer);
+      const sent = new Promise<{ url: string; init?: RequestInit }>(resolve => {
+        globalThis.fetch = async (url, init) => {
+          resolve({ url: String(url), init });
+          return new Response(null, { status: 202 });
+        };
+      });
+      reportCoachRequestStart("fixture-start", "nba", 1797223213665);
+      const { url, init } = await sent;
+      assert.match(url, /\/api\/reliability\/coach-events$/);
+      assert.equal(new Headers(init?.headers).get("Authorization"), bearer ? `Bearer ${bearer}` : null);
+      assert.deepEqual(JSON.parse(String(init?.body)),
+        { eventType: "parlay_requested", requestId: "fixture-start", sportCategory: "nba", startedAtMs: 1797223213665 });
+    }
+  } finally {
+    setAuthTokenGetter(null);
+    globalThis.fetch = oldFetch;
+    if (oldDisabled === undefined) delete process.env.CRASH_REPORTING_DISABLED;
+    else process.env.CRASH_REPORTING_DISABLED = oldDisabled;
+    if (oldReporting === undefined) delete process.env.EXPO_PUBLIC_CRASH_REPORTING;
+    else process.env.EXPO_PUBLIC_CRASH_REPORTING = oldReporting;
+  }
+});

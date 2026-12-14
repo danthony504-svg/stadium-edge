@@ -1,3 +1,4 @@
+import { opponentEvidenceDiagnostic } from "./coachOpponentEvidenceDiagnostic.ts";
 import type { CoachWorkPhases } from "./coach/coachWorkPhases.ts";
 import { coachCanStartRemainingGameLines, coachGameLinePasses, coachGameSideCounts } from "./coachGameLineOrder.ts";
 import { evaluateCoachQualification } from "./coach/qualifyCoachCandidate.ts";
@@ -70,6 +71,8 @@ import {
   opponentTeamIdForProp,
   ownTeamIdForProp,
   oppDefensePackForOpponent,
+  opponentPackPending,
+  allowanceRowsForAudit,
   ownTeamPackForProp,
   type FootballOppDefenseMap,
 } from "./footballOppDefenseContext.ts";
@@ -573,17 +576,11 @@ function appendPropScoredLegs(
         e.side === pick.propSide,
     );
     const sportKey = pick.sport ?? poolRow?.sport;
-    const pack = oppDefensePackForOpponent({
-      sport: sportKey,
-      opponentTeamId: opponentTeamIdForProp({
-        sport: sportKey,
-        game: pick.game,
-        teamAbbr: poolRow?.teamAbbr,
-        espnGames: opts.espnGames,
-        teamIdMap: opts.teamIdMap,
-      }),
-      map: opts.oppRushDefense,
+    const opponentTeamId = opponentTeamIdForProp({
+      sport: sportKey, game: pick.game, teamAbbr: poolRow?.teamAbbr,
+      espnGames: opts.espnGames, teamIdMap: opts.teamIdMap,
     });
+    const pack = oppDefensePackForOpponent({ sport: sportKey, opponentTeamId, map: opts.oppRushDefense });
     const ownPack = ownTeamPackForProp({
       sport: sportKey,
       ownTeamId: ownTeamIdForProp({
@@ -619,7 +616,16 @@ function appendPropScoredLegs(
         vsOpponentGames: propPh?.vsOpponent?.length ?? 0,
       })
     ) {
-      opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
+      const market = pick.propMarketKey ?? pick.market;
+      const opponentEvidence = opponentEvidenceDiagnostic({ opponentTeamId, sport: sportKey, market,
+        pack: pack ?? allowanceRowsForAudit(opts.oppRushDefense, sportKey, opponentTeamId),
+        pending: opponentPackPending(opts.oppRushDefense, sportKey, opponentTeamId),
+        requiresShotsAgainst: sportKey === "nhl" && /^player_shots_on_goal(?:_alternate)?$/.test(market) &&
+          !missingRequiredOpponentEvidence({ sport: sportKey, market, pack }),
+        goalieContext: !missingRequiredOpponentEvidence({ sport: sportKey, market, pack }) &&
+          sportKey === "nhl" && !/^player_shots_on_goal(?:_alternate)?$/.test(market),
+      });
+      opts.propAudit?.observe(pick, "grading", opponentEvidence.reason, { opponentEvidence, finalGate: "opponent_evidence" });
       continue;
     }
     if (
@@ -857,18 +863,14 @@ export async function simPropPoolUntilQualified(
   for (const quote of quoteCandidates.discarded) {
     opts.propAudit?.observe(parsedPickFromPoolEntry(quote), "scope_excluded", "equivalent_wager_better_posted_price");
   }
-  const evidenceReady = (pick: ParsedPick) => {
-    const pack = oppDefensePackForOpponent({
-      sport: pick.sport,
-      opponentTeamId: opponentTeamIdForProp({ sport: pick.sport, game: pick.game,
-        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame }),
-      map: opts.oppRushDefense,
-    });
-    return !missingRequiredOpponentEvidence({ sport: pick.sport,
-      market: pick.propMarketKey ?? pick.market, pack });
-  };
   const screened = quoteCandidates.selected
-    .filter(row => row.line != null && Number.isFinite(row.line) && Number.isFinite(row.odds) && Math.abs(row.odds) >= 100)
+    .filter(row => {
+      const validLine = row.line != null && Number.isFinite(row.line);
+      const priced = Number.isFinite(row.odds) && Math.abs(row.odds) >= 100;
+      if (!validLine || !priced) opts.propAudit?.observe(parsedPickFromPoolEntry(row), "scope_excluded",
+        validLine ? "invalid_price" : "invalid_line", { finalGate: "quote_input" });
+      return validLine && priced;
+    })
     .map(row => {
       const history = row.athleteId ? opts.playerHistory?.[`${row.player}#${row.athleteId}`] : undefined;
       const form = propTrendScore(history, row.marketKey ?? row.marketLabel, row.line, row.side);
@@ -880,9 +882,24 @@ export async function simPropPoolUntilQualified(
       return { pick: parsedPickFromPoolEntry(row), rank };
     })
     .filter(({ pick }) => {
-      if (!isRealisticBoardPropCandidate(pick)) return false;
-      if (evidenceReady(pick)) return true;
-      opts.propAudit?.observe(pick, "grading", "opponent_evidence_missing");
+      if (!isRealisticBoardPropCandidate(pick)) {
+        opts.propAudit?.observe(pick, "scope_excluded", "unrealistic_prop_candidate", { finalGate: "candidate_sanity" });
+        return false;
+      }
+      const sport = pick.sport, market = pick.propMarketKey ?? pick.market;
+      const opponentTeamId = opponentTeamIdForProp({ sport, game: pick.game,
+        teamAbbr: pick.teamAbbr, espnGames: opts.espnGames, teamIdMap: opts.teamIdsByGame });
+      const pack = oppDefensePackForOpponent({ sport, opponentTeamId, map: opts.oppRushDefense });
+      const missing = missingRequiredOpponentEvidence({ sport, market, pack });
+      if (!missing && !opts.propAudit?.recordOpponentEvidence) return true;
+      const opponentEvidence = opponentEvidenceDiagnostic({ sport, market, opponentTeamId,
+        pack: pack ?? allowanceRowsForAudit(opts.oppRushDefense, sport, opponentTeamId), passed: !missing,
+        pending: opponentPackPending(opts.oppRushDefense, sport, opponentTeamId) });
+      if (!missing) {
+        opts.propAudit?.recordOpponentEvidence?.(pick, pack ? opponentEvidence : undefined);
+        return true;
+      }
+      opts.propAudit?.observe(pick, "grading", opponentEvidence.reason, { opponentEvidence, finalGate: "opponent_evidence" });
       return false;
     });
   const limit = boardScanMaxPropsToSim(opts.target, screened.length);
@@ -1134,7 +1151,13 @@ export function buildScanResult(
   // Preview + final: collapse ladder rungs before staging so Colts +4.5 / +3.5
   // cannot both land on the hang-guard buffer or the terminal ticket.
   // Prefer scopeSafe (#712 include-scope) over exclusionSafe alone.
-  const ladderCollapsed = collapseScoredLegsByMarketLadder(scopeSafe);
+  const ladderCollapsed = collapseScoredLegsByMarketLadder(scopeSafe, opts.propAudit
+    ? (pick, reason, qualified) => {
+        if (qualified) opts.propAudit?.observe(pick, "grading", "qualified_for_staging");
+        opts.propAudit?.observe(pick, qualified ? "delivery_blocked" : "grading", reason,
+          { finalGate: qualified ? "ticket_constraint" : "qualification" });
+      }
+    : undefined);
   const stagePoolRaw = opts.propsOnly
     ? ladderCollapsed.filter((leg) => !!leg.pick.isProp)
     : opts.gameLinesOnly
@@ -1392,8 +1415,7 @@ export function buildScanResult(
       const key = pickLegFingerprint(leg.pick);
       const reason = !excludedSafeKeys.has(key) ? "excluded_team"
         : !scopeSafeKeys.has(key) ? "request_team_scope"
-        : !ladderKeys.has(key) ? "duplicate_market_ladder"
-        : !stageKeys.has(key) ? "request_market_type" : null;
+        : ladderKeys.has(key) && !stageKeys.has(key) ? "request_market_type" : null;
       if (reason) opts.propAudit.observe(leg.pick, "scope_excluded", reason);
     }
   }
@@ -1402,7 +1424,7 @@ export function buildScanResult(
       const role = boardLegPoolRole(leg.pick, leg.pick.finalAiScore, {
         onRejected: reason => opts.propAudit?.observe(leg.pick, "grading", reason),
       });
-      if (role != null) opts.propAudit?.observe(leg.pick, "grading", "graded");
+      if (role != null) opts.propAudit?.observe(leg.pick, "grading", "qualified_for_staging");
       return role != null;
     })
     .map((leg) => leg.pick);

@@ -102,12 +102,12 @@ test("buildParlay wires delivery grounding after final belts", async () => {
   const gateHits = src.match(/applyDeliveryGroundingGate/g) ?? [];
   assert.ok(gateHits.length >= 2, "import + props-only wire sites");
   const propsBelt = src.indexOf(
-    "picks = filterPicksForCoachAskTeams(picks, inputs.teamScope, inputs.excludedTeams);",
+    "filterPicksForCoachAskTeams(picks, inputs.teamScope, inputs.excludedTeams)",
   );
   const propsGate = src.indexOf("qualifiedCandidates: [],");
   assert.ok(propsBelt > 0 && propsGate > propsBelt, "props-only gate after team belt");
   const mixedSportBelt = src.lastIndexOf(
-    "picks = filterPicksByAllowedSports(picks, askSportScope, inputs.espnGames);",
+    "filterPicksByAllowedSports(picks, askSportScope, inputs.espnGames)",
   );
   const mixedGate = src.lastIndexOf("revalidateCoachTerminalDeliveryPicks");
   assert.ok(
