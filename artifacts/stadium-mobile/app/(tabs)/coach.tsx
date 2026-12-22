@@ -855,6 +855,8 @@ export default function CoachScreen() {
             finishSession(assistantId, {
               picks: result.picks,
               text: result.note,
+              deliveryStatus: result.deliveryStatus,
+              retryAsk: result.timedOut ? text : undefined,
               requestedLegs,
               researchOnlyMode: true,
             });

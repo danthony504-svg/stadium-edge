@@ -25,3 +25,11 @@ test("research Coach hides legacy probability and grade readouts", () => {
   assert.match(screen, /!item\.researchOnlyMode && !item\.building && \(item\.requestedLegs/);
   assert.match(screen, /hideReadout=\{item\.researchOnlyMode\}/);
 });
+
+test("research Coach renders real terminal diagnostics and a retry after timeout", () => {
+  const screen = src("../app/(tabs)/coach.tsx");
+  const branch = screen.slice(screen.indexOf("const result = await buildCoachParlay("));
+  const researchTerminal = branch.slice(branch.indexOf("if (researchOnlyMode)"), branch.indexOf("// Stash observe-only timings"));
+  assert.match(researchTerminal, /deliveryStatus: result\.deliveryStatus/);
+  assert.match(researchTerminal, /retryAsk: result\.timedOut \? text : undefined/);
+});
