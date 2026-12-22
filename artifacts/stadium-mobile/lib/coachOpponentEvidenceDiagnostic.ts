@@ -38,4 +38,7 @@ export function opponentEvidenceDiagnostic(input: {
     packState, allowanceKey, rowLookup: packState === "loaded" ? rowLookup : "not_checked",
     sampleCount, requiredMinimum, reason } as const;
 }
-export type CoachOpponentEvidenceDiagnostic = ReturnType<typeof opponentEvidenceDiagnostic>;
+// The legacy builder requires three games; research-only evaluation requires five.
+export type CoachOpponentEvidenceDiagnostic = Omit<ReturnType<typeof opponentEvidenceDiagnostic>, "requiredMinimum"> & {
+  readonly requiredMinimum: number | null;
+};

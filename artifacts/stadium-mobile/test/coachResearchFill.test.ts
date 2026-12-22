@@ -87,8 +87,8 @@ for (const sport of Object.keys(configs) as Sport[]) {
     assert.match(result.note, /Some legs share a game/);
   });
 }
-test("15 NFL legs across four games with distinct players", () => check(fixture(["nfl", "nfl", "nfl", "nfl"], 15), 15, 4));
-test("15 legs across eight games", () => check(fixture(Array(8).fill("nba"), 15, 6), 15, 2));
+test("15 NFL legs across four games with distinct players", () => { check(fixture(["nfl", "nfl", "nfl", "nfl"], 15), 15, 4); });
+test("15 legs across eight games", () => { check(fixture(Array(8).fill("nba"), 15, 6), 15, 2); });
 test("30 selector seats across eight sports", () => {
   const sports = Object.keys(configs) as Sport[];
   check(fixture([...sports, ...sports], 30, 6), 30, 2);

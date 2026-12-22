@@ -1,3 +1,4 @@
+import { URL } from "node:url";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -84,6 +85,7 @@ for (const scenario of [
       const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", deployScript], {
         encoding: "utf8",
         env: {
+          NODE_ENV: "test",
           PATH: dir + ":" + process.env.PATH,
           RENDER_DEPLOY_HOOK: scenario.hook,
           TESTED_COMMIT: scenario.sha,
