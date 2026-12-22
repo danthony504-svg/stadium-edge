@@ -64,10 +64,9 @@ export function propBoardPauseMessage(health?: CoachPropBoardHealth): string {
     }
     return "Prop data paused until the provider quota resets.";
   }
-  // Server odds cache empty (for example just after a restart): say so rather than
-  // reporting that no usable odds exist.
+  // A cache miss establishes neither the cause nor the absence of posted props.
   if (health?.cacheMissEvents && !health.eventsWithProps) {
-    return "Prop odds are still loading on the server after a restart. Try again in a minute.";
+    return "Prop odds were not loaded for this board. Try again in a minute.";
   }
   return health?.circuitOpen ? "Prop markets unavailable right now." : "";
 }

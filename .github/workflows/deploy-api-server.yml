@@ -9,18 +9,51 @@ on:
       - ".github/workflows/deploy-api-server.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  release-tests:
+    if: github.ref == 'refs/heads/main'
+    name: Full offline release tests and typechecks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: '10.34.9' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: bash artifacts/stadium-mobile/scripts/run-full-ota-release-tests.sh
+
   deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: release-tests
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Render deploy
         env:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          TESTED_COMMIT: ${{ github.sha }}
         run: |
           if [ -z "$RENDER_DEPLOY_HOOK" ]; then
             echo "::error::RENDER_DEPLOY_HOOK is not configured. No deployment was triggered."
             echo "Redeploy stadium-edge.onrender.com manually so /api/chat/context-stash and props fixes go live."
             exit 1
           fi
-          curl -sf -X POST "$RENDER_DEPLOY_HOOK"
-          echo "Render deploy triggered."
+          if ! [[ "$TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing or invalid tested commit. No deployment was triggered."
+            exit 1
+          fi
+          case "$RENDER_DEPLOY_HOOK" in
+            https://api.render.com/deploy/*\?key=*) ;;
+            *) echo "::error::Unexpected Render deploy hook format. No deployment was triggered."; exit 1 ;;
+          esac
+          # Pin the exact revision that passed the release gate; never print the hook.
+          status=$(curl --silent --fail --max-time 30 --output /dev/null --write-out '%{http_code}' \
+            --request POST "${RENDER_DEPLOY_HOOK}&ref=${TESTED_COMMIT}")
+          case "$status" in
+            200) echo "Render accepted deploy request for $TESTED_COMMIT; live status must still be verified." ;;
+            202) echo "Render queued deploy for $TESTED_COMMIT; live status must still be verified." ;;
+            *) echo "::error::Unexpected Render response ($status). Verify deployment status."; exit 1 ;;
+          esac

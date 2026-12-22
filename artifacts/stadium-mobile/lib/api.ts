@@ -1,3 +1,4 @@
+import type { CoachPropFunnelRecorder } from "./coachPropFunnel.ts";
 import { resolveCoachClientUpdateId } from "./coachPerfDiagnostics.ts";
 import { createCoachPropBoardHealth, type CoachPropBoardCircuit, type CoachPropBoardHealth } from "./coachPropBoardHealth";
 import { runCoachBounded } from "./coachAbortable.ts";
@@ -798,6 +799,8 @@ export type PropsResponse = {
   oddsEventId?: string | null;
   espnEventId?: string | null;
   source?: string;
+  /** Full-board transport failure, distinct from a successful empty response. */
+  coachLoadFailed?: boolean;
   identity?: {
     status?: string;
     oddsEventId?: string | null;
@@ -1129,7 +1132,7 @@ export async function getProps(args: GetPropsArgs, signal?: AbortSignal, boardCi
   try {
     return await getJsonUncached<PropsResponse>(`/sports/props?${q.toString()}`, signal, 30_000, boardCircuit, args.fullBoard ? coachOddsHeaders(args.coachRequestId) : undefined);
   } catch {
-    return { home: null, away: null, bookmaker: null, props: [] };
+    return { home: null, away: null, bookmaker: null, props: [], ...(args.fullBoard ? { coachLoadFailed: true } : {}) };
   }
 }
 
@@ -1202,14 +1205,16 @@ export async function getPropsWithPrizePicksFallback(
   if (!args?.sport || !args?.eventId) {
     return { home: null, away: null, bookmaker: null, props: [] };
   }
+  let primary: PropsResponse | undefined;
   try {
-    const r = await getProps(args, signal, boardCircuit);
+    const r = primary = await getProps(args, signal, boardCircuit);
     if (Array.isArray(r.props) && r.props.length > 0) return r;
   } catch {
     // Upstream 502 (e.g. stale deploy passing ESPN ids to Odds API) — try PP.
   }
+  const diagnostic = args.fullBoard ? { source: primary?.source, coachLoadFailed: !primary || !!primary.coachLoadFailed || !Array.isArray(primary.props) } : {};
   if (!args.home || !args.away || (boardCircuit && !boardCircuit.allowsAttempt())) {
-    return { home: args.home ?? null, away: args.away ?? null, bookmaker: null, props: [] };
+    return { home: args.home ?? null, away: args.away ?? null, bookmaker: null, props: [], ...diagnostic };
   }
   try {
     const pp = await getPrizePicksProps(
@@ -1230,9 +1235,9 @@ export async function getPropsWithPrizePicksFallback(
         priceSource: "PrizePicks" as const,
         overBook: p.overBook ?? "PrizePicks",
       }));
-    return { ...pp, props };
+    return { ...pp, props, ...(args.fullBoard ? { ...diagnostic, source: primary?.source ?? pp.source, coachLoadFailed: diagnostic.coachLoadFailed || !Array.isArray(pp.props) } : {}) };
   } catch {
-    return { home: args.home, away: args.away, bookmaker: null, props: [] };
+    return { home: args.home, away: args.away, bookmaker: null, props: [], ...diagnostic, ...(args.fullBoard ? { coachLoadFailed: true } : {}) };
   }
 }
 
@@ -5471,6 +5476,7 @@ export async function fetchFullBoardPropPool(
   onHealth?: (health: CoachPropBoardHealth) => void,
   marketKeys?: readonly string[] | null,
   coachRequestId?: string,
+  funnel?: CoachPropFunnelRecorder,
 ): Promise<PropPoolEntry[]> {
   const circuit = createCoachPropBoardHealth(Date.now, onHealth);
   const poolKey = (e: PropPoolEntry) =>
@@ -5507,11 +5513,13 @@ export async function fetchFullBoardPropPool(
     (g) => PROPS_SPORTS.includes(g.sport) && g.homeTeam && g.awayTeam,
   );
 
+  const observations = candidates.map(g => funnel?.event(g.sport, g.id));
   for (let i = 0; i < candidates.length; i += FULL_BOARD_PROP_BATCH) {
     if (signal?.aborted || !circuit.allowsAttempt()) break;
     const batch = candidates.slice(i, i + FULL_BOARD_PROP_BATCH);
     const responses = await Promise.all(
-      batch.map(async (g) => {
+      batch.map(async (g, j) => {
+        observations[i + j]?.started();
         const idMap = buildPropIdMap(gamesBySport.get(g.sport) ?? []);
         const ids =
           idMap.get(`${nickname(g.awayTeam!)}|${nickname(g.homeTeam!)}`.toLowerCase()) ?? null;
@@ -5542,14 +5550,18 @@ export async function fetchFullBoardPropPool(
     for (let j = 0; j < batch.length; j++) {
       const g = batch[j]!;
       const fetched = responses[j];
-      if (!fetched) continue;
+      const observation = observations[i + j];
+      if (!fetched) { observation?.failed(); continue; }
       const { r, ids } = fetched;
       const game = `${g.awayTeam} @ ${g.homeTeam}`;
-      const priced = (r.props ?? []).filter((p) => p.overPrice != null || p.underPrice != null);
+      const raw = Array.isArray(r.props) ? r.props : [];
+      const priced = raw.filter((p) => p && (p.overPrice != null || p.underPrice != null));
       circuit.noteEvent(r.source === "coach_odds_cache_miss", priced.length > 0);
       // Source of Coach board prop↔game labels: never stamp Away @ Home onto a
       // player who is not on either ESPN team id for this event.
       const usable = filterPropsForGameTeams(priced, ids?.homeTeamId, ids?.awayTeamId);
+      observation?.received(raw.length, priced.length, usable.length, r.source);
+      if (r.coachLoadFailed || !Array.isArray(r.props)) observation?.failed();
       for (const p of usable) {
         const marketLabel = propMarketLabel(p.market);
         const athleteId = p.athleteId ?? null;
@@ -5586,6 +5598,7 @@ export async function fetchFullBoardPropPool(
           if (!seen.has(k)) {
             seen.add(k);
             out.push(row);
+            observation?.side(row, p);
           }
         }
         if ((p.line != null || isBinaryNullLineMarket(p.market)) && p.underPrice != null) {
@@ -5602,6 +5615,7 @@ export async function fetchFullBoardPropPool(
           if (!seen.has(k)) {
             seen.add(k);
             out.push(row);
+            observation?.side(row, p);
           }
         }
       }

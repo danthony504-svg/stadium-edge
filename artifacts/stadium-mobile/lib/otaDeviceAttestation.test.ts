@@ -43,6 +43,9 @@ test("Case A — runtime 1.1.0 + non-embedded + tip unknown", () => {
   assert.equal(r.channelStreamLabel, "PREVIEW");
   assert.match(r.summary, /PREVIEW/);
   assert.match(r.summary, /channel tip not probed/i);
+  assert.match(r.label, /current channel tip unverified/i);
+  assert.doesNotMatch(r.label, /tip is running/i);
+  assert.match(r.recoveryPath, /check the current channel tip/i);
 });
 
 test("Case A — unknown tip sentinel 'not available' is not a known mismatch", () => {
@@ -60,6 +63,9 @@ test("Case A — unknown tip sentinel 'not available' is not a known mismatch", 
   assert.equal(r.matchesChannelTip, null);
   assert.notEqual(r.label, "Case B — running update is not the known channel tip");
   assert.match(r.summary, /channel tip not probed/i);
+  assert.match(r.label, /current channel tip unverified/i);
+  assert.doesNotMatch(r.label, /tip is running/i);
+  assert.match(r.recoveryPath, /check the current channel tip/i);
   assert.equal(isKnownChannelTipUpdateId("not available"), false);
 });
 
@@ -90,6 +96,8 @@ test("Case A — running update equals known channel tip", () => {
   assert.equal(r.matchesChannelTip, true);
   assert.equal(r.matchesExpectedUpdateId, true);
   assert.match(r.summary, /matches current channel tip/i);
+  assert.match(r.label, /tip is running/i);
+  assert.match(r.recoveryPath, /renderer and API commit/i);
 });
 
 test("Case B — running update behind known channel tip", () => {

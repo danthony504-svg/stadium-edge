@@ -1,3 +1,4 @@
+import type { CoachPropFunnel } from "./coachPropFunnel.ts";
 import type { ParsedPick } from "../components/PickCard.tsx";
 import { isBinaryNullLineMarket } from "./binaryPropMarket.ts";
 import { qualifyCoachCandidate } from "./coach/qualifyCoachCandidate.ts";
@@ -25,6 +26,7 @@ export type PropAuditRow = {
   sourceTimeState: "timestamped" | "unknown" | "future_timestamp";
 };
 export type PropAuditReport = {
+  propFunnel?: CoachPropFunnel;
   version: 1; requestId: string; startedAt: string; finishedAt: string;
   terminal: "completed" | "timed_out" | "cancelled" | "error";
   rows: PropAuditRow[]; counts: Record<string, number>; omittedObservations: number;
@@ -54,10 +56,11 @@ function snapshot(p: ParsedPick): ParsedPick {
 }
 function numeric(v: unknown): number | null { return typeof v === "number" && Number.isFinite(v) ? v : null; }
 const stageRank: Record<PropAuditStage, number> = { not_evaluated: 2, posted: 0, scope_excluded: 1, eligible: 2, simulation: 3, grading: 4, delivery_blocked: 5, selected: 6 };
-export function createCoachPropAudit(requestId: string, schedule: (work: () => void) => void = work => { setTimeout(work, foregroundBuilds ? 100 : 0); }) {
+export function createCoachPropAudit(requestId: string, schedule: (work: () => void) => void = work => { setTimeout(work, foregroundBuilds ? 100 : 0); }, mode: "simulation" | "research" = "simulation") {
   const startedAt = new Date().toISOString();
   const entries = new Map<string, { pick: ParsedPick; stage: PropAuditStage; reason: string; nullReason: string | null; historyGames: number | null }>();
   const quotes = new Set<string>();
+  const verifiedResearchBindings = new Set<string>();
   const unbound = new Set<string>();
   let omittedObservations = 0, closed = false;
   function observe(p: ParsedPick, stage: PropAuditStage, reason: string, detail?: PropAuditDetail) {
@@ -81,14 +84,16 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
     const label = String(p.pick ?? "").match(/\b(Over|Under)\s+(-?\d+(?:\.\d+)?)\b/i);
     if (label && (label[1]!.toLowerCase() !== String(p.propSide).toLowerCase() || Number(label[2]) !== p.propLine)) issues.push("display_side_or_line_mismatch");
     if (label && label.index && String(p.pick).slice(0, label.index).trim().toLowerCase() !== String(p.player ?? "").trim().toLowerCase()) issues.push("display_player_mismatch");
-    if (pickHasPlayerGameGroundingMismatch(p)) issues.push("player_game_mismatch");
+    if (!(mode === "research" && verifiedResearchBindings.has(propAuditKey(p))) &&
+        pickHasPlayerGameGroundingMismatch(p)) issues.push("player_game_mismatch");
+    if (mode === "research") return issues;
     const prov = p.propProbabilityProvenance ?? p.finalAiScore?.propProbabilityProvenance;
     if (!propProvenanceAllowsSeating(prov, p)) issues.push("simulation_identity_or_evidence_invalid");
     const q = qualifyCoachCandidate({ ...p, qualificationStatus: undefined }, { requestStyle: "normal" });
     if (q.status !== "qualified") issues.push(`quality_${q.reason}`);
     return issues;
   }
-  function finish(picks: readonly ParsedPick[], terminal: PropAuditReport["terminal"], publish?: (report: PropAuditReport) => void) {
+  function finish(picks: readonly ParsedPick[], terminal: PropAuditReport["terminal"], publish?: (report: PropAuditReport) => void, propFunnel?: CoachPropFunnel) {
     if (closed) return;
     // Scalar snapshots prevent deferred review observing another scan's mutation.
     for (const p of picks) observe(p, "selected", "selected");
@@ -106,10 +111,10 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
       for (let i = 0; i < 100; i++) {
         const item = pending.next();
         if (item.done) {
-          const report: PropAuditReport = { version: 1, requestId, startedAt, finishedAt, terminal, rows, counts, omittedObservations, deliveredPickCount, deliveredPropKeys, groundingBySport, drops, coverage: "request_pipeline_only", verificationLimits: ["No additional provider refresh or simulation rerun", "Quote freshness cannot be verified without source timestamps", "Missing data remains unknown; not-selected does not imply a losing bet"] };
+          const report: PropAuditReport = { ...(propFunnel ? { propFunnel } : {}), version: 1, requestId, startedAt, finishedAt, terminal, rows, counts, omittedObservations, deliveredPickCount, deliveredPropKeys, groundingBySport, drops, coverage: "request_pipeline_only", verificationLimits: ["No additional provider refresh or simulation rerun", "Quote freshness cannot be verified without source timestamps", "Missing data remains unknown; not-selected does not imply a losing bet"] };
           latest.push(report); latest.sort((a, b) => b.startedAt.localeCompare(a.startedAt)); latest.splice(2);
           try { publish?.(report); } catch { /* audit persistence cannot affect Coach */ }
-          entries.clear(); quotes.clear();
+          entries.clear(); quotes.clear(); verifiedResearchBindings.clear();
           return;
         }
         const { pick: p, stage, reason, nullReason, historyGames } = item.value;
@@ -117,8 +122,8 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
         const prov = p.propProbabilityProvenance ?? score?.propProbabilityProvenance;
         const issues = stage === "selected" ? deliveryIssues(p) : [];
         let outcome = reason;
-        if (stage === "posted" || (stage === "eligible" && reason === "eligible")) outcome = "not_simulated_in_this_request";
-        if (stage === "grading" && reason === "graded") {
+        if (stage === "posted" || (stage === "eligible" && reason === "eligible")) outcome = mode === "research" ? "not_evaluated_in_this_request" : "not_simulated_in_this_request";
+        if (mode === "simulation" && stage === "grading" && reason === "graded") {
           const q = qualifyCoachCandidate({ ...p, qualificationStatus: undefined }, { requestStyle: "normal" });
           outcome = q.status === "qualified" ? "qualified_not_selected" : `quality_${q.reason}`;
         }
@@ -145,7 +150,9 @@ export function createCoachPropAudit(requestId: string, schedule: (work: () => v
     }
     schedule(chunk);
   }
-  return { observe, deliveryIssues, finish, recordUnboundEvent: (key: string) => { if (!closed) unbound.add(key); } };
+  return { observe, deliveryIssues, finish,
+    recordVerifiedResearchBinding: (p: ParsedPick) => { if (!closed && mode === "research" && verifiedResearchBindings.size < MAX_ROWS) verifiedResearchBindings.add(propAuditKey(p)); },
+    recordUnboundEvent: (key: string) => { if (!closed) unbound.add(key); } };
 }
 export type CoachPropAudit = ReturnType<typeof createCoachPropAudit> & {
   recordOpponentEvidence?: (pick: ParsedPick, evidence?: CoachOpponentEvidenceDiagnostic) => void;

@@ -208,10 +208,13 @@ export function classifyDeviceAttestation(
           : "channel tip not probed (non-embedded OTA identity OK)";
       return {
         caseId: "A",
-        label: "Case A — healthy OTA identity; tip is running",
+        label: matchesChannelTip === true
+          ? "Case A — healthy OTA identity; tip is running"
+          : "Case A — OTA loaded; current channel tip unverified",
         summary: `channel=${channelStreamLabel}, runtime=${EXPECTED_HEALTHY_RUNTIME}, updateId=${updateId}, isEmbeddedLaunch=false, ${tipNote}.`,
-        recoveryPath:
-          "OTA apply succeeded. If Coach UI still looks stale, trace the renderer — do not assume a missing OTA.",
+        recoveryPath: matchesChannelTip === true
+          ? "OTA apply succeeded. If Coach UI still looks stale, trace the renderer and API commit — do not assume a missing OTA."
+          : "A non-embedded OTA is running. Check the current channel tip and release commit before deciding whether another OTA is needed.",
         matchesExpectedUpdateId: matchesChannelTip === true,
         matchesChannelTip,
         channelStreamLabel,

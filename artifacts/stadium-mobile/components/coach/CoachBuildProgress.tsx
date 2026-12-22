@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 
 import { FONT } from "@/components/ui";
@@ -11,20 +10,11 @@ import { useColors } from "@/hooks/useColors";
 export function CoachBuildProgress({
   requestedLegs,
   status,
-  deadlineAt,
 }: {
   requestedLegs: number;
   status: string;
-  deadlineAt?: number;
 }) {
   const colors = useColors();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (deadlineAt == null) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [deadlineAt]);
-  const remaining = deadlineAt == null ? null : Math.max(0, Math.ceil((deadlineAt - now) / 1000));
   return (
     <View
       style={{
@@ -62,7 +52,6 @@ export function CoachBuildProgress({
         }}
       >
         {status}
-        {remaining != null ? `\n${remaining}s left` : ""}
       </Text>
     </View>
   );

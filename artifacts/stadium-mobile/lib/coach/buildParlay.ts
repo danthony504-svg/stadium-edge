@@ -1,3 +1,7 @@
+import { createCoachPropFunnel, type CoachPropFunnel, type CoachPropFunnelRecorder } from "../coachPropFunnel.ts";
+import { researchEventBindings, verifiedResearchPropBinding } from "./researchBindings.ts";
+import { coachResearchOnlyEnabled, RESEARCH_RANKING_NOTICE, selectResearchTicket } from "./researchOnly.ts";
+import { countLoadedPregameGames, describeShortfall } from "../coachShortfallReason.ts";
 import { createExactPropPoolLookup } from "../propPoolIdentity.ts";
 import { coachQuoteMaxAgeMinutes, coachQuoteRejection } from "./quoteFreshness.ts";
 import { JIT_MIN_REMAINING_MS, jitPickKey, jitRefreshEnabled, refreshQualifiedQuotes, type JitQuoteMap } from "./jitQuoteRefresh.ts";
@@ -172,7 +176,7 @@ import { shouldActivateSingleEventSeating, singleEventCapsForTarget } from "@/li
 import { topUpAfterMlLean } from "@/lib/postLeanFinalFill";
 import { marketFamily } from "@/components/PickCard";
 import { coachPropsAskGameLineMismatchNote } from "@/lib/coach/parseAsk";
-import { legsPerGameCapForAsk } from "@/lib/parlayCorrelationScore";
+import { legsPerGameCapForAsk, maxLegsPerGame, maxPropsPerGame } from "@/lib/parlayCorrelationScore";
 import { filterHrScorerPoolEntries, isBatterHomeRunMarket } from "@/lib/coachHrRank";
 import { loadMlbScanContext } from "@/lib/mlbScanContext";
 import { loadFootballScanContext } from "@/lib/footballScanContext";
@@ -185,6 +189,9 @@ import { loadFootballOppRushDefense } from "@/lib/footballOppDefenseContext";
 
 
 export type CoachParlayBuildResult = {
+  researchThinEvidenceCount?: number;
+  propFunnel?: CoachPropFunnel;
+  failureReason?: import("../coachScanFailureReason.ts").CoachScanFailureReason;
   picks: ParsedPick[];
   note: string;
   deliveryStatus?: string;
@@ -251,6 +258,8 @@ export async function loadScanInputs(
   /** Games loaded for the board before franchise filter (same sports). */
   oddsGamesBeforeTeamFilter: OddsGame[];
   boardAvailability: CoachBoardAvailability;
+  propFunnelRecorder: CoachPropFunnelRecorder;
+  propBoardHealth?: CoachPropBoardHealth;
 }> {
   if (signal.aborted) {
     const error = new Error("coach_board_load_cancelled");
@@ -357,7 +366,10 @@ export async function loadScanInputs(
     gameLinesOnly,
     allowNcaafPlayerProps: askAllowsNcaafPlayerProps(askText),
   });
-  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, onPropBoardHealth, constraint.allowedMarketKeys, requestId)).catch(
+  const propFunnelRecorder = createCoachPropFunnel();
+  let propBoardHealth: CoachPropBoardHealth | undefined;
+  const observePropHealth = (health: CoachPropBoardHealth) => { propBoardHealth = health; onPropBoardHealth?.(health); };
+  let propPool = await measureOdds(() => fetchFullBoardPropPool(propOddsGames, espnGames, [], signal, observePropHealth, constraint.allowedMarketKeys, requestId, propFunnelRecorder)).catch(
     () => [] as PropPoolEntry[],
   );
   const liveFeed = await liveFeedPromise;
@@ -388,6 +400,8 @@ export async function loadScanInputs(
     slateDay: requestedSlateDay,
     oddsGamesBeforeTeamFilter,
     boardAvailability,
+    propFunnelRecorder,
+    propBoardHealth,
   };
 }
 
@@ -441,6 +455,7 @@ async function buildCoachParlayImpl(opts: {
    */
   researchTesterUnlocked?: boolean;
 }): Promise<CoachParlayBuildResult> {
+  const researchMode = coachResearchOnlyEnabled();
   const target = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
   const budgetMs = coachTotalRequestBudgetMs(target);
   // Monotonic deadline from request start — load counts against this window.
@@ -449,7 +464,7 @@ async function buildCoachParlayImpl(opts: {
   opts.onTimingState?.(timing);
   let deliveryTerminalized = false;
   // A probe is not a separate user request. Its shortfall must not count as a freeze.
-  const reportPassReliability: typeof reportCoachScanReliability = opts.openingPass
+  const reportPassReliability: typeof reportCoachScanReliability = opts.openingPass || researchMode
     ? () => {}
     : reportCoachScanReliability;
 
@@ -513,9 +528,9 @@ async function buildCoachParlayImpl(opts: {
         lockedSports: earlyLockedSports,
       })
     ) {
-      opts.onStatus?.("College game lines blocked (unvalidated simulation)…");
+      opts.onStatus?.(researchMode ? "College game lines are held." : "College game lines blocked (unvalidated simulation)…");
       // Short fixed copy only — no long clarification / quality-bar wording.
-      const note = sanitizeCoachUserNote(p0BlockedNcaafGameLineAskNote(target));
+      const note = researchMode ? "College game lines are held for this request." : sanitizeCoachUserNote(p0BlockedNcaafGameLineAskNote(target));
       markCoachPhase(timing, "terminal");
       reportPassReliability({
         requestId: coachRelRequestId,
@@ -606,6 +621,20 @@ async function buildCoachParlayImpl(opts: {
     };
   }
 
+  if (researchMode && inputs.oddsGames.length === 0) {
+    const failureReason = emptyCoachBoardReason(inputs.boardAvailability);
+    if (failureReason) {
+      inputs.propFunnelRecorder.eligible([]);
+      const propFunnel = inputs.propFunnelRecorder.snapshot();
+      return { picks: [], scan: null, timedOut: false, propPoolSize: 0, propFunnel, failureReason,
+        note: `Research only. ${RESEARCH_RANKING_NOTICE}\n\nReturned 0 of ${target} requested legs.\n${describeShortfall({ requested: target, delivered: 0, includeProps: false,
+          researchReasons: [failureReason.code === "ODDS_BOARD_LOAD_FAILED"
+            ? "The odds board could not be loaded. Please retry."
+            : "The loaded games have already started or are outside the next 48 hours."] })}`,
+        reliabilityRequestId: coachRelRequestId, timing, perf };
+    }
+  }
+
   const resolvedAsk = (target < 3 || shouldActivateSingleEventSeating(opts.askText)) ? opts.askText ?? "" : confirmedSingleGameAsk({
     askText: opts.askText ?? "", sports: inputs.sports,
     maxGames: parseCoachAskMarketConstraint(opts.askText).maxGames,
@@ -689,12 +718,21 @@ async function buildCoachParlayImpl(opts: {
   let mlbGameEnv: Record<string, unknown> | undefined;
   // Home-run asks want scorers — drop Under/No so MC budget hits Over 0.5.
   const groundingReasons = new Map<string, string>();
+  const researchPreScreenDrops = researchMode ? new Map<string, number>() : undefined;
+  const researchBindings = researchMode ? researchEventBindings(inputs.oddsGames, inputs.espnGames, Date.now()) : undefined;
   const activePropPool = filterUngroundedCoachPropPool(
     hrBoardAsk ? filterHrScorerPoolEntries(scopedPropPool) : scopedPropPool,
     inputs.espnGames,
-    opts.propAudit ? (entry, reason) => groundingReasons.set(propAuditKey(parsedPickFromPoolEntry(entry)), reason) : undefined,
+    opts.propAudit || researchPreScreenDrops ? (entry, reason) => {
+      if (opts.propAudit) groundingReasons.set(propAuditKey(parsedPickFromPoolEntry(entry)), reason);
+      const label = reason.replaceAll("_", " ");
+      researchPreScreenDrops?.set(label, (researchPreScreenDrops.get(label) ?? 0) + 1);
+    } : undefined,
+    researchBindings ? entry => !!verifiedResearchPropBinding(entry, researchBindings) : undefined,
   );
   const propPoolSize = activePropPool.length;
+  inputs.propFunnelRecorder.eligible(activePropPool);
+  const propFunnel = inputs.propFunnelRecorder.snapshot();
   if (opts.propAudit) {
     const keys = (pool: PropPoolEntry[]) => new Set(pool.map(e => propAuditKey(parsedPickFromPoolEntry(e))));
     const inputKeys = keys(inputs.propPool), marketKeys = keys(scanPropPool), collegeKeys = keys(collegeTeamPropPool), sportKeys = keys(scopedPropPool), active = keys(activePropPool);
@@ -724,7 +762,7 @@ async function buildCoachParlayImpl(opts: {
   opts.onStatus?.(
     gameLinesOnly || !propsOnly
       ? "Loading matchups, injuries, and opponent context…"
-      : (hrBoardAsk || hasMlbProps) && activePropPool.length > 0
+      : (researchMode || hrBoardAsk || hasMlbProps) && activePropPool.length > 0
         ? "Loading matchup, injuries, and recent form…"
         : needFootballWx
           ? "Loading injuries, weather, and coach context…"
@@ -768,7 +806,7 @@ async function buildCoachParlayImpl(opts: {
       {
         fallback: { mlbPlatoon: {}, mlbGameEnv: {} },
         run: async (signal) =>
-          hasMlbProps && activePropPool.length > 0
+          !researchMode && hasMlbProps && activePropPool.length > 0
             ? loadMlbScanContext({
                 propPool: activePropPool,
                 espnGames: inputs.espnGames,
@@ -784,10 +822,10 @@ async function buildCoachParlayImpl(opts: {
           import("@/lib/pickScoreContext").PlayerHistorySlice
         >,
         run: async (signal) =>
-          (hrBoardAsk || hasMlbProps) && activePropPool.length > 0
+          (researchMode || hrBoardAsk || hasMlbProps) && activePropPool.length > 0
             ? prefetchPropPlayerHistory(activePropPool, {
                 signal: signal,
-                maxPlayers: hrBoardAsk ? 24 : 16,
+                maxPlayers: researchMode ? 48 : hrBoardAsk ? 24 : 16,
                 concurrency: 6,
               }).catch(() => ({}))
             : Promise.resolve(
@@ -825,7 +863,7 @@ async function buildCoachParlayImpl(opts: {
       {
         fallback: { footballGameEnv: {} },
         run: async (signal) =>
-          needFootballWx
+          !researchMode && needFootballWx
             ? loadFootballScanContext({
                 espnGames: inputs.espnGames,
                 sports: boardSports,
@@ -900,6 +938,41 @@ async function buildCoachParlayImpl(opts: {
       timing,
       perf,
     };
+  }
+
+  if (researchMode) {
+    const result = selectResearchTicket({
+      target,
+      audit: opts.propAudit,
+      oddsGames: filterPicksByAllowedSports(inputs.oddsGames, askSportScope, inputs.espnGames),
+      games: inputs.espnGames,
+      props: activePropPool,
+      defense: oppRushDefense,
+      history: earlyHistory,
+      injuries: injuryPack.injuriesBySport,
+      matchups: matchupHistoryRaw,
+      moneylines: !propsOnly && filterPicksByAskMarketConstraint(
+        [{ market: "Moneyline", game: "", pick: "", odds: 100 }], marketConstraint).length > 0,
+      gameCap: terminalSeatCaps ? target : legsPerGameCap,
+      propCap: terminalSeatCaps?.maxProps,
+      gameLineCap: terminalSeatCaps?.maxGameEventLines,
+      requireMix: !satisfiesExplicitGamePropMix(opts.askText, []),
+      maxGames: marketConstraint.maxGames,
+      preScreenDrops: researchPreScreenDrops,
+      includeProps: !gameLinesOnly,
+      propFunnel,
+      propWarning: propBoardPauseMessage(inputs.propBoardHealth),
+      pregameBoard: !inputs.boardAvailability.failedSports && !inputs.boardAvailability.invalidStartGames
+        && emptyCoachBoardReason(inputs.boardAvailability)?.code !== "ODDS_BOARD_LOAD_FAILED" ? {
+          games: countLoadedPregameGames(inputs.oddsGamesBeforeTeamFilter, askSportScope.allowedSports),
+          sports: askSportScope.allowedSports.length === DEFAULT_SPORTS.length ? [] : askSportScope.allowedSports,
+          maxLegsPerGame: (gameLinesOnly ? 0 : terminalSeatCaps?.maxProps ?? maxPropsPerGame(target))
+            + (propsOnly ? 0 : terminalSeatCaps?.maxGameEventLines ?? maxLegsPerGame(target, legsPerGameCap)),
+        } : undefined,
+    });
+    return { ...result, scan: null, timedOut: false, propPoolSize, propFunnel,
+      deliveryStatus: propBoardPauseMessage(inputs.propBoardHealth) || undefined,
+      timing, reliabilityRequestId: coachRelRequestId };
   }
 
   const matchupInjuries = attachMatchupInjuries(
@@ -1889,6 +1962,86 @@ function appendResearchDisclaimer(note: string | null | undefined): string {
 /** Preparation never extends the foreground deadline or competes with its queue. */
 export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayImpl>[0]): Promise<CoachParlayBuildResult> {
   opts = { ...opts, workPhases: opts.workPhases ?? createCoachWorkPhases(), askText: resolveCoachFollowupAsk(opts.askText, opts.priorUserTexts) };
+  if (coachResearchOnlyEnabled()) {
+    const target = Math.max(1, Math.min(opts.requestedLegs || 6, 15));
+    const requestStartedAtMs = opts.requestStartedAtMs ?? Date.now();
+    const release = coachContextWarmer.beginForeground();
+    const releaseAudit = beginCoachPropAuditForeground();
+    opts = { ...opts, reliabilityRequestId: opts.reliabilityRequestId || "candidate-audit-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) };
+    reportCoachRequestStart(opts.reliabilityRequestId!, classifySportCategoryFromAsk(opts.askText ?? ""), requestStartedAtMs);
+    const uploadToken = beginCoachCandidateUpload(opts.reliabilityRequestId!);
+    const tracking = createCandidateTracking(opts.reliabilityRequestId!, target);
+    const audit = trackCandidateAudit(createCoachPropAudit(opts.reliabilityRequestId!, undefined, "research"), tracking);
+    const finish = (picks: readonly ParsedPick[], terminal: "completed" | "timed_out" | "cancelled" | "error", propFunnel?: CoachPropFunnel) => {
+      try { reportCoachCandidates(tracking.finish(picks, terminal), uploadToken); } catch { /* observe only */ }
+      try { audit.finish(picks, terminal, report => { void persistCoachPropAudit(report); }, propFunnel); } catch { /* observe only */ }
+    };
+    const intro = `Research only. ${RESEARCH_RANKING_NOTICE}`;
+    const budgetMs = coachTotalRequestBudgetMs(target);
+    let closed = false;
+    let observedTiming: CoachRequestTiming | undefined;
+    const capture: { board: CoachTimingBoard | null; state: "not_loaded" | "partial" | "loaded" } =
+      { board: null, state: "not_loaded" };
+    const finishTiming = (result: CoachParlayBuildResult) => {
+      const endResponse = opts.workPhases?.begin("responseMs");
+      const timing = { ...(result.timing ?? observedTiming ?? createCoachRequestTiming({ requestStartedAtMs, budgetMs })) };
+      if (result.timedOut) {
+        timing.timedOut = true;
+        timing.timeoutReason ??= "absolute_budget";
+      }
+      finalizeCoachRequestTiming(timing);
+      endResponse?.();
+      void recordCoachTimingBoard(opts.reliabilityRequestId!, {
+        ...timing, ...opts.workPhases?.snapshot(), requestedLegs: target,
+        returnedLegs: result.picks.length, updateId: resolveCoachClientUpdateId(),
+      }, capture.board, capture.state);
+      return { ...result, timing, reliabilityRequestId: opts.reliabilityRequestId };
+    };
+    try {
+      const result = await runCoachBounded(signal =>
+        buildCoachParlayImpl({ ...opts, signal, requestStartedAtMs, researchTesterUnlocked: false, propAudit: audit, onPartialPicks: undefined,
+          onTimingState: timing => {
+            if (closed || signal.aborted) return;
+            observedTiming = timing;
+            opts.onTimingState?.(timing);
+          },
+          onStatus: status => { if (!closed && !signal.aborted) opts.onStatus?.(status); },
+          onResolvedAsk: ask => { if (!closed && !signal.aborted) opts.onResolvedAsk?.(ask); },
+          onPropBoardHealth: health => { if (!closed && !signal.aborted) opts.onPropBoardHealth?.(health); },
+          onBoardSnapshot: (board, complete) => {
+            if (closed || signal.aborted) return;
+            capture.board = board;
+            capture.state = complete ? "loaded" : "partial";
+            opts.onBoardSnapshot?.(board, complete);
+          },
+        }), coachRemainingBudgetMs(requestStartedAtMs, budgetMs), opts.signal);
+      closed = true;
+      const terminal = opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed";
+      const picks = opts.signal.aborted ? [] : result.picks;
+      finish(picks, terminal, result.propFunnel);
+      return finishTiming({ ...result, picks, note: result.note.startsWith("Research only.")
+        ? result.note : `${intro}\n\nReturned ${picks.length} of ${target} requested legs.\n${describeShortfall({ requested: target, delivered: picks.length, includeProps: false,
+          researchReasons: [result.note || "No verified quotes with research evidence were available."],
+        })}` });
+    } catch (error) {
+      closed = true;
+      finish([], opts.signal.aborted ? "cancelled" : error instanceof CoachWorkTimeout ? "timed_out" : "error");
+      if (!(error instanceof CoachWorkTimeout)) throw error;
+      const phase = observedTiming?.pendingOperation === "context" ? "preparing matchup context"
+        : observedTiming?.pendingOperation === "load" || !observedTiming?.loadMs
+          ? "loading odds and schedule" : "checking research evidence";
+      const loaded = (capture.board?.realOdds?.length ?? 0) + (capture.board?.propPool?.length ?? 0);
+      const moneylinesNotReached = phase !== "checking research evidence" &&
+        !parseCoachAskMarketConstraint(opts.askText).propsOnly ? " Moneylines not reached." : "";
+      return finishTiming({ picks: [], scan: null, timedOut: true, propPoolSize: capture.board?.propPool?.length ?? 0,
+        deliveryStatus: `${loaded.toLocaleString()} lines loaded · 0 legs delivered.\nPhase at cutoff: ${phase}.`,
+        note: `${intro}\n\nReturned 0 of ${target} requested legs.\nWhy it came up short:\n- Stopped at time budget while ${phase}.${moneylinesNotReached}` });
+    } finally {
+      closed = true;
+      releaseAudit();
+      release();
+    }
+  }
   const researchUnlocked = opts.researchTesterUnlocked === true;
   return runWithResearchTesterUnlockAsync(researchUnlocked, async () => {
   const release = coachContextWarmer.beginForeground();

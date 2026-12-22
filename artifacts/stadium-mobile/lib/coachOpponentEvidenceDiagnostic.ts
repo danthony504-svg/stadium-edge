@@ -32,10 +32,13 @@ export function opponentEvidenceDiagnostic(input: {
     : sampleCount != null && requiredMinimum != null && sampleCount < requiredMinimum ? "thin" : "unusable";
   const packState = input.pending && !input.passed && !rowPresent && !input.goalieContext && !input.requiresShotsAgainst
     ? "pending" : pack ? "loaded" : input.pending ? "pending" : "missing";
-  const reason = !opponentTeamId ? "mapping_failed" : packState === "pending" ? "pack_pending"
+  const reason = input.passed && rowLookup === "usable" && opponentTeamId ? "usable" : !opponentTeamId ? "mapping_failed" : packState === "pending" ? "pack_pending"
     : packState === "missing" ? "pack_missing" : rowLookup === "thin" ? "row_thin" : "row_missing";
   return { opponentTeamId, mappingResult: opponentTeamId ? "resolved" : "unresolved",
     packState, allowanceKey, rowLookup: packState === "loaded" ? rowLookup : "not_checked",
     sampleCount, requiredMinimum, reason } as const;
 }
-export type CoachOpponentEvidenceDiagnostic = ReturnType<typeof opponentEvidenceDiagnostic>;
+// The legacy builder requires three games; research-only evaluation requires five.
+export type CoachOpponentEvidenceDiagnostic = Omit<ReturnType<typeof opponentEvidenceDiagnostic>, "requiredMinimum"> & {
+  readonly requiredMinimum: number | null;
+};

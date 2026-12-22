@@ -1,4 +1,3 @@
-import { coachTicketCardSummary } from "../coachTicketCardSummary.ts";
 import { clearCoachContextCache } from "../coachContextCache.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -104,7 +103,7 @@ for (const failed of [false, true]) {
       const result = await buildCoachParlay({requestedLegs: 10, askText: "10 leg NBA", signal: new AbortController().signal});
       assert.equal(result.picks.length, 0);
       assert.equal(result.timedOut, false);
-      assert.equal(result.scan?.failureReason?.code, failed ? "ODDS_BOARD_LOAD_FAILED" : "NO_UPCOMING_ODDS");
+      assert.equal(result.failureReason?.code, failed ? "ODDS_BOARD_LOAD_FAILED" : "NO_UPCOMING_ODDS");
       assert.match(result.note, failed ? /could not be loaded/ : /already started/);
       assert.equal(simulations, 0);
     } finally { globalThis.fetch = previous; }
@@ -112,7 +111,7 @@ for (const failed of [false, true]) {
 }
 
 for (const reverse of [false, true]) {
-  test(`full NBA builder sends both same-team meetings to simulation (${reverse ? "reversed" : "forward"})`, async () => {
+  test(`full NBA research builder holds ambiguous same-team matchup evidence (${reverse ? "reversed" : "forward"})`, async () => {
     const previous = globalThis.fetch;
     const now = Date.now();
     const homeTeam = "Houston Rockets";
@@ -158,16 +157,11 @@ for (const reverse of [false, true]) {
         requestedLegs: 2, askText: "2 leg NBA game lines only", signal: AbortSignal.timeout(15_000),
       });
       assert.equal(result.timedOut, false);
-      assert.equal(result.picks.length, 2, result.note);
-      assert.match(coachTicketCardSummary(result.picks), /Combined win estimate 39\.69%.*Weakest grade [BC]/);
-      for (const pick of result.picks) {
-        const event = events.find(({ id }) => id === pick.eventId);
-        assert.ok(event);
-        assert.equal(pick.startsAt, event.startsAt);
-        assert.match(pick.pick, Number(event.id) % 2 === 0 ? /Rockets ML/ : /Suns ML/);
-      }
-      assert.deepEqual(calls.sort((a, b) => String(a.eventId).localeCompare(String(b.eventId))),
-        events.map(({ id, startsAt }) => ({ eventId: id, startsAt })).sort((a, b) => a.eventId.localeCompare(b.eventId)));
+      assert.equal(result.picks.length, 0, result.note);
+      assert.match(result.note, /Research only/);
+      assert.equal(result.scan, null);
+      assert.deepEqual(calls, []);
+      assert.doesNotMatch(result.note, /Combined win estimate|simulated hit rate/);
     } finally {
       globalThis.fetch = previous;
     }
