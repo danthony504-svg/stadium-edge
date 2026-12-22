@@ -1977,23 +1977,67 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       try { audit.finish(picks, terminal, report => { void persistCoachPropAudit(report); }, propFunnel); } catch { /* observe only */ }
     };
     const intro = `Research only. ${RESEARCH_RANKING_NOTICE}`;
+    const budgetMs = coachTotalRequestBudgetMs(target);
+    let closed = false;
+    let observedTiming: CoachRequestTiming | undefined;
+    const capture: { board: CoachTimingBoard | null; state: "not_loaded" | "partial" | "loaded" } =
+      { board: null, state: "not_loaded" };
+    const finishTiming = (result: CoachParlayBuildResult) => {
+      const endResponse = opts.workPhases?.begin("responseMs");
+      const timing = { ...(result.timing ?? observedTiming ?? createCoachRequestTiming({ requestStartedAtMs, budgetMs })) };
+      if (result.timedOut) {
+        timing.timedOut = true;
+        timing.timeoutReason ??= "absolute_budget";
+      }
+      finalizeCoachRequestTiming(timing);
+      endResponse?.();
+      void recordCoachTimingBoard(opts.reliabilityRequestId!, {
+        ...timing, ...opts.workPhases?.snapshot(), requestedLegs: target,
+        returnedLegs: result.picks.length, updateId: resolveCoachClientUpdateId(),
+      }, capture.board, capture.state);
+      return { ...result, timing, reliabilityRequestId: opts.reliabilityRequestId };
+    };
     try {
       const result = await runCoachBounded(signal =>
-        buildCoachParlayImpl({ ...opts, signal, requestStartedAtMs, researchTesterUnlocked: false, propAudit: audit, onPartialPicks: undefined }),
-        coachRemainingBudgetMs(requestStartedAtMs, coachTotalRequestBudgetMs(target)), opts.signal);
+        buildCoachParlayImpl({ ...opts, signal, requestStartedAtMs, researchTesterUnlocked: false, propAudit: audit, onPartialPicks: undefined,
+          onTimingState: timing => {
+            if (closed || signal.aborted) return;
+            observedTiming = timing;
+            opts.onTimingState?.(timing);
+          },
+          onStatus: status => { if (!closed && !signal.aborted) opts.onStatus?.(status); },
+          onResolvedAsk: ask => { if (!closed && !signal.aborted) opts.onResolvedAsk?.(ask); },
+          onPropBoardHealth: health => { if (!closed && !signal.aborted) opts.onPropBoardHealth?.(health); },
+          onBoardSnapshot: (board, complete) => {
+            if (closed || signal.aborted) return;
+            capture.board = board;
+            capture.state = complete ? "loaded" : "partial";
+            opts.onBoardSnapshot?.(board, complete);
+          },
+        }), coachRemainingBudgetMs(requestStartedAtMs, budgetMs), opts.signal);
+      closed = true;
       const terminal = opts.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : "completed";
       const picks = opts.signal.aborted ? [] : result.picks;
       finish(picks, terminal, result.propFunnel);
-      return { ...result, picks, note: result.note.startsWith("Research only.")
-        ? result.note : `${intro}\n\nReturned 0 of ${target} requested legs.\n${describeShortfall({ requested: target, delivered: 0, includeProps: false,
+      return finishTiming({ ...result, picks, note: result.note.startsWith("Research only.")
+        ? result.note : `${intro}\n\nReturned ${picks.length} of ${target} requested legs.\n${describeShortfall({ requested: target, delivered: picks.length, includeProps: false,
           researchReasons: [result.note || "No verified quotes with research evidence were available."],
-        })}` };
+        })}` });
     } catch (error) {
+      closed = true;
       finish([], opts.signal.aborted ? "cancelled" : error instanceof CoachWorkTimeout ? "timed_out" : "error");
       if (!(error instanceof CoachWorkTimeout)) throw error;
-      return { picks: [], scan: null, timedOut: true, propPoolSize: 0,
-        note: `${intro}\n\nReturned 0 of ${target} requested legs.\nWhy it came up short:\n- Time ran out while verifying evidence.` };
+      const phase = observedTiming?.pendingOperation === "context" ? "preparing matchup context"
+        : observedTiming?.pendingOperation === "load" || !observedTiming?.loadMs
+          ? "loading odds and schedule" : "checking research evidence";
+      const loaded = (capture.board?.realOdds?.length ?? 0) + (capture.board?.propPool?.length ?? 0);
+      const moneylinesNotReached = phase !== "checking research evidence" &&
+        !parseCoachAskMarketConstraint(opts.askText).propsOnly ? " Moneylines not reached." : "";
+      return finishTiming({ picks: [], scan: null, timedOut: true, propPoolSize: capture.board?.propPool?.length ?? 0,
+        deliveryStatus: `${loaded.toLocaleString()} lines loaded · 0 legs delivered.\nPhase at cutoff: ${phase}.`,
+        note: `${intro}\n\nReturned 0 of ${target} requested legs.\nWhy it came up short:\n- Stopped at time budget while ${phase}.${moneylinesNotReached}` });
     } finally {
+      closed = true;
       releaseAudit();
       release();
     }

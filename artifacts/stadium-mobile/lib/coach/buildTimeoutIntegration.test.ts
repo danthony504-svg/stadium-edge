@@ -30,8 +30,11 @@ test('actual Coach build returns on its shared deadline when loading ignores can
   assert.deepEqual(result.picks, []);
   assert.match(result.note, /Stopped at time budget/);
   assert.match(result.note, /Moneylines not reached/);
-  assert.match(result.deliveryStatus ?? "", /0 lines loaded · 0 lines screened · 0 prop candidates simulated · 0 legs qualified.*\nPhase at cutoff: loading odds and schedule\./);
-  assert.doesNotMatch(result.note, /only .*eligible/i);
+  assert.match(result.deliveryStatus ?? "", /0 lines loaded · 0 legs delivered\.\nPhase at cutoff: loading odds and schedule\./);
+  assert.doesNotMatch(result.note, /only .*eligible|simulation/i);
+  assert.doesNotMatch(result.deliveryStatus ?? "", /simulat/i);
+  assert.equal(result.timing?.timedOut, true);
+  assert.equal(typeof result.timing?.totalMs, "number");
   assert.ok(['absolute_budget', 'load_deadline'].includes(result.timing?.timeoutReason ?? ''));
   assert.ok(calls > 0);
   const deliveredStatuses = statuses.length;
