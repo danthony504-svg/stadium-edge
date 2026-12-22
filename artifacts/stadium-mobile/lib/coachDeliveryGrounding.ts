@@ -78,6 +78,10 @@ export function applyDeliveryGroundingGate<T extends GroundablePick>(opts: {
   legsPerGameCap?: number | null;
   maxPropsPerGameCap?: number | null;
   enforceLongTicketLimits?: boolean;
+  /** Optional request-local authority, populated only after exact event/roster verification. */
+  verifiedPlayerGameBinding?: (pick: T) => boolean;
+  /** Use the verified event identity instead of display labels for prop exposure. */
+  verifiedPropEventKey?: (pick: T) => string | undefined;
   onRejected?: (pick: T, reason: string) => void;
 }): DeliveryGroundingResult<T> {
   const target =
@@ -89,6 +93,7 @@ export function applyDeliveryGroundingGate<T extends GroundablePick>(opts: {
   const shape = (p: GroundablePick) => ({ ...p, game: p.game ?? "", market: p.market ?? "",
     pick: p.pick ?? "", player: p.player ?? undefined, propMarketKey: p.propMarketKey ?? undefined, athleteId: p.athleteId ?? undefined, isProp: p.isProp === true, sport: p.sport ?? "", odds: p.odds ?? 0 });
   const cutoff = Date.now() + 30 * 60_000;
+  const unsafeSeat = (p: T) => !opts.verifiedPlayerGameBinding?.(p) && unsafePlayerGameSeat(p);
   const blockedReason = (p: T, ticket: T[]): string | null => {
     const candidate = shape(p), current = ticket.map(shape);
     if (opts.enforceLongTicketLimits) {
@@ -105,7 +110,11 @@ export function applyDeliveryGroundingGate<T extends GroundablePick>(opts: {
     if (!candidate.game || !candidate.market || !candidate.pick) return null;
     if (current.some(x => marketLadderKey(x) === marketLadderKey(candidate))) return "duplicate_market_ladder";
     if (wouldRepeatPlayerProp(candidate, current)) return "same_player_exposure";
-    if (wouldExceedMaxPropsPerGame(candidate, current, opts.maxPropsPerGameCap ?? maxPropsPerGame(target))) return "same_game_prop_cap";
+    const propCap = opts.maxPropsPerGameCap ?? maxPropsPerGame(target);
+    const eventKey = candidate.isProp ? opts.verifiedPropEventKey?.(p) : undefined;
+    if (eventKey !== undefined
+      ? ticket.filter(leg => leg.isProp && opts.verifiedPropEventKey?.(leg) === eventKey).length >= propCap
+      : wouldExceedMaxPropsPerGame(candidate, current, propCap)) return "same_game_prop_cap";
     if (wouldExceedMaxLegsPerGame(candidate, current, maxLegsPerGame(target, opts.legsPerGameCap))) return "same_game_line_cap";
     if (wouldStackSameTeamTeamTotals(candidate, current)) return "same_team_total_stack";
     if (wouldConflictOppositeSideSamePeriod(candidate, current)) return "opposite_side_same_period";
@@ -116,7 +125,7 @@ export function applyDeliveryGroundingGate<T extends GroundablePick>(opts: {
   let removedCount = 0;
   const kept: T[] = [];
   for (const p of incoming) {
-    if (unsafePlayerGameSeat(p)) {
+    if (unsafeSeat(p)) {
       opts.onRejected?.(p, "player_game_grounding");
       removedCount += 1;
       if (!affectedGame) {
@@ -139,7 +148,7 @@ export function applyDeliveryGroundingGate<T extends GroundablePick>(opts: {
       if (out.length >= target) break;
       const fp = pickLegFingerprint(cand);
       if (used.has(fp)) continue;
-      const reason = unsafePlayerGameSeat(cand) ? "player_game_grounding" : blockedReason(cand, out);
+      const reason = unsafeSeat(cand) ? "player_game_grounding" : blockedReason(cand, out);
       if (reason) { opts.onRejected?.(cand, reason); continue; }
       used.add(fp);
       out.push(cand);

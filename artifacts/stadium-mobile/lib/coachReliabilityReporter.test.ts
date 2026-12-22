@@ -28,7 +28,7 @@ test("1) props-only early return emits exactly one Coach reliability report", ()
   const end = src.indexOf("const skipPropExpand =");
   assert.ok(start >= 0 && end > start, "props-only block bounds");
   const block = src.slice(start, end);
-  assert.match(src, /const reportPassReliability:[^=]+ = opts\.openingPass\s*\? \(\) => \{\}\s*:\s*reportCoachScanReliability;/);
+  assert.match(src, /const reportPassReliability:[^=]+ = opts\.openingPass\s*\|\|\s*researchMode\s*\? \(\) => \{\}\s*:\s*reportCoachScanReliability;/);
   const emits = block.match(/reportPassReliability\s*\(/g) ?? [];
   assert.equal(emits.length, 1, "exactly one reporter call in props-only path");
   assert.match(block, /Fire-and-forget reliability/);

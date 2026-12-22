@@ -72,7 +72,7 @@ test("Coach returns no invented legs and tells the user when the entire prop boa
   } finally { globalThis.fetch = original; }
 });
 
-test("empty server odds cache is reported as still loading, not as no usable odds", async () => {
+test("empty server odds cache is reported without guessing the cause", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => Response.json({ home: null, away: null, props: [], source: "coach_odds_cache_miss" });
   try {
@@ -81,7 +81,7 @@ test("empty server odds cache is reported as still loading, not as no usable odd
     const health = reports.at(-1)!;
     assert.equal(health.cacheMissEvents, 15);
     assert.equal(health.eventsWithProps, undefined);
-    assert.match(propBoardPauseMessage(health), /still loading on the server/);
+    assert.match(propBoardPauseMessage(health), /Prop odds were not loaded for this board/);
     // One event with priced props means the cache is warm; no warning.
     assert.equal(propBoardPauseMessage({ ...health, eventsWithProps: 1 }), "");
   } finally { globalThis.fetch = original; }

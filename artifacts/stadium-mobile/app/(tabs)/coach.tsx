@@ -1,3 +1,4 @@
+import { coachResearchOnlyEnabled, RESEARCH_RANKING_NOTICE } from "@/lib/coach/researchOnly";
 import { coachTicketCardSummary } from "@/lib/coachTicketCardSummary";
 import { createCoachWorkPhases, type CoachWorkPhases } from "@/lib/coach/coachWorkPhases";
 import type { CoachRequestTiming } from "@/lib/coach/coachRequestDeadline";
@@ -58,7 +59,6 @@ import {
   armCoachAbsoluteTerminal,
   beginCoachSession,
   coachSessionIsTerminal,
-  coachAbsoluteBudgetMs,
   coachSessionMayAcceptLatePicks,
   coachSessionShouldKeepBusy,
   coachShortfallNote,
@@ -102,6 +102,7 @@ type CoachMessage = {
   retryAsk?: string;
   deliveryStatus?: string;
   researchOnly?: boolean;
+  researchOnlyMode?: boolean;
   heldLines?: { spreads: string[]; totals: string[] };
   id: string;
   role: Role;
@@ -109,7 +110,6 @@ type CoachMessage = {
   picks?: ParsedPick[];
   building?: boolean;
   buildStatus?: string;
-  buildDeadlineAt?: number;
   /** Frozen wall time from this session’s start to delivery, shown on preview only. */
   buildDurationMs?: number;
   requestedLegs?: number;
@@ -346,6 +346,7 @@ export default function CoachScreen() {
         heldLines?: CoachMessage["heldLines"];
         deliveryStatus?: string;
         retryAsk?: string;
+        researchOnlyMode?: boolean;
       },
     ) => {
       const endResponse = reliabilityWorkPhasesRef.current?.begin("responseMs");
@@ -357,7 +358,7 @@ export default function CoachScreen() {
       });
       latchCoachSession(sessionRef.current, outcome);
       terminalShownPickCountRef.current = picks.length;
-      if (picks.length > 0 && outcome !== "failed") {
+      if (picks.length > 0 && outcome !== "failed" && !opts.researchOnlyMode) {
         rememberParlayBuild(picks);
       }
       // Prefer the build note when present — it carries prop-pool context.
@@ -373,9 +374,15 @@ export default function CoachScreen() {
       const storedPicks = coachPremiumUnlocked || isFreeTwoLegCoachPreview(opts.requestedLegs)
         ? picks
         : picks.map((p) => redactPremiumPickFields(p as never) as ParsedPick);
+      const recordedShortfall = opts.researchOnlyMode
+        ? opts.text.split("\n\n").find(paragraph => paragraph.startsWith("Why it came up short:"))
+        : undefined;
       const storedText =
         !coachPremiumUnlocked && !isFreeTwoLegCoachPreview(opts.requestedLegs) && storedPicks.length > 0
-          ? `${storedPicks.length} qualifying pick${storedPicks.length === 1 ? "" : "s"} ready. AI Grade, Confidence, and Edge are shown on each card — sign in or subscribe to reveal teams, players, lines, and odds.`
+          ? opts.researchOnlyMode
+            ? `Research only. ${storedPicks.length} of ${opts.requestedLegs} requested legs ready. Sign in or subscribe to reveal the picks and evidence.`
+              + (recordedShortfall ? `\n\n${recordedShortfall}` : "")
+            : `${storedPicks.length} qualifying pick${storedPicks.length === 1 ? "" : "s"} ready. AI Grade, Confidence, and Edge are shown on each card — sign in or subscribe to reveal teams, players, lines, and odds.`
           : sanitizeCoachUserNote([shortfall, opts.text].filter(Boolean).join("\n\n"));
       patchAssistant(assistantId, {
         building: false,
@@ -399,7 +406,7 @@ export default function CoachScreen() {
       // Observe-only: success only after a complete qualified ticket is latched.
       // Cancel/stop never counts as fulfilled. Underfill/timeout stay on buildParlay.
       const relId = reliabilityRequestIdRef.current;
-      if (relId && opts.requestedLegs >= 3) {
+      if (relId && opts.requestedLegs >= 3 && !opts.researchOnlyMode) {
         const ask = sessionAskTextRef.current;
         const durationMs =
           reliabilityStartedAtRef.current > 0
@@ -475,6 +482,7 @@ export default function CoachScreen() {
                 ? "Stopped — showing every pick that had cleared."
                 : "Stopped before the ticket finished.",
               requestedLegs: legs,
+              researchOnlyMode: messagesRef.current.find(m => m.id === assistantId)?.researchOnlyMode,
               failed: true,
             });
           } else {
@@ -519,6 +527,8 @@ export default function CoachScreen() {
       // 1–15-leg parlay builds stay open to everyone (identity blurred without a sub).
       const parlayBuild =
         !liveAsk && isOpenCoachParlayAsk(text) && !hasOutgoingImages;
+
+      const researchOnlyMode = parlayBuild && coachResearchOnlyEnabled();
 
       // Non-parlay Q&A (and live/photo analysis) requires auth + active subscription.
       const askAccess = resolveCoachAskAccess({
@@ -588,9 +598,9 @@ export default function CoachScreen() {
         id: assistantId,
         role: "assistant",
         text: "",
-        researchOnly: parlayBuild && researchTesterUnlocked,
+        researchOnly: researchOnlyMode || (parlayBuild && researchTesterUnlocked),
+        researchOnlyMode,
         building: true,
-        buildDeadlineAt: parlayBuild ? sessionRef.current.startedAtMs + coachAbsoluteBudgetMs(requestedLegs) : undefined,
         buildStatus: hasOutgoingImages
           ? "Reading your ticket photo…"
           : liveAsk
@@ -614,6 +624,12 @@ export default function CoachScreen() {
         // React can drop the nested update, leaving building:true forever while
         // the composer unlocks (stuck "Scoring ticket… N legs" card).
         // Drain+clear so raw pending identity cannot linger after budget terminal.
+        if (researchOnlyMode) {
+          abort.abort();
+          finishSession(assistantId, { picks: [], requestedLegs, researchOnlyMode: true,
+            text: `Research only. ${RESEARCH_RANKING_NOTICE}\n\nWhy it came up short:\n- Time ran out while verifying evidence.` });
+          return;
+        }
         const buffered = drainPendingTicketPicks(pendingTicketPicksRef);
         const ask = sessionAskTextRef.current || text;
         const propsPending = propsIncompleteForFlush(ask, buffered);
@@ -834,6 +850,16 @@ export default function CoachScreen() {
               }
             },
           });
+          if (researchOnlyMode) {
+            if (sendGenRef.current !== sendGen || !coachSessionShouldKeepBusy(sessionRef.current)) return;
+            finishSession(assistantId, {
+              picks: result.picks,
+              text: result.note,
+              requestedLegs,
+              researchOnlyMode: true,
+            });
+            return;
+          }
           // Stash observe-only timings for delivery-commit / cancel reports.
           if (result.timing || result.perf) {
             reliabilityPerfRef.current = {
@@ -1053,6 +1079,11 @@ export default function CoachScreen() {
         if (sendGenRef.current !== sendGen) return;
         // Stop already flushed held picks via finishSession — do not blank them.
         if (abort.signal.aborted && sessionRef.current.outcome !== "open") return;
+        if (researchOnlyMode) {
+          finishSession(assistantId, { picks: [], requestedLegs, researchOnlyMode: true, failed: true,
+            text: `Research only. ${RESEARCH_RANKING_NOTICE}\n\nWhy it came up short:\n- Research inputs could not be loaded.` });
+          return;
+        }
         const message =
           err instanceof Error && err.message
             ? err.message
@@ -1219,7 +1250,6 @@ export default function CoachScreen() {
                   <CoachBuildProgress
                     requestedLegs={item.requestedLegs ?? 0}
                     status={item.buildStatus || "Working…"}
-                    deadlineAt={item.buildDeadlineAt}
                   />
                 ) : null}
                 {item.requestedLegs && item.requestedLegs >= 3 && !item.building ? (
@@ -1249,7 +1279,7 @@ export default function CoachScreen() {
                     </View>
                   </View>
                 ) : null}
-                {!item.building && (item.requestedLegs || item.responseKind === "nleg_ticket") &&
+                {!item.researchOnlyMode && !item.building && (item.requestedLegs || item.responseKind === "nleg_ticket") &&
                   item.picks?.length && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).revealPick ? (
                     <Text style={{ paddingHorizontal: 16, color: colors.text, fontSize: 13 }}>
                       {coachTicketCardSummary(item.picks)}
@@ -1263,9 +1293,14 @@ export default function CoachScreen() {
                     <View key={`${item.id}-pick-${idx}`} style={{ paddingHorizontal: 12 }}>
                       <PickCard
                         pick={displayPick}
-                        badge={item.researchOnly ? { text: "Research only", tone: "value" } : undefined}
+                        badge={item.researchOnly ? {
+                          text: "Research only",
+                          caption: item.researchOnlyMode ? RESEARCH_RANKING_NOTICE : undefined,
+                          tone: "value",
+                        } : undefined}
+                        hideReadout={item.researchOnlyMode}
                         freeCoachPreview={isFreeTwoLegCoachPreview(item.requestedLegs)}
-                        onPress={statsHandlerFor(pick)}
+                        onPress={item.researchOnlyMode ? undefined : statsHandlerFor(pick)}
                         lockPickDetails={freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).showSubscribeToReveal}
                         allowSlipActions={!item.researchOnly && item.responseKind !== "nleg_ticket" && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).allowSlipActions}
                       />
@@ -1282,7 +1317,7 @@ export default function CoachScreen() {
                         lineHeight: 22,
                       }}
                     >
-                      {!coachPremiumUnlocked && !isFreeTwoLegCoachPreview(item.requestedLegs) && item.picks && item.picks.length > 0
+                      {!item.researchOnlyMode && !coachPremiumUnlocked && !isFreeTwoLegCoachPreview(item.requestedLegs) && item.picks && item.picks.length > 0
                         ? `${item.picks.length} qualifying pick${item.picks.length === 1 ? "" : "s"} ready. AI Grade, Confidence, and Edge are shown on each card — sign in or subscribe to reveal teams, players, lines, and odds.`
                         : (item.picks?.length ?? 0) === 0 && item.buildDurationMs != null &&
                             item.text.startsWith("Stopped at time budget.")

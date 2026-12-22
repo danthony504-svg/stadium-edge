@@ -3,13 +3,14 @@ import { preparedContextRejectsProp } from "./preparedGameContext.ts";
 import type { EspnGame, PropPoolEntry } from "./api.ts";
 import { pickHasPlayerGameGroundingMismatch } from "./coachReliabilityGrounding.ts";
 
-export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: readonly T[], games: readonly EspnGame[] = [], onRejected?: (entry: T, reason: string) => void): T[] {
+export function filterUngroundedCoachPropPool<T extends PropPoolEntry>(entries: readonly T[], games: readonly EspnGame[] = [], onRejected?: (entry: T, reason: string) => void, verifiedResearchBinding?: (entry: T) => boolean): T[] {
   return entries.filter((entry) => {
     const reject = (reason: string) => { onRejected?.(entry, reason); return false; };
     if (preparedContextRejectsProp(entry, games)) return reject("confirmed_lineup_exclusion");
     // Never simulate a named player against a known game if their team is unknown.
     // The final ticket belt remains an independent defense.
     if (entry.player?.trim() && entry.game?.trim() && !entry.teamAbbr?.trim()) return reject("missing_player_team");
+    if (verifiedResearchBinding?.(entry)) return true;
     // Authoritative ESPN game team IDs, when available, outrank the display
     // abbreviation. Ambiguous game labels are not used for identity inference.
     // ESPN names games "Away at Home" while odds labels use "Away @ Home";
