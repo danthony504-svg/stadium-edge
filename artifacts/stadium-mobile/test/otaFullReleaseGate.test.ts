@@ -102,3 +102,15 @@ for (const scenario of [
     }
   });
 }
+
+test("review CI compiles both iOS OTA variants without publishing", () => {
+  const source = read(".github/workflows/mobile-offline.yml");
+  const preflight = source.slice(source.indexOf("\n  ota-export:\n"));
+  assert.match(preflight, /channel: \[preview, production\]/);
+  assert.match(preflight, /runtimeVersion!=="1\.1\.0"/);
+  assert.match(preflight, /node-version: 22/);
+  assert.match(preflight, /pnpm install --frozen-lockfile/);
+  assert.match(preflight, /expo export --platform ios/);
+  assert.match(preflight, /test -s \/tmp\/coach-ota-export\/metadata\.json/);
+  assert.doesNotMatch(preflight, /EXPO_TOKEN|\beas update\b|\bgit push\b/);
+});

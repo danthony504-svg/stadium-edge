@@ -89,3 +89,34 @@ jobs:
             node --import ./test/register-hooks.mjs --test --test-concurrency=1 lib/singleEventSeating.finalVerify.test.ts || failed=1
           done
           exit "$failed"
+
+  ota-export:
+    name: iOS OTA bundle preflight (${{ matrix.channel }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [preview, production]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: '10.34.9' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Verify runtime and compile iOS JavaScript (no publishing)
+        working-directory: artifacts/stadium-mobile
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          EXPO_PUBLIC_DOMAIN: stadium-edge.onrender.com
+          EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_cHJvZm91bmQtcmFwdG9yLTkyLmNsZXJrLmFjY291bnRzLmRldiQ
+          EXPO_PUBLIC_APP_REVIEW_MODE: "false"
+          EXPO_PUBLIC_OTA_BOOTSTRAP: "true"
+          EXPO_PUBLIC_OTA_USER_BANNER: ${{ matrix.channel == 'production' && 'true' || '' }}
+          EXPO_PUBLIC_COACH_JIT_REFRESH: ${{ matrix.channel == 'production' && '1' || '' }}
+          EXPO_PUBLIC_DEPLOY_MESSAGE: ${{ matrix.channel == 'production' && format('DEPLOY-VERIFY {0}-{1}', github.sha, github.run_id) || '' }}
+          EXPO_PUBLIC_GIT_COMMIT: ${{ github.sha }}
+        run: |
+          node -e 'const a=require("./app.json").expo;if(a.runtimeVersion!=="1.1.0")process.exit(1);console.log("OTA runtime 1.1.0")'
+          pnpm exec expo export --platform ios --output-dir /tmp/coach-ota-export
+          test -s /tmp/coach-ota-export/metadata.json
