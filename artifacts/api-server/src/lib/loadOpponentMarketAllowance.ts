@@ -60,7 +60,7 @@ export async function opponentMarketAllowanceWithState(
       for (let i = 0; i < events.length; i += 4) boxes.push(...await Promise.all(events.slice(i,i+4).map(async e => {
         try {
           const prefix = sport === "nhl" ? "nhl-shot-box" : `opponent-box:${sport}`;
-          const b = await cachedJson<MarketAllowanceBox & AllowanceBox>(`${prefix}:${e.id}:v1`, 6*60*60*1000, () => read(`https://site.api.espn.com/apis/site/v2/sports/${path}/summary?event=${encodeURIComponent(e.id!)}`));
+          const b = await cachedJson<MarketAllowanceBox & AllowanceBox>(`${prefix}:${e.id}:v1`, 6*60*60*1000, () => read(`https://site.api.espn.com/apis/site/v2/sports/${path}/summary?event=${encodeURIComponent(e.id!)}`) as Promise<MarketAllowanceBox & AllowanceBox>);
           return b.header?.id === e.id ? b : {};
         } catch { return {}; }
       })));
