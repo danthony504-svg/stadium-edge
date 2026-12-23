@@ -1,0 +1,123 @@
+import { aggregatePositionAllowances, type AllowanceBox, type PositionAllowance } from "./positionAllowance.js";
+import { positionThresholdHistory, type PositionThresholdRow } from "./positionThresholdHistory.js";
+
+const basketball = new Set(["nba", "wnba", "ncaab"]);
+const football = new Set(["nfl", "ncaaf"]);
+export const supportsCoachPositionEvidence = (sport: string) =>
+  basketball.has(sport) || football.has(sport) || sport === "nhl" || sport === "soccer";
+
+type Rule = { market: string; group: string; fields: string[][]; signed?: boolean };
+// Category-scoped, exact-stat fields only. These are the existing team-evidence
+// markets, not new Coach markets. Sacks/interceptions as offensive exposure
+// are deliberately excluded: they are not opposing defensive-position totals.
+const footballRules: Rule[] = [
+  { market: "player_pass_yds", group: "passing", fields: [["YDS"]], signed: true },
+  { market: "player_pass_attempts", group: "passing", fields: [["C/ATT"]] },
+  { market: "player_pass_completions", group: "passing", fields: [["C/ATT"]] },
+  { market: "player_rush_yds", group: "rushing", fields: [["YDS"]], signed: true },
+  { market: "player_rush_attempts", group: "rushing", fields: [["CAR"]] },
+  { market: "player_reception_yds", group: "receiving", fields: [["YDS"]], signed: true },
+  { market: "player_receptions", group: "receiving", fields: [["REC"]] },
+];
+const hockeyRules: Rule[] = [
+  { market: "player_shots_on_goal", group: "skaters", fields: [["S", "SOG", "SHOTS"]] },
+  { market: "player_goals", group: "skaters", fields: [["G"]] },
+  { market: "player_assists", group: "skaters", fields: [["A"]] },
+  { market: "player_points", group: "skaters", fields: [["G"], ["A"]] },
+  { market: "player_blocked_shots", group: "skaters", fields: [["BS", "BLK"]] },
+];
+const soccerRules: Rule[] = [
+  { market: "player_shots", group: "soccer", fields: [["SHOT", "SH", "totalShots"]] },
+  { market: "player_shots_on_target", group: "soccer", fields: [["SOG", "SOT", "shotsOnTarget"]] },
+  { market: "player_assists", group: "soccer", fields: [["A", "AST", "goalAssists", "assists"]] },
+];
+function role(sport: string, raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const p = raw.trim().toUpperCase();
+  if (football.has(sport)) return p === "HB" ? "RB" : /^(QB|RB|FB|WR|TE)$/.test(p) ? p : null;
+  if (sport === "nhl") return /^(C|LW|RW|W|F|D)$/.test(p) ? p : null;
+  if (sport === "soccer") return /^(GK|D|DF|CB|LB|RB|WB|M|MF|CM|DM|AM|LM|RM|F|FW|ST|CF|LW|RW)$/.test(p) ? p : null;
+  return null;
+}
+function cell(labels: string[], stats: string[], aliases: string[]): string | null {
+  const matches = labels.flatMap((label, index) => aliases.includes(label) ? [index] : []);
+  return matches.length === 1 ? stats[matches[0]!] ?? null : null;
+}
+function valueFor(rule: Rule, labels: string[], stats: string[]): number | null {
+  if (rule.fields[0]?.[0] === "C/ATT") {
+    const m = cell(labels, stats, ["C/ATT"])?.match(/^(\d+)\/(\d+)$/);
+    if (!m || Number(m[1]) > Number(m[2])) return null;
+    return Number(m[rule.market === "player_pass_attempts" ? 2 : 1]);
+  }
+  const values = rule.fields.map(aliases => cell(labels, stats, aliases));
+  if (values.some(v => v == null || !(rule.signed ? /^-?\d+$/ : /^\d+$/).test(v))) return null;
+  const result = values.reduce((sum, v) => sum + Number(v), 0);
+  return Number.isSafeInteger(result) ? result : null;
+}
+/** Observed player appearances only, never missing players treated as zero.
+ * Football participation is category-specific; no inferred snaps or target share.
+ * All records must belong to the verified opposing team in a completed game.
+ */
+export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: AllowanceBox[], cutoff: number): PositionThresholdRow[] {
+  const rules = football.has(sport) ? footballRules : sport === "nhl" ? hockeyRules : sport === "soccer" ? soccerRules : [];
+  const bins = new Map<string, PositionThresholdRow>();
+  const seen = new Set<string>();
+  for (const box of boxes) {
+    const c = box.header?.competitions?.[0], id = box.header?.id, date = c?.date;
+    const ids = c?.competitors?.map(x => x.team?.id) ?? [];
+    if (!id || seen.has(id) || !date || !(Date.parse(date) < cutoff) ||
+      !c?.status?.type?.completed || ids.length !== 2 || ids.some(x => !x) || ids[0] === ids[1] || !ids.includes(teamId)) continue;
+    const opponents = box.boxscore?.players?.filter(x => x.team?.id === ids.find(t => t !== teamId)) ?? [];
+    if (opponents.length !== 1) continue;
+    seen.add(id);
+    for (const rule of rules) {
+      const groups = (opponents[0]!.statistics ?? []).filter(g =>
+        rule.group === "skaters" ? ["forwards", "defenses"].includes(g.name ?? "") :
+        rule.group === "soccer" ? rule.fields.every(aliases => aliases.some(a => g.labels?.includes(a))) : g.name === rule.group);
+      if (rule.group === "skaters" ? groups.length !== 2 || new Set(groups.map(g => g.name)).size !== 2 : groups.length !== 1) continue;
+      const values = new Map<string, number[]>();
+      const athleteIds = new Set<string>();
+      let valid = true;
+      for (const group of groups) {
+        for (const a of group.athletes ?? []) {
+          if (a.didNotPlay) continue;
+          if (sport === "nhl" || sport === "soccer") {
+            const time = cell(group.labels ?? [], a.stats ?? [], sport === "nhl" ? ["TOI"] : ["MIN", "minutes"]);
+            if (time == null || !/^\d+(?::[0-5]\d|\.\d+)?$/.test(time)) { valid = false; break; }
+            const [minutes, seconds] = time.split(":");
+            if (Number(minutes) + Number(seconds ?? 0) / 60 === 0) continue;
+          }
+          const aid = a.athlete?.id;
+          // Unmapped players and ambiguous stats make this market's sample
+          // incomplete; never use the rest of that game's partial denominator.
+          const pos = role(sport, a.athlete?.position?.abbreviation);
+          const stat = valueFor(rule, group.labels ?? [], a.stats ?? []);
+          if (!aid || athleteIds.has(aid) || !pos || stat == null) { valid = false; break; }
+          athleteIds.add(aid);
+          const list = values.get(pos) ?? [];
+          list.push(stat);
+          values.set(pos, list);
+        }
+        if (!valid) break;
+      }
+      if (!valid) continue;
+      for (const [position, appearances] of values) {
+        const key = position + ":" + rule.market;
+        const row = bins.get(key) ?? { position, market: rule.market, games: [] };
+        row.games.push({ eventId: id, date, values: appearances });
+        bins.set(key, row);
+      }
+    }
+  }
+  return [...bins.values()].filter(r => r.games.length >= 3);
+}
+
+export function buildCoachPositionEvidence(sport: string, teamId: string, boxes: AllowanceBox[], cutoff: number): PositionAllowance | null {
+  if (!supportsCoachPositionEvidence(sport)) return null;
+  return {
+    source: "ESPN completed opposing player box scores",
+    receivedAt: new Date(cutoff).toISOString(),
+    rows: basketball.has(sport) ? aggregatePositionAllowances(boxes, teamId, cutoff) : [],
+    thresholds: basketball.has(sport) ? positionThresholdHistory(boxes, teamId, cutoff) : aggregateCoachRoleHistory(sport, teamId, boxes, cutoff),
+  };
+}

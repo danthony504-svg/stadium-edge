@@ -42,6 +42,9 @@ export function teamDefensePack(def: TeamDefense, fallbackName: string | null = 
 }
 return {
     opponentMarkets: def.opponentMarkets,
+    positionEvidence: def.positionAllowances || def.positionAllowanceState ? {
+      sport: def.sport, teamId: def.teamId, pack: def.positionAllowances, state: def.positionAllowanceState,
+    } : undefined,
     rush,
     pass,
     teamName,

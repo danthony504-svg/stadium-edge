@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildCoachPositionEvidence } from "../src/lib/coachPositionEvidence.js";
+import type { AllowanceBox } from "../src/lib/positionAllowance.js";
+const cutoff = Date.parse("2026-12-15");
+type Group = NonNullable<NonNullable<NonNullable<AllowanceBox["boxscore"]>["players"]>[number]["statistics"]>[number];
+const athlete = (id: string, position: string, stats: string[]) => ({ athlete: { id, position: { abbreviation: position } }, stats });
+const box = (i: number, statistics: Group[]): AllowanceBox => ({
+  header: { id: String(i), competitions: [{ date: `2026-12-0${i}`, status: { type: { completed: true } }, competitors: [{ team: { id: "DEF" } }, { team: { id: "OPP" } }] }] },
+  boxscore: { players: [{ team: { id: "OPP" }, statistics }] },
+});
+const five = (statistics: Group[]) => [1,2,3,4,5].map(i => box(i, statistics));
+test("basketball produces real broad guard and exact primary position rows, plus combo markets", () => {
+  const boxes = five([{ labels: ["MIN","PTS","REB","AST","3PT","TO"], athletes: [
+    athlete("1","G",["30","15","3","5","1-2","2"]), athlete("2","SG",["28","10","4","2","0-1","1"]), athlete("3","C",["26","8","10","2","0-0","0"])
+  ] }]);
+  for (const sport of ["nba","wnba","ncaab"]) {
+    const pack = buildCoachPositionEvidence(sport,"DEF",boxes,cutoff)!;
+    const guard = pack.thresholds?.find(r => r.position === "G" && r.market === "player_points")!;
+    assert.equal(guard.games.length, 5);
+    assert.deepEqual(guard.games[0]!.values,[15,10]);
+    assert.equal(pack.thresholds?.some(r=>r.position==="SG"),false);
+    assert.deepEqual(pack.thresholds?.find(r=>r.position==="C"&&r.market==="player_points_rebounds_assists")?.games[0]?.values,[20]);
+  }
+});
+test("NFL and college football retain category-specific yards, attempts, and role", () => {
+  const boxes = five([
+    {name:"passing",labels:["C/ATT","YDS"],athletes:[athlete("q","QB",["20/30","210"])]},
+    {name:"rushing",labels:["CAR","YDS"],athletes:[athlete("b","HB",["10","52"]),athlete("q","QB",["2","-3"])]},
+    {name:"receiving",labels:["REC","YDS"],athletes:[athlete("w","WR",["4","45"]),athlete("t","TE",["3","22"])]},
+  ]);
+  for(const sport of ["nfl","ncaaf"]){
+    const rows=buildCoachPositionEvidence(sport,"DEF",boxes,cutoff)!.thresholds!;
+    const get=(p:string,m:string)=>rows.find(r=>r.position===p&&r.market===m)?.games[0]?.values;
+    assert.deepEqual(get("QB","player_pass_attempts"),[30]);
+    assert.deepEqual(get("QB","player_pass_completions"),[20]);
+    assert.deepEqual(get("RB","player_rush_yds"),[52]);
+    assert.deepEqual(get("QB","player_rush_yds"),[-3]);
+    assert.deepEqual(get("WR","player_reception_yds"),[45]);
+    assert.deepEqual(get("TE","player_receptions"),[3]);
+    assert.equal(get("WR","player_rush_yds"),undefined);
+  }
+});
+test("hockey and soccer use separate verified positions and shot fields, never ambiguous group labels",()=>{
+  const hockey=five([
+    {name:"forwards",labels:["TOI","S","G","A"],athletes:[athlete("f","LW",["20:00","4","1","2"])]},
+    {name:"defenses",labels:["TOI","S","G","A"],athletes:[athlete("d","D",["20:00","1","0","1"])]},
+  ]);
+  const h=buildCoachPositionEvidence("nhl","DEF",hockey,cutoff)!.thresholds!;
+  assert.deepEqual(h.find(r=>r.position==="LW"&&r.market==="player_shots_on_goal")?.games[0]?.values,[4]);
+  assert.deepEqual(h.find(r=>r.position==="D"&&r.market==="player_points")?.games[0]?.values,[1]);
+  const soccer=five([{labels:["MIN","SHOT","SOG"],athletes:[athlete("s","F",["90","5","2"])]}]);
+  const s=buildCoachPositionEvidence("soccer","DEF",soccer,cutoff)!.thresholds!;
+  assert.deepEqual(s.find(r=>r.position==="F"&&r.market==="player_shots")?.games[0]?.values,[5]);
+  assert.deepEqual(s.find(r=>r.position==="F"&&r.market==="player_shots_on_target")?.games[0]?.values,[2]);
+});
+test("missing, duplicated and wrong-team rows do not become valid position samples",()=>{
+  const invalid=five([{name:"receiving",labels:["REC","YDS"],athletes:[athlete("w","WR",["4","45"]),athlete("w","WR",["3","20"])]}]);
+  assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",invalid,cutoff)?.thresholds,[]);
+  const good=five([{name:"receiving",labels:["REC","YDS"],athletes:[athlete("w","WR",["4","45"])]}]);
+  assert.deepEqual(buildCoachPositionEvidence("nfl","FOREIGN",good,cutoff)?.thresholds,[]);
+  assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",[good[0]!,good[0]!,good[1]!],cutoff)?.thresholds,[]);
+  assert.equal(buildCoachPositionEvidence("mlb","DEF",good,cutoff),null);
+});

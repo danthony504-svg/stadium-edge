@@ -148,6 +148,8 @@ export async function loadFootballOppRushDefense(opts: {
         pending.add(key);
         try {
           const def: TeamDefense = await getTeamDefense(w.sport, w.teamId, opts.signal);
+          // Do not trust a provider response bound to a different team or sport.
+          if (def.sport !== w.sport || def.teamId !== w.teamId) return null;
           const slice = teamDefensePack(def, w.teamName);
           return { key, slice, rows: def.opponentMarkets, allowancePending: def.opponentMarketState === "pending" };
         } catch {

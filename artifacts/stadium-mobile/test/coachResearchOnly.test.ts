@@ -201,3 +201,34 @@ test("verified team abbreviation matches injury report without treating missing 
   assert.match(missing.note, /not a confirmation of availability/);
   assert.doesNotMatch(missing.note, /ESPN injury designation Active/);
 });
+
+test("verified position matchup is attached to the correct research card without changing ticket seating", () => {
+  const baseline = selectResearchTicket(propsInput);
+  const defense = propsInput.defense["nba#18"]!;
+  const input: typeof propsInput = {
+    ...propsInput, defense: { "nba#18": { ...defense, positionEvidence: {
+      sport: "nba", teamId: "18", state: "settled", pack: {
+        source: "ESPN completed opposing player box scores", receivedAt: "2026-12-08",
+        rows: [], thresholds: [{ position: "G", market: "player_points",
+          games: [1, 2, 3, 4, 5].map(i => ({
+            eventId: String(i), date: `2026-12-0${i}`, values: [16, 10],
+          })),
+        }],
+      },
+    } } },
+  };
+  const result = selectResearchTicket(input);
+  assert.equal(result.picks.length, baseline.picks.length);
+  assert.equal(result.picks[0]?.odds, baseline.picks[0]?.odds);
+  assert.equal(result.picks[0]?.finalAiScore, undefined);
+  const used = result.picks[0]?.researchEvidence?.used ?? [];
+  assert.ok(used.some(item => item.includes("guards (G/PG/SG grouped): 13 points")));
+  assert.ok(used.some(item => item.includes("5/10 opposing guards")));
+  assert.ok(used.findIndex(item => item.includes("opponent vs guards")) < used.findIndex(item => item.includes("team-wide")));
+  assert.doesNotMatch(researchSummaryForCards(result.note, result.picks), /opponent vs guards/);
+  const missing = selectResearchTicket({ ...input, defense: { "nba#18": { ...defense, positionEvidence: {
+    ...input.defense["nba#18"]!.positionEvidence!, state: "pending", pack: null,
+  } } } });
+  assert.equal(missing.picks.length, baseline.picks.length);
+  assert.match(missing.note, /position-specific matchup still loading/);
+});

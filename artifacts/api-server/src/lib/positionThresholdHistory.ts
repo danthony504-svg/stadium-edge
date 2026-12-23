@@ -1,6 +1,6 @@
 import type {AllowanceBox} from './positionAllowance.js';
 export type PositionThresholdRow={position:string;market:string;games:Array<{eventId:string;date:string;values:number[]; carries?:number[]}>};
-const markets:Record<string,string>={PTS:'player_points',REB:'player_rebounds',AST:'player_assists',BLK:'player_blocks',STL:'player_steals','3PT':'player_threes'};
+const markets:Record<string,string>={PTS:'player_points',REB:'player_rebounds',AST:'player_assists',BLK:'player_blocks',STL:'player_steals',TO:'player_turnovers','3PT':'player_threes'};
 /** Complete opposing active-player boxes only; any unknown position stays unknown. */
 export function positionThresholdHistory(boxes:AllowanceBox[],teamId:string,cutoff=Date.now()):PositionThresholdRow[]{
  const bins=new Map<string,PositionThresholdRow>(),seen=new Set<string>();
@@ -15,9 +15,11 @@ export function positionThresholdHistory(boxes:AllowanceBox[],teamId:string,cuto
    const aid=a.athlete?.id,pos=a.athlete?.position?.abbreviation?.toUpperCase();if(!aid||athletes.has(aid)||!pos||!['PG','SG','SF','PF','C','G','F'].includes(pos)){complete=false;break;}athletes.add(aid);active.push({position:pos,stats:a.stats!});
   }
   if(!complete||!active.length)continue;seen.add(id);
-  for(const [label,market] of Object.entries(markets)){
-   const i=labels.indexOf(label);if(i<0||labels.lastIndexOf(label)!==i)continue;
-   const values=active.map(a=>{const v=a.stats[i];if(label==='3PT'){const m=v?.match(/^(\d+)-(\d+)$/);return m&&Number(m[1])<=Number(m[2])?Number(m[1]):null;}return v!=null&&/^\d+(?:\.\d+)?$/.test(v)?Number(v):null;});if(values.some(v=>v==null))continue;
+  const rules: Array<[string[],string]> = [...Object.entries(markets).map(([label,market]):[string[],string]=>[[label],market]),
+   [['PTS','REB','AST'],'player_points_rebounds_assists'],[['PTS','REB'],'player_points_rebounds'],[['PTS','AST'],'player_points_assists']];
+  for(const [fields,market] of rules){
+   const indices=fields.map(label=>labels.indexOf(label));if(indices.some((i,j)=>i<0||labels.lastIndexOf(fields[j]!)!==i))continue;
+   const values=active.map(a=>{const cells=indices.map((i,j)=>{const v=a.stats[i];if(fields[j]==='3PT'){const m=v?.match(/^(\d+)-(\d+)$/);return m&&Number(m[1])<=Number(m[2])?Number(m[1]):null;}return v!=null&&/^\d+(?:\.\d+)?$/.test(v)?Number(v):null;});return cells.some(v=>v==null)?null:cells.reduce<number>((sum,v)=>sum+v!,0);});if(values.some(v=>v==null))continue;
    for(const position of ['PG','SG','SF','PF','C','G','F']){
     const matches=(p:string)=>p===position||(position==='G'&&['PG','SG'].includes(p))||(position==='F'&&['SF','PF'].includes(p));
     // Generic G/F cannot establish a specific PG/SG/SF/PF denominator.

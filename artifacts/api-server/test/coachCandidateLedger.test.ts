@@ -79,14 +79,15 @@ test("a nonblocking allowance read reports pending while sharing its original fe
     return Response.json({ events: [] });
   };
   try {
-    assert.deepEqual(await opponentMarketAllowanceWithState("nfl", "984127"), { rows: [], state: "pending" });
-    assert.deepEqual(await opponentMarketAllowanceWithState("nfl", "984127"), { rows: [], state: "pending" });
+    assert.deepEqual(await opponentMarketAllowanceWithState("nfl", "984127"), { rows: [], state: "pending", positionAllowances: null, positionState: "pending" });
+    assert.deepEqual(await opponentMarketAllowanceWithState("nfl", "984127"), { rows: [], state: "pending", positionAllowances: null, positionState: "pending" });
     const settled = opponentMarketAllowanceWithState("nfl", "984127", true);
     resolve();
-    assert.deepEqual(await settled, { rows: [], state: "settled" });
+    assert.deepEqual(await settled, { rows: [], state: "settled", positionAllowances: null, positionState: "settled" });
     assert.equal(calls, 1);
   } finally {
     resolve();
+    await opponentMarketAllowanceWithState("nfl", "984127", true);
     globalThis.fetch = previousFetch;
   }
 });

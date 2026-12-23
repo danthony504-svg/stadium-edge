@@ -244,7 +244,9 @@ router.get("/sports/team-defense", async (req, res): Promise<void> => {
       };
     });
     const allowance = await opponentMarketAllowanceWithState(sportId, teamId, withPositions);
-    res.json({ ...out, opponentMarkets: allowance.rows, opponentMarketState: allowance.state });
+    res.json({ ...out, opponentMarkets: allowance.rows, opponentMarketState: allowance.state,
+      positionAllowances: withPositions ? out.positionAllowances ?? allowance.positionAllowances : allowance.positionAllowances,
+      positionAllowanceState: allowance.positionState });
   } catch (err) {
     req.log.error({ err }, "Failed to fetch team defense");
     res.json({

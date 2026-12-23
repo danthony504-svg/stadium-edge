@@ -48,7 +48,7 @@ test("an in-flight defense fetch stays pending at the deadline and keeps thin ro
   globalThis.fetch = async () => {
     started();
     await barrier;
-    return Response.json({ opponentMarkets: [row] });
+    return Response.json({ sport: "soccer", teamId: "12", opponentMarkets: [row] });
   };
   clearCoachContextCache();
   try {
@@ -75,4 +75,24 @@ test("a headline pack can be loaded while its allowance is still warming on the 
   const diagnostic = opponentEvidenceDiagnostic({ ...base, pack: { pointsAgainst: 2 }, pending: true });
   assert.equal(diagnostic.reason, "pack_pending");
   assert.equal(diagnostic.rowLookup, "not_checked");
+});
+
+
+test("wrong-team and wrong-sport defense responses cannot reach the candidate evidence map", async () => {
+  const { allowanceRowsForAudit, loadFootballOppRushDefense } = await import("./footballOppDefenseContext.ts");
+  const { clearCoachContextCache } = await import("./coachContextCache.ts");
+  const previousFetch = globalThis.fetch;
+  const game = { sport: "soccer", homeTeamId: "12", homeTeam: "Lille" } as
+    Parameters<typeof loadFootballOppRushDefense>[0]["espnGames"][number];
+  try {
+    for (const supplied of [{sport: "soccer", teamId: "99"}, {sport: "nba", teamId: "12"}]) {
+      clearCoachContextCache();
+      globalThis.fetch = async () => Response.json({ ...supplied, opponentMarkets: [{...row, sampleSize: 8}] });
+      const result = await loadFootballOppRushDefense({ espnGames: [game] });
+      assert.equal(allowanceRowsForAudit(result, "soccer", "12"), null);
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+    clearCoachContextCache();
+  }
 });

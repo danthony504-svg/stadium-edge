@@ -1524,6 +1524,7 @@ export type TeamDefense = {
   opponentMarketState?: "settled" | "pending" | "unavailable";
   opponentMarkets?: Array<{games?:Array<{eventId:string;date:string;value:number}>;market:string;perGame:number;sampleSize:number;firstGame:string;lastGame:string;scope:"team_allowed"|"team_offensive_exposure";source:string}>;
   shotAllowance?: {shotsAllowedPerGame:number;sampleSize:number;firstGame:string;lastGame:string;source:string} | null;
+  positionAllowanceState?: "settled" | "pending" | "unavailable";
   positionAllowances?: { thresholds?:Array<{position:string;market:string;games:Array<{eventId:string;date:string;values:number[];carries?:number[]}>}>; source: string; receivedAt: string; rows: Array<{position:string;market:string;per36:number;games:number;appearances:number;minutes:number;firstGame:string;lastGame:string}> } | null;
   sport: string;
   teamId: string;
