@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { EspnGame, OddsGame, PropPoolEntry } from "../lib/api.ts";
 import { coachResearchOnlyEnabled, selectResearchTicket } from "../lib/coach/researchOnly.ts";
+import { researchSummaryForCards } from "../lib/coach/researchEvidencePresentation.ts";
+import { redactPremiumPickFields } from "../lib/coachPremiumGate.ts";
 
 const now = Date.parse("2026-12-09T19:00:00Z");
 const startsAt = "2026-12-10T01:00:00Z";
@@ -58,6 +60,12 @@ test("research ticket uses verified form and matchup and reports thin evidence w
   assert.match(result.note, /recent form 4\/5/);
   assert.match(result.note, /opponent allowance 18\/game \(5 games, ESPN\)/);
   assert.match(result.note, /33\.5 minutes\/game/);
+  assert.match(result.note, /team-wide, not position-specific/);
+  assert.ok(result.picks[0]?.researchEvidence?.used.some(item => item.includes("recent form 4/5")));
+  const summary = researchSummaryForCards(result.note, result.picks);
+  assert.match(summary, /Returned 1 of 2/);
+  assert.doesNotMatch(summary, /Evidence used:/);
+  assert.equal((redactPremiumPickFields(result.picks[0] as never) as {researchEvidence?: unknown}).researchEvidence, undefined);
   assert.match(result.note, /Thin evidence: no verified individual injury designation/);
   assert.doesNotMatch(result.note, /combined win|model edge/i);
 });
@@ -181,4 +189,15 @@ test("unverified quote time is held before evidence evaluation", () => {
   const result = selectResearchTicket({ ...propsInput, props: [{ ...prop, sourceUpdatedAt: undefined }] });
   assert.equal(result.picks.length, 0);
   assert.match(result.note, /unverified quote timestamp/);
+});
+
+
+test("verified team abbreviation matches injury report without treating missing entries as active", () => {
+  const aliasReport = { team: "Celtics Basketball Club", teamAbbr: "BOS", entries: [{ player: prop.player, position: "G", status: "Out", description: "" }] };
+  const excluded = selectResearchTicket({ ...propsInput, injuries: { nba: [aliasReport] } });
+  assert.equal(excluded.picks.length, 0);
+  assert.match(excluded.note, /player unavailable/);
+  const missing = selectResearchTicket({ ...propsInput, injuries: { nba: [{ ...aliasReport, entries: [] }] } });
+  assert.match(missing.note, /not a confirmation of availability/);
+  assert.doesNotMatch(missing.note, /ESPN injury designation Active/);
 });

@@ -1,4 +1,5 @@
 import { coachQuoteAgeLabel } from "../lib/coach/quoteFreshness";
+import { researchAltBadgeCaption } from "../lib/coach/researchEvidencePresentation";
 import { PlayerMatchupEvidence } from "@/components/PlayerMatchupEvidence";
 import { sideOf } from "@/lib/pickCardModel";
 import { norm, sameGame, parseEdgeStats, marketFamily, gameAltOptions, enrichPickMeta, gameSideFromPick, gameTotalFromPick, parsePicks, ALT_BACKFILL_ORDER, GENERIC_BACKFILL_ORDER, FULL_REACH_GAME_ORDER, PERIOD_BACKFILL_ORDER, backfillPicks, backfillProps } from "@/lib/pickCardModel";
@@ -682,7 +683,9 @@ export function PickCard({
       }
     : null;
   const isAltLeg = pickShowsAltBadge(pick);
-  const cardBadge = livePickBadge ?? (isAltLeg ? altPickBadge : badge);
+  const cardBadge = hideReadout
+    ? { text: "Research only", caption: researchAltBadgeCaption(isAltLeg), tone: "value" as const }
+    : livePickBadge ?? (isAltLeg ? altPickBadge : badge);
   const headerPress = () => {
     if (premiumLocked) {
       sub?.openSoftPaywall(COACH_PREMIUM_FEATURE_LABEL);
@@ -940,6 +943,17 @@ export function PickCard({
         <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
           {coachQuoteAgeLabel(pick.sourceUpdatedAt, pick.maxQuoteAgeMinutes)}
         </Text>
+      ) : null}
+      {hideReadout && !premiumLocked && pick.researchEvidence ? (
+        <View style={{ gap: 6, paddingTop: 8 }}>
+          <Text style={{ color: colors.foreground, fontFamily: FONT.bold, fontSize: 13 }}>Evidence used</Text>
+          {pick.researchEvidence.used.map((item, index) => (
+            <Text key={`evidence-${index}`} style={{ color: colors.foreground, fontSize: 13 }}>{item}</Text>
+          ))}
+          {pick.researchEvidence.thin.length ? (
+            <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>Data limitations · {pick.researchEvidence.thin.join(" · ")}</Text>
+          ) : null}
+        </View>
       ) : null}
       {!hideReadout && pick.coachPropGradeCaution ? (
         <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
