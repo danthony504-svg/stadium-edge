@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { researchAltBadgeCaption, researchEvidenceParagraph, researchRoleEvidence, researchSummaryForCards } from "./researchEvidencePresentation.ts";
 
 const rows = (stats: Record<string, unknown>, minutes: number | null = null) => Array.from({length: 5}, () => ({stats, minutes}));
