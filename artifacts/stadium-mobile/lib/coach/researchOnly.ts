@@ -5,7 +5,8 @@ import { applyDeliveryGroundingGate } from "../coachDeliveryGrounding.ts";
 import { allowanceRowsForAudit, opponentPackPending, oppDefensePackForOpponent, type FootballOppDefenseMap } from "../footballOppDefenseContext.ts";
 import type { CoachPropAudit, PropAuditDetail } from "../coachPropAudit.ts";
 import type { CoachOpponentEvidenceDiagnostic } from "../coachOpponentEvidenceDiagnostic.ts";
-import { findPlayerInjury, injuryTone, teamNameMatches } from "../injuries.ts";
+import { findPlayerInjury, injuryTone, injuriesForMatchup, teamNameMatches } from "../injuries.ts";
+import { researchRoleEvidence, researchEvidenceParagraph } from "./researchEvidencePresentation.ts";
 import { hasOpponentMarketEvidence } from "../opponentMarketGate.ts";
 import { maxLegsPerGame, parlayCorrelationPenalty } from "../parlayCorrelationScore.ts";
 import type { PlayerHistorySlice } from "../pickScoreContext.ts";
@@ -165,8 +166,9 @@ export function selectResearchTicket(opts: {
         at: Date.parse(game.date ?? ""),
         value: gameValueForMarket(market, game.stats ?? {}, ambiguous),
         minutes: loggedMinutes(game.stats?.MIN),
+        stats: game.stats ?? {},
       }))
-      .filter((game): game is { at: number; value: number; minutes: number | null } =>
+      .filter((game): game is { at: number; value: number; minutes: number | null; stats: Record<string, unknown> } =>
         Number.isFinite(game.at) && game.at < now && game.value != null && Number.isFinite(game.value))
       .filter(game => {
         const day = new Date(game.at).toISOString().slice(0, 10);
@@ -181,23 +183,26 @@ export function selectResearchTicket(opts: {
     if (hits * 2 <= form.length) { rejected(pick, "recent form does not support the side", "recent_form"); continue; }
 
     const team = home ? bound.game.homeTeam : bound.game.awayTeam;
-    const lookup = findPlayerInjury(opts.injuries[sport]?.filter(report => team && teamNameMatches(report.team, team)), row.player);
+    const teamAbbr = (home ? bound.game.homeAbbr : bound.game.awayAbbr) ?? row.teamAbbr;
+    const reports = injuriesForMatchup(opts.injuries[sport], [team, teamAbbr].filter((name): name is string => !!name));
+    const lookup = findPlayerInjury(reports, row.player);
     const injury = lookup.status === "found" ? lookup.entry : null;
     const tone = injury ? injuryTone(injury.status) : null;
     if (tone === "out") { rejected(pick, "player unavailable", "availability"); continue; }
     const used = [
       `posted ${row.side} ${line} at ${row.odds} (${row.sportsbook})`,
       `recent form ${hits}/${form.length} on the selected side of this line`,
-      `opponent ${allowance.scope === "team_allowed" ? "allowance" : "offensive exposure"} ${allowance.perGame}/game (${allowance.sampleSize} games, ${allowance.source})`,
+      `opponent ${allowance.scope === "team_allowed" ? "allowance" : "offensive exposure"} ${Number(allowance.perGame.toFixed(2))}/game (${allowance.sampleSize} games, ${allowance.source}) — team-wide, not position-specific`,
     ];
     const thin: string[] = [];
     const minutes = form.flatMap(game => game.minutes != null && game.minutes > 0 ? [game.minutes] : []);
-    if (minutes.length >= 3) used.push(`recent role ${(minutes.reduce((a, b) => a + b, 0) / minutes.length).toFixed(1)} minutes/game (${minutes.length} games)`);
-    else thin.push("recent minutes unavailable");
+    const roleEvidence = researchRoleEvidence(sport, market, form, ambiguous);
+    used.push(...roleEvidence.used);
+    thin.push(...roleEvidence.thin);
     if (row.position) used.push(`roster position ${row.position}`);
     else thin.push("roster position unavailable");
-    if (injury) used.push(`ESPN injury designation ${injury.status}`);
-    else thin.push("no verified individual injury designation");
+    if (injury && injury.status.trim() && !/^unknown$/i.test(injury.status.trim())) used.push(`ESPN injury designation ${injury.status}`);
+    else thin.push(lookup.status === "ambiguous" ? "ambiguous individual injury designation" : reports.length ? "no verified individual injury designation (not a confirmation of availability)" : "no verified individual injury designation (team report unavailable)");
 
     // Do not compare a team-wide allowance directly to an individual line.
     // The verified matchup sample contributes coverage, while direction
@@ -310,8 +315,8 @@ export function selectResearchTicket(opts: {
   const capNote = seated.length < opts.target && drops.has("same game prop cap")
     ? `Per-game prop limit: ${propCap} qualified props per game; additional same-game props were held.`
     : "";
-  const detail = seated.map(({ pick, used, thin }) =>
-    `${pick.pick}\nEvidence used: ${used.join(" · ")}.${thin.length ? ` Thin evidence: ${thin.join(", ")}.` : ""}`);
+  const picks = seated.map(({ pick, used, thin }) => ({ ...pick, researchEvidence: { used, thin } }));
+  const detail = picks.map(researchEvidenceParagraph);
   const short = seated.length < opts.target
     ? `Returned ${seated.length} of ${opts.target} requested legs.\n\n${describeShortfall({ requested: opts.target, delivered: seated.length,
         includeProps: opts.includeProps ?? false, propFunnel: opts.propFunnel, propWarning: opts.propWarning, pregameBoard: opts.pregameBoard ? {
@@ -323,7 +328,7 @@ export function selectResearchTicket(opts: {
       })}`
     : "";
   return {
-    picks: seated.map(row => row.pick),
+    picks,
     researchThinEvidenceCount: seated.filter(row => row.thin.length > 0).length,
     note: [`Research only. ${RESEARCH_RANKING_NOTICE}`, short, capNote, correlationNote, ...detail].filter(Boolean).join("\n\n"),
   };

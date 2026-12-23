@@ -1,4 +1,5 @@
 import { coachResearchOnlyEnabled, RESEARCH_RANKING_NOTICE } from "@/lib/coach/researchOnly";
+import { researchSummaryForCards } from "@/lib/coach/researchEvidencePresentation";
 import { coachTicketCardSummary } from "@/lib/coachTicketCardSummary";
 import { createCoachWorkPhases, type CoachWorkPhases } from "@/lib/coach/coachWorkPhases";
 import type { CoachRequestTiming } from "@/lib/coach/coachRequestDeadline";
@@ -383,7 +384,7 @@ export default function CoachScreen() {
             ? `Research only. ${storedPicks.length} of ${opts.requestedLegs} requested legs ready. Sign in or subscribe to reveal the picks and evidence.`
               + (recordedShortfall ? `\n\n${recordedShortfall}` : "")
             : `${storedPicks.length} qualifying pick${storedPicks.length === 1 ? "" : "s"} ready. AI Grade, Confidence, and Edge are shown on each card — sign in or subscribe to reveal teams, players, lines, and odds.`
-          : sanitizeCoachUserNote([shortfall, opts.text].filter(Boolean).join("\n\n"));
+          : sanitizeCoachUserNote([shortfall, opts.researchOnlyMode ? researchSummaryForCards(opts.text, storedPicks) : opts.text].filter(Boolean).join("\n\n"));
       patchAssistant(assistantId, {
         building: false,
         buildStatus: undefined,

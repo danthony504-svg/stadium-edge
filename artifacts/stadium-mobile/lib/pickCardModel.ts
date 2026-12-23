@@ -37,6 +37,8 @@ export type SimAltLine = AltRungOption & {
 };
 
 export type ParsedPick = {
+  /** Verified research observations for display; never a model probability. */
+  researchEvidence?: import("./coach/researchEvidencePresentation").ResearchEvidence;
   maxQuoteAgeMinutes?: number;
   coachPropGradeCaution?: string;
   qualificationStatus?: "qualified" | "rejected";
