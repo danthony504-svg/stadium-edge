@@ -24,6 +24,7 @@ export type PassDefenseSlice = {
 };
 
 export type FootballOppDefenseSlice = {
+  positionEvidence?: { sport: string; teamId: string; pack: import("./api.ts").TeamDefense["positionAllowances"]; state?: "settled" | "pending" | "unavailable" };
   opponentMarkets?: Array<{market:string;perGame:number;sampleSize:number;firstGame:string;lastGame:string;scope:"team_allowed"|"team_offensive_exposure";source:string}>;
   rush?: RushDefenseSlice | null;
   pass?: PassDefenseSlice | null;

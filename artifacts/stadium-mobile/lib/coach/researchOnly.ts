@@ -7,6 +7,7 @@ import type { CoachPropAudit, PropAuditDetail } from "../coachPropAudit.ts";
 import type { CoachOpponentEvidenceDiagnostic } from "../coachOpponentEvidenceDiagnostic.ts";
 import { findPlayerInjury, injuryTone, injuriesForMatchup, teamNameMatches } from "../injuries.ts";
 import { researchRoleEvidence, researchEvidenceParagraph } from "./researchEvidencePresentation.ts";
+import { researchPositionEvidence } from "./researchPositionEvidence.ts";
 import { hasOpponentMarketEvidence } from "../opponentMarketGate.ts";
 import { maxLegsPerGame, parlayCorrelationPenalty } from "../parlayCorrelationScore.ts";
 import type { PlayerHistorySlice } from "../pickScoreContext.ts";
@@ -189,9 +190,12 @@ export function selectResearchTicket(opts: {
     const injury = lookup.status === "found" ? lookup.entry : null;
     const tone = injury ? injuryTone(injury.status) : null;
     if (tone === "out") { rejected(pick, "player unavailable", "availability"); continue; }
+    const positional = researchPositionEvidence({ sport, opponentId: opponent, position: row.position,
+      market, line, side: row.side, defense: pack, cutoff: now, minimumGames: MIN_RESEARCH_GAMES });
     const used = [
       `posted ${row.side} ${line} at ${row.odds} (${row.sportsbook})`,
       `recent form ${hits}/${form.length} on the selected side of this line`,
+      ...positional.used,
       `opponent ${allowance.scope === "team_allowed" ? "allowance" : "offensive exposure"} ${Number(allowance.perGame.toFixed(2))}/game (${allowance.sampleSize} games, ${allowance.source}) — team-wide, not position-specific`,
     ];
     const thin: string[] = [];
@@ -204,6 +208,10 @@ export function selectResearchTicket(opts: {
     if (injury && injury.status.trim() && !/^unknown$/i.test(injury.status.trim())) used.push(`ESPN injury designation ${injury.status}`);
     else thin.push(lookup.status === "ambiguous" ? "ambiguous individual injury designation" : reports.length ? "no verified individual injury designation (not a confirmation of availability)" : "no verified individual injury designation (team report unavailable)");
 
+    thin.push(...positional.thin);
+
+    // Position history is descriptive, not a calibrated prediction. Preserve
+    // the existing ranking and evidence floors.
     // Do not compare a team-wide allowance directly to an individual line.
     // The verified matchup sample contributes coverage, while direction
     // comes from the player's observed results at the posted threshold.
