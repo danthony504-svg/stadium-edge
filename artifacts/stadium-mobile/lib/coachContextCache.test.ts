@@ -153,3 +153,55 @@ test("warming empty defense evidence expires quickly but completed evidence keep
   now+=6000;await withCoachContextCache(path,"teamDefense",fetcher);assert.equal(calls,2);
  }finally{Date.now=realNow;clearCoachContextCache();}
 });
+
+test("pending position evidence is retried even when legacy team allowance is usable", async () => {
+  clearCoachContextCache();
+  const realNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  const path = "/sports/team-defense?sport=nba&teamId=position-fixture";
+  let calls = 0;
+  const fetcher = async () => ({
+    opponentMarkets: [{ market: "player_points", sampleSize: 8 }],
+    positionAllowanceState: ++calls === 1 ? "pending" : "settled",
+  });
+  try {
+    const pending = await withCoachContextCache(path, "teamDefense", fetcher);
+    assert.equal(pending.positionAllowanceState, "pending");
+    now += 4999;
+    await withCoachContextCache(path, "teamDefense", fetcher);
+    assert.equal(calls, 1);
+    now += 1;
+    const settled = await withCoachContextCache(path, "teamDefense", fetcher);
+    assert.equal(calls, 2);
+    assert.equal(settled.positionAllowanceState, "settled");
+    now += 59 * 60_000;
+    await withCoachContextCache(path, "teamDefense", fetcher);
+    assert.equal(calls, 2);
+  } finally {
+    Date.now = realNow;
+    clearCoachContextCache();
+  }
+});
+
+test("unsupported positions with valid team evidence keep the normal cache TTL", async () => {
+  clearCoachContextCache();
+  const realNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  const path = "/sports/team-defense?sport=mlb&teamId=unsupported-position-fixture";
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    return { opponentMarkets: [{ market: "batter_hits", sampleSize: 8 }], positionAllowanceState: "unavailable" };
+  };
+  try {
+    await withCoachContextCache(path, "teamDefense", fetcher);
+    now += 5001;
+    await withCoachContextCache(path, "teamDefense", fetcher);
+    assert.equal(calls, 1);
+  } finally {
+    Date.now = realNow;
+    clearCoachContextCache();
+  }
+});
