@@ -98,7 +98,7 @@ jobs:
           computed = data.get("computedAt")
           sports = data.get("activeSports") or []
           has_snap = data.get("snapshot") is not None
-          print("OK verify:", {
+          print("Slate verify state:", {
               "fresh": fresh,
               "deepSimComplete": deep,
               "refreshing": refreshing,
@@ -110,10 +110,11 @@ jobs:
           if has_snap and deep is False:
               print("FAIL: snapshot present with deepSimComplete=false")
               sys.exit(1)
-          # An empty or stale snapshot means Coach has no props to score.
-          # Read-only check: fail loudly instead of reporting green.
+          # This checks the legacy published slate, not readiness of the
+          # evidence-only Coach's on-demand path. Keep missing data red.
           if not has_snap:
-              print("FAIL: no slate snapshot; Coach has no cached board or props to score")
+              print("FAIL: no published slate snapshot; verify that the Render slate publisher exists, is running, and uses the web API's database")
+              print("This legacy snapshot check does not measure evidence-only on-demand Coach readiness.")
               sys.exit(1)
           max_age_ms = data.get("instantServeMaxMs") or 1800000
           age_ms = None
@@ -137,6 +138,7 @@ jobs:
           if isinstance(sports, list) and len(sports) == 0:
               print("FAIL: snapshot has no active sports")
               sys.exit(1)
+          print("PASS: published slate snapshot has a readable timestamp and active sports")
           PY
 
           echo "coach slate verify: done"

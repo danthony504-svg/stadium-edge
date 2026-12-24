@@ -13,14 +13,15 @@ type CoachStartBucket = {
   utcHour: number;
   signedIn: number;
   guest: number;
-  ledgersReceived: number;
+  ledgersReceived: number | null;
 };
 
 type CoachRequestStarts = {
   signedIn: number;
   guest: number;
   total: number;
-  ledgersReceived: number;
+  ledgersReceived: number | null;
+  ledgerCoverage: "available" | "schema_missing";
   bySportUtcHour: CoachStartBucket[];
 };
 
@@ -52,14 +53,27 @@ export async function recordCoachRequestStart(
 
 export async function saveDailyOddsOperationalSummary(database: Pick<PoolClient, "query">, day: string) {
   const key = `${prefix}${day}:`;
+  // The independent odds counters must remain reportable before the optional
+  // candidate-ledger migration is applied. An absent ledger is unknown, not zero.
+  const schema = await database.query<{ ledger_available: boolean }>(
+    "SELECT to_regclass('public.coach_candidate_requests') IS NOT NULL AS ledger_available",
+  );
+  const ledgerAvailable = schema.rows[0]?.ledger_available;
+  if (typeof ledgerAvailable !== "boolean") throw new Error("ledger_schema_check_failed");
+  const ledgerCount = ledgerAvailable ? 'count(l.request_id)' : 'NULL::bigint';
+  const ledgerJoin = ledgerAvailable
+    ? 'LEFT JOIN public.coach_candidate_requests l ON l.request_id = substr(s.key, length($4) + 1)'
+    : '';
+  const totalLedgers = ledgerAvailable ? 'coalesce(sum("ledgersReceived"), 0)' : 'NULL::bigint';
+  const ledgerCoverage = ledgerAvailable ? 'available' : 'schema_missing';
   const { rows } = await database.query<{ value: Record<Counter, number> & { coachRequestStarts: CoachRequestStarts } }>(
     `WITH coach_buckets AS (
        SELECT s.value->>'sport' AS sport, (s.value->>'utcHour')::int AS "utcHour",
          count(*) FILTER (WHERE (s.value->>'signedIn')::boolean) AS "signedIn",
          count(*) FILTER (WHERE NOT (s.value->>'signedIn')::boolean) AS guest,
-         count(l.request_id) AS "ledgersReceived"
+         ${ledgerCount} AS "ledgersReceived"
        FROM public.app_kv s
-       LEFT JOIN coach_candidate_requests l ON l.request_id = substr(s.key, length($4) + 1)
+       ${ledgerJoin}
        WHERE s.key LIKE $4 || '%'
        GROUP BY 1, 2
      ), coach AS (
@@ -67,7 +81,8 @@ export async function saveDailyOddsOperationalSummary(database: Pick<PoolClient,
          'signedIn', coalesce(sum("signedIn"), 0),
          'guest', coalesce(sum(guest), 0),
          'total', coalesce(sum("signedIn" + guest), 0),
-         'ledgersReceived', coalesce(sum("ledgersReceived"), 0),
+         'ledgersReceived', ${totalLedgers},
+         'ledgerCoverage', '${ledgerCoverage}',
          'bySportUtcHour', coalesce(jsonb_agg(to_jsonb(coach_buckets) ORDER BY "utcHour", sport), '[]'::jsonb)
        ) AS value FROM coach_buckets
      )
@@ -92,7 +107,11 @@ export async function logDailyOddsOperationalSummary(now = new Date()): Promise<
     await pool.query("DELETE FROM public.app_kv WHERE key >= $1 AND key < $2", [
       prefix, `${prefix}${utcDay(new Date(now.getTime() - 30 * dayMs))}`,
     ]);
-  } catch {
-    logger.warn({ utcDay: day }, "odds operational daily summary failed");
+  } catch (error) {
+    // SQLSTATE is useful for diagnosing schema/permission failures without
+    // logging raw SQL, error details, connection strings or credentials.
+    const code = (error as { code?: unknown } | null)?.code;
+    const sqlState = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+    logger.warn({ utcDay: day, sqlState }, "odds operational daily summary failed");
   }
 }

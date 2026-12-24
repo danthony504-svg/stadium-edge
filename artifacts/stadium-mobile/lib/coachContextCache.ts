@@ -131,8 +131,17 @@ export function rememberCoachContextCache(path: string, value: unknown, ttlMs: n
   // Cold collectors may return no exact-market evidence while warming. Keep
   // backpressure for the current wave, but do not pin that absence for an hour.
   if (classifyCoachContextPath(path) === "teamDefense") {
-    const rows = (value as { opponentMarkets?: Array<{ sampleSize?: number }> } | null)?.opponentMarkets;
-    if (!rows?.some(row => Number.isSafeInteger(row.sampleSize) && (row.sampleSize ?? 0) >= 3)) ttlMs = Math.min(ttlMs, 5_000);
+    const pack = value as {
+      opponentMarkets?: Array<{ sampleSize?: number }>;
+      positionAllowanceState?: "settled" | "pending" | "unavailable";
+      opponentMarketState?: "settled" | "pending" | "unavailable";
+    } | null;
+    // Team-wide rows can be ready while the independent position pack warms.
+    // Retry the pending pack on the same short TTL as empty team evidence.
+    if (pack?.positionAllowanceState === "pending" || pack?.opponentMarketState === "pending" ||
+        !pack?.opponentMarkets?.some(row => Number.isSafeInteger(row.sampleSize) && (row.sampleSize ?? 0) >= 3)) {
+      ttlMs = Math.min(ttlMs, 5_000);
+    }
   }
   store.set(coachContextCacheKey(path), {
     value,

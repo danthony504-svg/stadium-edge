@@ -47,7 +47,7 @@ test("daily summary counts unique starts by auth, sport and UTC hour and matches
     assert.deepEqual(await saveDailyOddsOperationalSummary(client, day), {
       cacheLookups: 7, cacheMisses: 0, budgetBlocks: 0, groundingFailures: 0,
       coachRequestStarts: {
-        total: 3, signedIn: 2, guest: 1, ledgersReceived: 1,
+        total: 3, signedIn: 2, guest: 1, ledgersReceived: 1, ledgerCoverage: "available",
         bySportUtcHour: [
           { sport: "ncaab", utcHour: 3, signedIn: 1, guest: 0, ledgersReceived: 0 },
           { sport: "nba", utcHour: 23, signedIn: 1, guest: 1, ledgersReceived: 1 },
