@@ -39,6 +39,15 @@ const PROPS_SPORTS = [...new Set([...Object.keys(MARKETS_BY_SPORT), "tennis"])];
 // warming the front of each slate covers the common case without fanning out a
 // per-event request for every game on the board.
 const PROPS_GAMES_PER_SPORT = 8;
+const propCursor = new Map<string, number>();
+/** Keep earliest half; rotate the other half within the existing eight-event budget. */
+export function rotatingPropGames<T>(sport: string, games: readonly T[]): T[] {
+  if (games.length <= PROPS_GAMES_PER_SPORT) { propCursor.delete(sport); return [...games]; }
+  const front = games.slice(0, 4), rest = games.slice(4);
+  const cursor = (propCursor.get(sport) ?? 0) % rest.length;
+  propCursor.set(sport, (cursor + 4) % rest.length);
+  return [...front, ...Array.from({ length: 4 }, (_, i) => rest[(cursor + i) % rest.length]!)];
+}
 
 // Bounded concurrency: keep upstream pressure low so we never trip the Odds API
 // per-second frequency limit (the props route already retries 429s, but staying
@@ -153,7 +162,7 @@ async function warmSport(
   }
   let propCount = 0;
   const propRefreshCutoff = Date.now() + 6 * 60 * 60_000;
-  await pooled(upcoming.filter(g => Date.parse(g.startsAt) <= propRefreshCutoff), PROPS_CONCURRENCY, async (g) => {
+  await pooled(rotatingPropGames(sport, future.filter(g => Date.parse(g.startsAt) <= propRefreshCutoff)), PROPS_CONCURRENCY, async (g) => {
     if (!MARKETS_BY_SPORT[sport] || !g.homeTeam || !g.awayTeam) return;
     const q = new URLSearchParams({ sport, eventId: g.id });
     q.set("home", g.homeTeam);

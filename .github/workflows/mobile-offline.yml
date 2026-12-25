@@ -56,10 +56,15 @@ jobs:
           mapfile -t tests < <(git ls-files -- lib test scripts | awk '
             /\.test\.(ts|mjs)$/ &&
             $0 != "test/pr238PipelineProof.test.ts" &&
-            $0 != "lib/singleEventSeating.finalVerify.test.ts" {print}
+            $0 != "lib/singleEventSeating.finalVerify.test.ts" &&
+            $0 != "lib/coachQa/coachQa.harness.test.ts" &&
+            $0 != "lib/singleEventSeating.perf.test.ts" {print}
           ')
           test "${#tests[@]}" -gt 0
           node --import ./test/register-hooks.mjs --test --test-concurrency=4 "${tests[@]}"
+      - name: Run timing-sensitive Coach tests in isolation
+        working-directory: artifacts/stadium-mobile
+        run: node --import ./test/register-hooks.mjs --test --test-concurrency=1 lib/coachQa/coachQa.harness.test.ts lib/singleEventSeating.perf.test.ts
 
   seating-benchmark:
     name: Seating benchmark (${{ matrix.revision }})

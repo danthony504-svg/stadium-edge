@@ -2,7 +2,7 @@ import { describeShortfall, type ShortfallInput } from "../coachShortfallReason.
 import type { ParsedPick } from "../../components/PickCard.tsx";
 import type { EspnGame, InjuryTeam, MatchupHistoryEntry, OddsGame, PropPoolEntry } from "../api.ts";
 import { applyDeliveryGroundingGate } from "../coachDeliveryGrounding.ts";
-import { allowanceRowsForAudit, opponentPackPending, oppDefensePackForOpponent, type FootballOppDefenseMap } from "../footballOppDefenseContext.ts";
+import { allowanceRowsForAudit, opponentPackNotChecked, opponentPackPending, oppDefensePackForOpponent, type FootballOppDefenseMap } from "../footballOppDefenseContext.ts";
 import type { CoachPropAudit, PropAuditDetail } from "../coachPropAudit.ts";
 import type { CoachOpponentEvidenceDiagnostic } from "../coachOpponentEvidenceDiagnostic.ts";
 import { findPlayerInjury, injuryTone, injuriesForMatchup, teamNameMatches } from "../injuries.ts";
@@ -140,7 +140,7 @@ export function selectResearchTicket(opts: {
       hasOpponentMarketEvidence(sport, market, [item], now));
     const samples = rows.map(item => item.sampleSize).filter(Number.isSafeInteger);
     const sampleCount = allowance?.sampleSize ?? (samples.length ? Math.max(...samples) : null);
-    const packState = !rows.length && opponentPackPending(opts.defense, sport, opponent)
+    const packState = !pack?.opponentMarkets?.length && opponentPackPending(opts.defense, sport, opponent)
       ? "pending" : pack ? "loaded" : "missing";
     const reason = packState === "pending" ? "pack_pending" : packState === "missing" ? "pack_missing"
       : sampleCount !== null && sampleCount < MIN_RESEARCH_GAMES ? "row_thin" : "row_missing";
@@ -150,15 +150,19 @@ export function selectResearchTicket(opts: {
       sampleCount, requiredMinimum: MIN_RESEARCH_GAMES, reason: allowance ? "usable" : reason,
     };
     if (!allowance) {
-      rejected(pick, reason === "row_thin" ? "opponent matchup sample under 5 games"
-        : reason === "pack_pending" ? "opponent data still loading" : "missing exact-market matchup evidence",
-        "opponent_evidence", reason, { opponentEvidence: evidence });
+      const unchecked = opponentPackNotChecked(opts.defense, sport, opponent);
+      rejected(pick, unchecked ? "opponent data not checked within request budget"
+        : reason === "row_thin" ? "opponent matchup sample under 5 games"
+        : reason === "pack_pending" ? "opponent data still loading"
+        : reason === "pack_missing" ? "opponent data unavailable" : "missing exact-market matchup evidence",
+        "opponent_evidence", unchecked ? "pack_not_checked" : reason, { opponentEvidence: evidence });
       continue;
     }
     opts.audit?.recordOpponentEvidence?.(pick, evidence);
 
     const history = opts.history[`${row.player}#${row.athleteId}`];
-    const ambiguous = computeAmbiguous(history?.labels);
+    if (!history) { rejected(pick, "recent history not available to evaluation", "recent_form", "history_unavailable"); continue; }
+    const ambiguous = computeAmbiguous(history.labels);
     // Repeated feed rows do not count as independent games. Without an event
     // identity in this slice, conservatively count at most one row per UTC day.
     const distinct = new Set<string>();

@@ -18,8 +18,8 @@
  */
 
 import { opportunityMarketFamily, isFamilyShiftAllowed } from "../opportunityShift/marketFamily.js";
-import { filterSeriesForMarket } from "./periodGuard.js";
-import { cappedRatio, meanFinite, safeRatio, shrinkRatioToOne } from "./shrink.js";
+import { summarizeSeriesForMarket } from "./periodGuard.js";
+import { cappedRatio, safeRatio, shrinkRatioToOne } from "./shrink.js";
 import { PRE_SIM_SHIFT_CAPS, type OpponentMatchupInput } from "./types.js";
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -49,22 +49,22 @@ export function computeOpponentMatchupShift(
     };
   }
 
-  const season = filterSeriesForMarket(
+  const season = summarizeSeriesForMarket(
     input.market,
     input.seasonValues,
     input.seasonTags,
   );
-  const vs = filterSeriesForMarket(
+  const vs = summarizeSeriesForMarket(
     input.market,
     input.vsOpponentValues,
     input.vsOpponentTags,
   );
-  const seasonMean = meanFinite(season);
-  const vsMean = meanFinite(vs);
+  const seasonMean = season.mean;
+  const vsMean = vs.mean;
   const rawPlayer = safeRatio(vsMean, seasonMean);
 
   let playerFactor = 1;
-  let playerSample = vs.length;
+  let playerSample = vs.count;
   let usedVsOpponent = false;
   // Hierarchy step 1: only trust player-vs-opp at n ≥ minSample.
   if (rawPlayer != null && playerSample >= PRE_SIM_SHIFT_CAPS.minSample) {

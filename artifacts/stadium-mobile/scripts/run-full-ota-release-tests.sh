@@ -19,10 +19,14 @@ pnpm --filter @workspace/stadium-mobile run typecheck
   mapfile -t tests < <(git ls-files -- lib test scripts | awk '
     /\.test\.(ts|mjs)$/ &&
     $0 != "test/pr238PipelineProof.test.ts" &&
-    $0 != "lib/singleEventSeating.finalVerify.test.ts" {print}
+    $0 != "lib/singleEventSeating.finalVerify.test.ts" &&
+    $0 != "lib/coachQa/coachQa.harness.test.ts" &&
+    $0 != "lib/singleEventSeating.perf.test.ts" {print}
   ')
   test "${#tests[@]}" -gt 0
   node --import ./test/register-hooks.mjs --test --test-concurrency=4 "${tests[@]}"
+  # CPU contention can invalidate wall-clock assertions; preserve all tests and thresholds.
+  node --import ./test/register-hooks.mjs --test --test-concurrency=1 lib/coachQa/coachQa.harness.test.ts lib/singleEventSeating.perf.test.ts
   failed=0
   for run in {1..10}; do
     echo "Seating run $run of 10"

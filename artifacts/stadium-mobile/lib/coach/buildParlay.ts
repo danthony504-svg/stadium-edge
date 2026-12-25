@@ -15,7 +15,7 @@ import { confirmedSingleGameAsk } from "../coachConfirmedSingleGame.ts";
 import { createCandidateTracking, trackCandidateAudit } from "../coachCandidateTracking.ts";
 import { beginCoachCandidateUpload, reportCoachCandidates } from "../coachCandidateReporter.ts";
 import { pendingPropPreview } from "../coachPendingPropPreview.ts";
-import { CoachWorkTimeout, runCoachBounded } from "../coachAbortable.ts";
+import { CoachWorkTimeout, isCoachDeadlineAbort, runCoachBounded } from "../coachAbortable.ts";
 import { satisfiesExplicitGamePropMix } from "../slate.ts";
 import {resolveCoachFollowupAsk} from "../coachFollowupScope.ts";
 import { collectCoachContext, coachContextBudgetMs } from "../coachContextBudget.ts";
@@ -582,6 +582,13 @@ async function buildCoachParlayImpl(opts: {
       opts.reliabilityRequestId,
     );
     opts.onBoardSnapshot?.(inputs, !loadArm.signal.aborted);
+  } catch (error) {
+    if (isCoachDeadlineAbort(error, loadArm.signal, opts.signal)) {
+      timing.timedOut = true;
+      timing.timeoutReason = "load_deadline";
+      throw new CoachWorkTimeout();
+    }
+    throw error;
   } finally {
     loadArm.dispose();
   }
@@ -777,6 +784,7 @@ async function buildCoachParlayImpl(opts: {
   });
   const contextSignal = contextArm.signal;
   const defenseDeadlineFallback = {};
+  const historyDeadlineFallback: Record<string, import("@/lib/pickScoreContext").PlayerHistorySlice> = {};
   const context = await collectCoachContext(
     [
       {
@@ -818,17 +826,16 @@ async function buildCoachParlayImpl(opts: {
             : Promise.resolve({ mlbPlatoon: {}, mlbGameEnv: {} }),
       },
       {
-        fallback: {} as Record<
-          string,
-          import("@/lib/pickScoreContext").PlayerHistorySlice
-        >,
+        fallback: historyDeadlineFallback,
         run: async (signal) =>
           (researchMode || hrBoardAsk || hasMlbProps) && activePropPool.length > 0
             ? prefetchPropPlayerHistory(activePropPool, {
                 signal: signal,
-                maxPlayers: researchMode ? 48 : hrBoardAsk ? 24 : 16,
+                maxPlayers: researchMode ? 96 : hrBoardAsk ? 24 : 16,
+                deadlineFallback: historyDeadlineFallback,
+                fairByGame: researchMode,
                 concurrency: 6,
-              }).catch(() => ({}))
+              }).catch(() => historyDeadlineFallback)
             : Promise.resolve(
                 {} as Record<
                   string,
@@ -852,11 +859,12 @@ async function buildCoachParlayImpl(opts: {
             ].includes(s),
           )
             ? loadFootballOppRushDefense({
-                priorityGames: inputs.propPool,
+                priorityGames: researchMode ? activePropPool : inputs.propPool,
+                researchOnly: researchMode,
                 deadlineFallback: defenseDeadlineFallback,
                 espnGames: inputs.espnGames,
                 signal: signal,
-              }).catch(() => ({}))
+              }).catch(() => defenseDeadlineFallback)
             : Promise.resolve(
                 {} as import("@/lib/footballOppDefenseContext").FootballOppDefenseMap,
               ),

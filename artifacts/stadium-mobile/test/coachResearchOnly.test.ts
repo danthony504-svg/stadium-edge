@@ -77,7 +77,7 @@ test("research rejects stale or unbound quotes and absent exact-market evidence"
   assert.equal(result.picks.length, 0);
   assert.match(result.note, /stale quote \(1\)/);
   assert.match(result.note, /unverified prop or event binding \(1\)/);
-  assert.match(result.note, /missing exact-market matchup evidence \(1\)/);
+  assert.match(result.note, /opponent data unavailable \(1\)/);
 });
 
 test("alternate rungs must be fresh and cannot duplicate a player's seat", () => {

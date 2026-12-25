@@ -58,7 +58,7 @@ import {
   type CoachRequestStyle,
 } from "./coach/qualifyCoachCandidate.ts";
 import { resolvePropProbabilityProvenance } from "./coachPropProbabilityProvenance.ts";
-import { rareMultiCountNormalSeatAllowed } from "./rareMultiCountCoachGate.ts";
+import { askAllowsRareMultiCountProps, rareMultiCountNormalSeatAllowed } from "./rareMultiCountCoachGate.ts";
 import { anytimeTdNormalSeatAllowed } from "./anytimeTdPropModel.ts";
 import { propQualifiesForTicketFill } from "./propHolisticRecommendation.ts";
 import { isHrOnlyScoredPool, selectTopHrQualifiedLegs } from "./coachHrRank.ts";
@@ -170,7 +170,7 @@ export function boardLegPoolRole(
   // Positive EV alone never seats a longshot TD.
   if (
     !anytimeTdNormalSeatAllowed(
-      { ...pick, isProp: !!pick.isProp },
+      pick,
       {
         hitReliability:
           opts?.hitReliability ??
@@ -578,6 +578,7 @@ function qualifyingScoredLegs(
     askText?: string | null;
     allowRareMultiCount?: boolean;
   },
+  onQualified?: (pick: ParsedPick, role: "main" | "alt") => void,
 ): BoardScoredLeg[] {
   const out: BoardScoredLeg[] = [];
   for (const leg of scored) {
@@ -589,33 +590,29 @@ function qualifyingScoredLegs(
         opts?.requestStyle ??
         (leg.pick as { coachRequestStyle?: CoachRequestStyle }).coachRequestStyle,
     });
+    // Qualification ignores reliability metadata; stamp once and attach the
+    // request-local role inputs to the fresh copy (never mutate the source).
     const tagged = withCoachQualification(
-      {
-        ...leg.pick,
-        coachRequestStyle: requestStyle,
-        hitReliability: leg.hitReliability,
-        ...(opts?.allowRareMultiCount ? { allowRareMultiCount: true as const } : {}),
-      } as typeof leg.pick & {
-        coachRequestStyle: CoachRequestStyle;
-        hitReliability?: number | null;
-        allowRareMultiCount?: boolean;
-      },
+      leg.pick,
       { requestStyle, isProp: !!leg.pick.isProp },
-    );
-    const next = { ...leg, pick: tagged };
+    ) as typeof leg.pick & {
+      coachRequestStyle: CoachRequestStyle;
+      hitReliability?: number | null;
+      allowRareMultiCount?: boolean;
+    };
+    tagged.hitReliability = leg.hitReliability;
+    if (opts?.allowRareMultiCount) tagged.allowRareMultiCount = true;
     if (tagged.qualificationStatus !== "qualified") continue;
-    if (
-      boardLegPoolRole(tagged, tagged.finalAiScore, {
-        requestStyle,
-        ticketStyle: opts?.ticketStyle,
-        askText: opts?.askText,
-        hitReliability: leg.hitReliability,
-        allowRareMultiCount: opts?.allowRareMultiCount,
-      }) == null
-    ) {
-      continue;
-    }
-    out.push(next);
+    const role = boardLegPoolRole(tagged, tagged.finalAiScore, {
+      requestStyle,
+      ticketStyle: opts?.ticketStyle,
+      askText: opts?.askText,
+      hitReliability: leg.hitReliability,
+      allowRareMultiCount: opts?.allowRareMultiCount,
+    });
+    if (role == null) continue;
+    onQualified?.(tagged, role);
+    out.push({ ...leg, pick: tagged });
   }
   return out;
 }
@@ -865,26 +862,37 @@ function tryBuildSingleEventStagedTicket(
   });
   if (!ctx.active) return null;
 
+  // The scoped role is also the legacy role when the ask doesn't open a
+  // rare-count lottery path. Explicit lottery/longshot asks retain the
+  // previous separate unscoped role calculation.
+  const roles = new Map<ParsedPick, "main" | "alt" | null>();
+  const reuseScopedRole = varietyContext?.ticketStyle !== "longshot" &&
+    !askAllowsRareMultiCountProps(varietyContext?.askText);
   const qualifying = qualifyingScoredLegs(scored, {
     ticketStyle: varietyContext?.ticketStyle,
     askText: varietyContext?.askText,
     allowRareMultiCount: varietyContext?.allowRareMultiCount,
-  });
+  }, reuseScopedRole ? (pick, role) => roles.set(pick, role) : undefined);
   const games = [...new Set(qualifying.map((l) => l.pick.game).filter(Boolean))];
   const eventKey =
     ctx.eventKey ?? inferSingleEventKeyFromPool(varietyContext?.askText, games);
+  // The same legacy role is used for pool statistics and seated labels.
+  // Compute it once per qualified pick rather than re-running the gate for
+  // each count and again for each seat. Scope the cache to this ticket.
+  let mainQualified = 0;
+  let altQualified = 0;
+  for (const { pick } of qualifying) {
+    const role = reuseScopedRole ? roles.get(pick)! : boardLegPoolRole(pick, pick.finalAiScore);
+    if (!reuseScopedRole) roles.set(pick, role);
+    if (role === "main") mainQualified++;
+    else if (role === "alt") altQualified++;
+  }
   if (!eventKey) {
-    const mains = qualifying.filter(
-      (leg) => boardLegPoolRole(leg.pick, leg.pick.finalAiScore) === "main",
-    );
-    const alts = qualifying.filter(
-      (leg) => boardLegPoolRole(leg.pick, leg.pick.finalAiScore) === "alt",
-    );
     return {
       picks: [],
       breakdown: {
-        mainQualified: mains.length,
-        altQualified: alts.length,
+        mainQualified,
+        altQualified,
         mainOnTicket: 0,
         altOnTicket: 0,
         limitingRule: "single_event_quality_pool_short",
@@ -893,15 +901,25 @@ function tryBuildSingleEventStagedTicket(
   }
 
   const eventCanon = canonicalGameKey(eventKey);
+  const canonicalGames = new Map<string, string>();
+  const matchesEvent = (l: BoardScoredLeg): boolean => {
+    const game = l.pick.game;
+    let key = canonicalGames.get(game);
+    if (key === undefined) {
+      key = canonicalGameKey(game);
+      canonicalGames.set(game, key);
+    }
+    return key === eventCanon;
+  };
   const sport =
     ctx.sport ??
     varietyContext?.singleEventSport ??
     coachAskTeamScope(varietyContext?.askText)?.sport ??
-    qualifying.find((l) => canonicalGameKey(l.pick.game) === eventCanon)?.pick.sport ??
+    qualifying.find(matchesEvent)?.pick.sport ??
     "nfl";
 
   const ranked = qualifying
-    .filter((l) => canonicalGameKey(l.pick.game) === eventCanon)
+    .filter(matchesEvent)
     .map((l) => ({ pick: l.pick, rankScore: l.rankScore }));
 
   const seated = seatSingleEventTicket(ranked, {
@@ -911,21 +929,15 @@ function tryBuildSingleEventStagedTicket(
   });
 
   const picks = seated.picks.map((p) => {
-    const role = boardLegPoolRole(p, p.finalAiScore) ?? "main";
+    const role = roles.get(p) ?? "main";
     return { ...p, ticketRole: role as "main" | "alt", highRiskValuePlay: false };
   });
 
-  const mains = qualifying.filter(
-    (leg) => boardLegPoolRole(leg.pick, leg.pick.finalAiScore) === "main",
-  );
-  const alts = qualifying.filter(
-    (leg) => boardLegPoolRole(leg.pick, leg.pick.finalAiScore) === "alt",
-  );
   return {
     picks,
     breakdown: {
-      mainQualified: mains.length,
-      altQualified: alts.length,
+      mainQualified,
+      altQualified,
       mainOnTicket: picks.filter((p) => p.ticketRole === "main").length,
       altOnTicket: picks.filter((p) => p.ticketRole === "alt").length,
       limitingRule: seated.limitingRule,

@@ -9,6 +9,22 @@ type State = "settled" | "pending" | "unavailable";
 type PackResult = Pack & { state: State; positionState: State };
 const ready = new Map<string, { expires: number; pack: Pack }>();
 const pending = new Map<string, Promise<Pack>>();
+const MAX_ACTIVE = 8;
+const MAX_PENDING = 256;
+let active = 0;
+const queued: Array<() => void> = [];
+function bounded<T>(run: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      active++;
+      Promise.resolve().then(run).then(resolve, reject).finally(() => {
+        active--;
+        queued.shift()?.();
+      });
+    };
+    if (active < MAX_ACTIVE) start(); else queued.push(start);
+  });
+}
 const empty: Pack = { rows: [], positionAllowances: null };
 
 /** Coach gets cached evidence immediately; cold work prewarms in background, not on ticket's critical path. */
@@ -21,25 +37,28 @@ export async function opponentMarketAllowanceWithState(
 ): Promise<PackResult> {
   const withPositions = !ownProduction && supportsCoachPositionEvidence(sport);
   const result = (pack: Pack, state: State, positionState: State = state): PackResult =>
-    ({ ...pack, state, positionState: withPositions ? positionState : "unavailable" });
+    ({ ...pack, state, positionState: withPositions && (positionState !== "settled" ||
+      Boolean(pack.positionAllowances?.thresholds?.length || pack.positionAllowances?.rows.length))
+      ? positionState : "unavailable" });
   if (!opponentMarketRules(sport).length) return result(empty, "unavailable");
   const key = sport + ":" + teamId + (ownProduction ? ":production" : "");
   const old = ready.get(key);
   if (old && old.expires > Date.now() && old.pack.rows.length) return result(old.pack, "settled");
   const legacyKey = `opponent-markets:${key}:v5`;
-  const cacheKey = `opponent-markets:${key}:v6`;
+  const cacheKey = `opponent-markets:${key}:v7`;
   const shared = await cacheGet<Pack>(cacheKey).catch(() => undefined);
   if (shared?.rows.length) return result(shared, "settled");
   // The old team cache remains usable during rollout; do not expose an empty
   // board solely because a new positional pack has not been populated yet.
-  const legacy = await cacheGet<MarketAllowanceRow[]>(legacyKey).catch(() => undefined);
+  const prior = await cacheGet<Pack>(`opponent-markets:${key}:v6`).catch(() => undefined);
+  const legacy = prior?.rows?.length ? prior.rows : await cacheGet<MarketAllowanceRow[]>(legacyKey).catch(() => undefined);
   if (!withPositions && legacy?.length) return result({ rows: legacy, positionAllowances: null }, "settled");
   const fallback = { rows: legacy ?? [], positionAllowances: null };
-  if (old && old.expires > Date.now()) return result(fallback, "settled");
+  if (old && old.expires > Date.now()) return result(fallback, legacy?.length ? "settled" : "unavailable", "unavailable");
   let work = pending.get(key);
-  if (!work && pending.size >= 8) return result(fallback, legacy?.length ? "settled" : "unavailable", "unavailable");
+  if (!work && pending.size >= MAX_PENDING) return result(fallback, legacy?.length ? "settled" : "unavailable", "unavailable");
   if (!work) {
-    work = cachedJson(cacheKey, 60 * 60 * 1000, async (): Promise<Pack> => {
+    work = bounded(() => cachedJson(cacheKey, 60 * 60 * 1000, async (): Promise<Pack> => {
       const path = ESPN_SPORT_PATHS[sport];
       const read = async (url: string) => {
         const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
@@ -74,7 +93,7 @@ export async function opponentMarketAllowanceWithState(
         catch { /* optional evidence cannot discard valid team rows */ }
       }
       return { rows, positionAllowances };
-    }).catch(() => empty).then(pack => {
+    })).catch(() => empty).then(pack => {
       if (ready.size >= 256) ready.delete(ready.keys().next().value!);
       ready.set(key, { expires: Date.now() + (pack.rows.length ? 60*60*1000 : 60*1000), pack });
       return pack;
@@ -83,7 +102,7 @@ export async function opponentMarketAllowanceWithState(
   }
   if (wait) {
     const pack = await work;
-    return result(pack.rows.length ? pack : fallback, "settled");
+    return result(pack.rows.length ? pack : fallback, pack.rows.length || legacy?.length ? "settled" : "unavailable", pack.rows.length ? "settled" : "unavailable");
   }
   return result(fallback, legacy?.length ? "settled" : "pending", "pending");
 }

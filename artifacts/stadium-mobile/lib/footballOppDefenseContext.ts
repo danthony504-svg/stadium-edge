@@ -36,6 +36,10 @@ const thinPacks = new WeakMap<FootballOppDefenseMap, Map<string, FootballOppDefe
 const serverPending = new WeakMap<FootballOppDefenseMap, Set<string>>();
 const pendingLookups = new WeakMap<FootballOppDefenseMap, Set<string>>();
 
+const notChecked = new WeakMap<FootballOppDefenseMap, Set<string>>();
+export function opponentPackNotChecked(map: FootballOppDefenseMap, sport: string, id: string) {
+  return notChecked.get(map)?.has(teamKey(sport, id)) === true;
+}
 const MAX_TEAMS = 24;
 const CONCURRENCY = 4;
 
@@ -72,9 +76,10 @@ export async function loadFootballOppRushDefense(opts: {
   espnGames: EspnGame[];
   signal?: AbortSignal;
   deadlineFallback?: FootballOppDefenseMap;
+  researchOnly?: boolean;
   priorityGames?: readonly { sport?: string | null; game: string }[];
 }): Promise<FootballOppDefenseMap> {
-  const out: FootballOppDefenseMap = {};
+  const out: FootballOppDefenseMap = opts.deadlineFallback ?? {};
   const wanted: Array<{ sport: string; teamId: string; teamName: string | null; pri: number }> =
     [];
   const seen = new Set<string>();
@@ -129,9 +134,11 @@ export async function loadFootballOppRushDefense(opts: {
   }
   for (const c of ordered) {
     wanted.push(c);
-    if (wanted.length >= MAX_TEAMS) break;
+    if (wanted.length >= (opts.researchOnly ? 96 : MAX_TEAMS)) break;
   }
 
+  const unchecked = new Set(ordered.map(w => teamKey(w.sport, w.teamId)));
+  notChecked.set(out, unchecked);
   const pending = new Set<string>();
   const thin = new Map<string, FootballOppDefenseSlice>();
   thinPacks.set(out, thin);
@@ -142,16 +149,22 @@ export async function loadFootballOppRushDefense(opts: {
   for (let i = 0; i < wanted.length; i += CONCURRENCY) {
     if (opts.signal?.aborted) break;
     const batch = wanted.slice(i, i + CONCURRENCY);
-    const rows = await Promise.all(
+    await Promise.all(
       batch.map(async (w) => {
         const key = teamKey(w.sport, w.teamId);
+        unchecked.delete(key);
         pending.add(key);
         try {
-          const def: TeamDefense = await getTeamDefense(w.sport, w.teamId, opts.signal);
+          const def: TeamDefense = opts.researchOnly
+            ? await getTeamDefense(w.sport, w.teamId, opts.signal, false, true)
+            : await getTeamDefense(w.sport, w.teamId, opts.signal);
           // Do not trust a provider response bound to a different team or sport.
           if (def.sport !== w.sport || def.teamId !== w.teamId) return null;
           const slice = teamDefensePack(def, w.teamName);
-          return { key, slice, rows: def.opponentMarkets, allowancePending: def.opponentMarketState === "pending" };
+          if (opts.signal?.aborted) return;
+          if (def.opponentMarketState === "pending") pendingAllowance.add(key);
+          if (slice) out[key] = slice;
+          else if (def.opponentMarkets?.length) thin.set(key, { opponentMarkets: def.opponentMarkets });
         } catch {
           return null;
         } finally {
@@ -160,11 +173,7 @@ export async function loadFootballOppRushDefense(opts: {
         }
       }),
     );
-    for (const row of rows) {
-      if (row?.allowancePending) pendingAllowance.add(row.key);
-      if (row?.slice) out[row.key] = row.slice;
-      else if (row?.rows?.length) thin.set(row.key, { opponentMarkets: row.rows });
-    }
+
   }
   return out;
 }

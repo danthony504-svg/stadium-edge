@@ -94,7 +94,7 @@ export function attachMatchupInjuries(
  */
 export async function prefetchPropPlayerHistory(
   entries: PropPoolEntry[],
-  opts?: { signal?: AbortSignal; maxPlayers?: number; concurrency?: number },
+  opts?: { signal?: AbortSignal; maxPlayers?: number; concurrency?: number; deadlineFallback?: Record<string, PlayerHistorySlice>; fairByGame?: boolean },
 ): Promise<Record<string, PlayerHistorySlice>> {
   const maxPlayers = opts?.maxPlayers ?? 24;
   const concurrency = opts?.concurrency ?? 6;
@@ -108,6 +108,23 @@ export async function prefetchPropPlayerHistory(
     return 3;
   };
   const sorted = [...entries].sort((a, b) => formPriority(a) - formPriority(b));
+  if (opts?.fairByGame) {
+    const byGame = new Map<string, PropPoolEntry[]>();
+    const seen = new Set<string>();
+    for (const row of sorted) {
+      if (!row.athleteId || !row.player) continue;
+      const key = row.sport + "#" + row.athleteId;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const game = row.sport + "#" + row.game;
+      const list = byGame.get(game) ?? [];
+      list.push(row); byGame.set(game, list);
+    }
+    sorted.length = 0;
+    while ([...byGame.values()].some(rows => rows.length)) {
+      for (const rows of byGame.values()) { const row = rows.shift(); if (row) sorted.push(row); }
+    }
+  }
   const unique = new Map<string, PropPoolEntry>();
   for (const e of sorted) {
     const id = e.athleteId ? String(e.athleteId) : "";
@@ -117,7 +134,7 @@ export async function prefetchPropPlayerHistory(
     if (unique.size >= maxPlayers) break;
   }
   const rows = [...unique.values()];
-  const out: Record<string, PlayerHistorySlice> = {};
+  const out: Record<string, PlayerHistorySlice> = opts?.deadlineFallback ?? {};
   for (let i = 0; i < rows.length; i += concurrency) {
     if (signal?.aborted) break;
     const batch = rows.slice(i, i + concurrency);
@@ -131,9 +148,11 @@ export async function prefetchPropPlayerHistory(
             { sport, athleteId, name: e.player },
             signal,
           );
-          if (!h?.recent?.length) return;
+          if (signal?.aborted || !h || !Array.isArray(h.recent)) return;
+          if (opts?.fairByGame && (h.sport !== sport || (sport !== "soccer" && h.athleteId !== athleteId))) return;
           out[`${e.player}#${athleteId}`] = {
             player: e.player,
+            labels: h.labels,
             recent: h.recent.slice(0, 10).map((g) => ({
               date: g.date,
               opp: g.opponentName,

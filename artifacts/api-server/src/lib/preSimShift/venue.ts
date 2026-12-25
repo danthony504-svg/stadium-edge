@@ -16,8 +16,8 @@
  */
 
 import { opportunityMarketFamily, isFamilyShiftAllowed } from "../opportunityShift/marketFamily.js";
-import { filterSeriesForMarket } from "./periodGuard.js";
-import { cappedRatio, meanFinite, safeRatio } from "./shrink.js";
+import { summarizeSeriesForMarket } from "./periodGuard.js";
+import { cappedRatio, safeRatio } from "./shrink.js";
 import { PRE_SIM_SHIFT_CAPS, type VenueShiftInput } from "./types.js";
 
 export type VenueShiftResult = {
@@ -33,31 +33,31 @@ export function computeVenueShift(input: VenueShiftInput): VenueShiftResult {
     return { factor: 1, sample: 0, explain: null, family };
   }
 
-  const season = filterSeriesForMarket(
+  const season = summarizeSeriesForMarket(
     input.market,
     input.seasonValues,
     input.seasonTags,
   );
-  const venueVals = filterSeriesForMarket(
+  const venueVals = summarizeSeriesForMarket(
     input.market,
     input.isHome ? input.homeValues : input.awayValues,
     input.isHome ? input.homeTags : input.awayTags,
   );
-  const recentVenue = filterSeriesForMarket(
+  const recentVenue = summarizeSeriesForMarket(
     input.market,
     input.recentVenueValues ?? [],
     input.recentVenueTags,
   );
 
-  const seasonMean = meanFinite(season);
-  const venueSeasonMean = meanFinite(venueVals);
+  const seasonMean = season.mean;
+  const venueSeasonMean = venueVals.mean;
   if (seasonMean == null || venueSeasonMean == null) {
-    return { factor: 1, sample: venueVals.length, explain: null, family };
+    return { factor: 1, sample: venueVals.count, explain: null, family };
   }
 
   let venueRate = venueSeasonMean;
-  if (recentVenue.length >= 3) {
-    const recentMean = meanFinite(recentVenue);
+  if (recentVenue.count >= 3) {
+    const recentMean = recentVenue.mean;
     if (recentMean != null) {
       venueRate =
         PRE_SIM_SHIFT_CAPS.venueSeasonWeight * venueSeasonMean +
@@ -67,12 +67,12 @@ export function computeVenueShift(input: VenueShiftInput): VenueShiftResult {
 
   const raw = safeRatio(venueRate, seasonMean);
   if (raw == null) {
-    return { factor: 1, sample: venueVals.length, explain: null, family };
+    return { factor: 1, sample: venueVals.count, explain: null, family };
   }
 
   const { factor, sample } = cappedRatio(
     raw,
-    venueVals.length,
+    venueVals.count,
     PRE_SIM_SHIFT_CAPS.venueMin,
     PRE_SIM_SHIFT_CAPS.venueMax,
   );

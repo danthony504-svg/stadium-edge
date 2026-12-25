@@ -142,15 +142,25 @@ export function isGameTotalMarket(
  * Market / Odds API key identity only — isProp must NOT clear this.
  * Includes period-suffixed and underscore keys (spreads_q2, h2h_h1).
  */
+const gameLineSideCache = new Map<string, boolean>();
+const playerPropIdentityCache = new Map<string, boolean>();
+
 export function isGameLineSideMarket(
   market: string | null | undefined,
   _isProp?: boolean,
 ): boolean {
-  const m = String(market ?? "")
-    .toLowerCase()
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const raw = String(market ?? "");
+  const cached = gameLineSideCache.get(raw);
+  if (cached !== undefined) return cached;
+  const result = classifyGameLineSide(raw);
+  // Only static label classification: never cache sport, evidence or a gate decision.
+  if (gameLineSideCache.size >= 256) gameLineSideCache.clear();
+  gameLineSideCache.set(raw, result);
+  return result;
+}
+
+function classifyGameLineSide(raw: string): boolean {
+  const m = raw.toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ").trim();
   if (!m || isTeamTotalMarket(m) || isGameTotalMarket(m)) return false;
   // Avoid matching prop labels that merely contain "ml" as a substring of a word.
   if (/moneyline|\bh2h\b|(?:^|[\s/])ml(?:$|[\s/])/.test(m)) return true;
@@ -167,10 +177,17 @@ export function isPlayerPropMarketIdentity(
   if (key.startsWith("player_") || key.startsWith("batter_") || key.startsWith("pitcher_")) {
     return true;
   }
-  const m = String(market ?? "")
-    .toLowerCase()
-    .replace(/_/g, " ")
-    .trim();
+  const raw = String(market ?? "");
+  const cached = playerPropIdentityCache.get(raw);
+  if (cached !== undefined) return cached;
+  const result = classifyPlayerPropIdentity(raw);
+  if (playerPropIdentityCache.size >= 256) playerPropIdentityCache.clear();
+  playerPropIdentityCache.set(raw, result);
+  return result;
+}
+
+function classifyPlayerPropIdentity(raw: string): boolean {
+  const m = raw.toLowerCase().replace(/_/g, " ").trim();
   if (!m) return false;
   if (isGameLineSideMarket(m) || isTeamTotalMarket(m) || isGameTotalMarket(m)) return false;
   if (/^player[\s_]|yards|receptions|rushing|passing|receiving|strikeouts|points\+|\btd\b|touchdown|assists|rebounds|goals|saves|shots/.test(m)) {

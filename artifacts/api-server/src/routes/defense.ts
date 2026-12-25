@@ -149,6 +149,15 @@ router.get("/sports/team-defense", async (req, res): Promise<void> => {
     res.status(400).json({ error: `Unsupported sport: ${sportId}` });
     return;
   }
+  if (req.query.coachEvidence === "1") {
+    if (!/^\d{1,20}$/.test(teamId)) { res.status(400).json({ error: "invalid team ID" }); return; }
+    const pack = await opponentMarketAllowanceWithState(sportId, teamId);
+    res.json({ sport: sportId, teamId, teamName: null, avgPointsAgainst: null, avgPointsFor: null,
+      pointDifferential: null, defensive: {}, offensive: {}, opponentMarkets: pack.rows,
+      opponentMarketState: pack.state, positionAllowances: pack.positionAllowances,
+      positionAllowanceState: pack.positionState });
+    return;
+  }
   if (req.query.simulatorMatchup === "1") {
     const [allowed, production] = await Promise.all([
       opponentMarketAllowance(sportId, teamId, true),

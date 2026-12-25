@@ -2,6 +2,10 @@
 export class CoachWorkTimeout extends Error {
   constructor() { super('Coach work deadline reached'); this.name = 'CoachWorkTimeout'; }
 }
+/** An inner deadline can cancel a dependency just before the outer timer settles. */
+export function isCoachDeadlineAbort(error: unknown, child: AbortSignal, parent: AbortSignal): boolean {
+  return error instanceof Error && error.name === 'AbortError' && child.aborted && !parent.aborted;
+}
 export async function runCoachBounded<T>(work: (signal: AbortSignal) => Promise<T>, budgetMs: number, parent?: AbortSignal): Promise<T> {
   const controller = new AbortController();
   let rejectStop!: (reason: Error) => void;

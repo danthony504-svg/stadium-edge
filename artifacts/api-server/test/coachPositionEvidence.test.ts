@@ -62,3 +62,15 @@ test("missing, duplicated and wrong-team rows do not become valid position sampl
   assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",[good[0]!,good[0]!,good[1]!],cutoff)?.thresholds,[]);
   assert.equal(buildCoachPositionEvidence("mlb","DEF",good,cutoff),null);
 });
+
+test("verified same-event roster repairs missing roles but contradictory or foreign roster cannot", () => {
+  const boxes = five([{name:"receiving",labels:["REC","YDS"],athletes:[{athlete:{id:"w"},stats:["4","45"]}]}]);
+  for (const b of boxes) b.rosters = [{team:{id:"OPP"},roster:[{athlete:{id:"w",position:{abbreviation:"WR"}}}]}];
+  const rows = buildCoachPositionEvidence("nfl","DEF",boxes,cutoff)!.thresholds!;
+  assert.equal(rows.find(r => r.position === "WR" && r.market === "player_receptions")?.games.length,5);
+  const foreign = boxes.map(b => ({...b, rosters:[{...b.rosters![0]!,team:{id:"DEF"}}]}));
+  assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",foreign,cutoff)?.thresholds,[]);
+  const conflict = five([{name:"receiving",labels:["REC","YDS"],athletes:[athlete("w","TE",["4","45"])]}]);
+  for (const b of conflict) b.rosters = boxes[0]!.rosters;
+  assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",conflict,cutoff)?.thresholds,[]);
+});

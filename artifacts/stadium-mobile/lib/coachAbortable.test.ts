@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CoachWorkTimeout, runCoachBounded } from './coachAbortable.ts';
+import { CoachWorkTimeout, isCoachDeadlineAbort, runCoachBounded } from './coachAbortable.ts';
 
 test('hung dependency ignoring abort settles at deadline and child work is aborted', async () => {
   let child: AbortSignal | undefined;
@@ -34,4 +34,16 @@ test('late rejection after timeout is consumed', async () => {
   await assert.rejects(runCoachBounded(() => new Promise((_, r) => { reject = r; }), 5), CoachWorkTimeout);
   reject(new Error('late network failure'));
   await new Promise(resolve => setImmediate(resolve));
+});
+
+test('inner deadline abort is not confused with user cancellation or an upstream error', () => {
+  const child = new AbortController();
+  const parent = new AbortController();
+  const abort = Object.assign(new Error('load cancelled'), { name: 'AbortError' });
+  assert.equal(isCoachDeadlineAbort(abort, child.signal, parent.signal), false);
+  child.abort();
+  assert.equal(isCoachDeadlineAbort(abort, child.signal, parent.signal), true);
+  assert.equal(isCoachDeadlineAbort(new Error('network failed'), child.signal, parent.signal), false);
+  parent.abort();
+  assert.equal(isCoachDeadlineAbort(abort, child.signal, parent.signal), false);
 });
