@@ -214,14 +214,14 @@ export function selectResearchTicket(opts: {
 
     thin.push(...positional.thin);
 
-    // Position history is descriptive, not a calibrated prediction. Preserve
-    // the existing ranking and evidence floors.
+    // Verified exact-position history provides a small, bounded ranking adjustment.
+    // It is descriptive only and cannot bypass any qualification floor.
     // Do not compare a team-wide allowance directly to an individual line.
     // The verified matchup sample contributes coverage, while direction
     // comes from the player's observed results at the posted threshold.
     const matchPoints = Math.min(1, allowance.sampleSize / 10);
     const score = 100 * (hits - form.length / 2) / (form.length + 5) +
-      matchPoints + Math.min(1, minutes.length / 5) + (row.position ? 0.25 : 0) -
+      matchPoints + positional.rankAdjustment + Math.min(1, minutes.length / 5) + (row.position ? 0.25 : 0) -
       (tone === "doubt" ? 3 : 0);
     verifiedProps.set(pick, researchEventKey(bound));
     opts.audit?.recordVerifiedResearchBinding?.(pick);

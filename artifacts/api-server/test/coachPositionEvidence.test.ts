@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildCoachPositionEvidence } from "../src/lib/coachPositionEvidence.js";
+import { buildCoachPositionEvidence, aggregateCoachRoleHistory } from "../src/lib/coachPositionEvidence.js";
 import type { AllowanceBox } from "../src/lib/positionAllowance.js";
 const cutoff = Date.parse("2026-12-15");
 type Group = NonNullable<NonNullable<NonNullable<AllowanceBox["boxscore"]>["players"]>[number]["statistics"]>[number];
@@ -85,4 +85,30 @@ test("same-event roster-entry positions are accepted, but conflicting role or fo
   assert.equal(buildCoachPositionEvidence("nfl","DEF",boxes,cutoff)?.thresholds?.find(r=>r.position==="WR"&&r.market==="player_receptions")?.games.length,5);
   for (const b of boxes) for (const r of b.rosters![0]!.roster!) r.athlete!.position = {abbreviation:"TE"};
   assert.equal(buildCoachPositionEvidence("nfl","DEF",boxes,cutoff)?.thresholds?.some(r=>r.market==="player_receptions"),false);
+});
+
+test("explicit named roles and verified non-target positions no longer erase valid football or soccer data", () => {
+ const football = five([{name:"receiving",labels:["REC","YDS"],athletes:[
+  {athlete:{id:"receiver",position:{displayName:"Wide Receiver"}},stats:["4","45"]},
+  {athlete:{id:"tackle",position:{name:"Offensive Tackle"}},stats:["1","2"]},
+ ]}]);
+ assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",football,cutoff)?.thresholds?.find(r=>r.position==="WR"&&r.market==="player_reception_yds")?.games[0]?.values,[45]);
+ const soccer=five([{labels:["MIN","SHOT","SOG"],athletes:[{athlete:{id:"s",position:{name:"Forward"}},stats:["90","5","2"]}]}]);
+ assert.deepEqual(buildCoachPositionEvidence("soccer","DEF",soccer,cutoff)?.thresholds?.find(r=>r.position==="F"&&r.market==="player_shots")?.games[0]?.values,[5]);
+});
+
+test("soccer role aliases agree with named roles instead of producing a false conflict", () => {
+  const boxes = five([{labels:["MIN","SHOT","SOG"],athletes:[{athlete:{id:"s",position:{abbreviation:"DF",name:"Defender"}},stats:["90","2","1"]}]}]);
+  assert.deepEqual(buildCoachPositionEvidence("soccer","DEF",boxes,cutoff)?.thresholds?.find(r=>r.position==="D"&&r.market==="player_shots")?.games[0]?.values,[2]);
+});
+
+test("NFL crosswalk repairs absent positions only for exact historical event and athlete", () => {
+  const boxes = five([{name:"receiving",labels:["REC","YDS"],athletes:[{athlete:{id:"w"},stats:["4","45"]}]}]);
+  const rows = aggregateCoachRoleHistory("nfl","DEF",boxes,cutoff,(event,athlete) =>
+    event !== "5" && athlete === "w" ? {position:"WR",offenseSnaps:36} : undefined);
+  assert.equal(rows.find(r=>r.position==="WR"&&r.market==="player_receptions")?.games.length,4);
+  for (const b of boxes) b.boxscore!.players![0]!.statistics![0]!.athletes![0]!.athlete!.position = { abbreviation:"TE" };
+  const explicit = aggregateCoachRoleHistory("nfl","DEF",boxes,cutoff,()=>({position:"WR",offenseSnaps:36}));
+  assert.equal(explicit.find(r=>r.position==="TE"&&r.market==="player_receptions")?.games.length,5);
+  assert.equal(explicit.some(r=>r.position==="WR"),false);
 });

@@ -45,8 +45,10 @@ export function researchRoleEvidence(sport: string, market: string, rows: readon
   const used: string[] = [], thin: string[] = [];
   const add = (s: string | null) => { if (s) used.push(s); };
   if (sport === "nfl" || sport === "ncaaf") {
-    const snaps = statAverage(rows, ["snapCount", "totalSnaps", "SNAPS"], "snaps", ambiguous);
-    add(snaps);
+    const nflverse = sport === "nfl" ? statAverage(rows, ["nflverseOffenseSnaps"], "offensive snaps", ambiguous) : null;
+    const snaps = nflverse ?? statAverage(rows, ["offenseSnapCount","offensiveSnaps","offenseSnaps"], "offensive snaps", ambiguous) ??
+      statAverage(rows, ["snapCount", "totalSnaps", "SNAPS"], "snaps", ambiguous);
+    add(nflverse ? nflverse + " · nflverse / Pro Football Reference historical snap counts (CC BY 4.0)" : snaps);
     if (!snaps) {
       if (market.startsWith("player_reception")) add(statAverage(rows, ["receivingTargets", "TGTS"], "receiving targets", ambiguous));
       if (market.startsWith("player_rush")) add(statAverage(rows, ["rushingAttempts", "CAR"], "rushing attempts", ambiguous));

@@ -4,9 +4,15 @@ import { COACH_EVIDENCE_SPORTS, describeCoachEvidenceWarm, type WarmCycle } from
 
 import { runCoachEvidenceWarmCycle, type WarmDeps, type BoardGame } from "./coachEvidenceWarmCycle.js";
 
+import { warmNflParticipation } from "./coachNflParticipation.js";
+
 const SPORTS = COACH_EVIDENCE_SPORTS;
 const defaults: WarmDeps = {
   async games(sport) {
+    if (sport === "nfl" && process.env.COACH_NFLVERSE_EVIDENCE === "1") {
+      const ready = await warmNflParticipation();
+      logger.info({ ready }, "coach NFL historical participation warm");
+    }
     const url = `http://127.0.0.1:${process.env.PORT || "5000"}/api/sports/games?sport=${sport}&coachEvidenceBoard=1`;
     const response = await fetch(url, { headers: { "x-internal-call": "1" }, signal: AbortSignal.timeout(20_000) });
     if (!response.ok) throw new Error("board unavailable");
@@ -16,7 +22,7 @@ const defaults: WarmDeps = {
   },
   warm: (sport, id) => opponentMarketAllowanceWithState(sport, id, true),
 };
-/** ESPN only, independent of the paid-odds switches. No user requests or
+/** ESPN and opt-in NFLverse, independent of the paid-odds switches. No user requests or
  * frozen tickets; rotate bounded work so busy slates are not starved. */
 export async function warmCoachEvidence(deps: WarmDeps = defaults, now = Date.now(), sports: readonly string[] = SPORTS) {
   const summary = await runCoachEvidenceWarmCycle(deps, now, sports);

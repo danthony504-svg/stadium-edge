@@ -1,3 +1,4 @@
+import { withNflSnapStats } from "../lib/coachNflParticipation.js";
 import { loadAuthoritativeRawHistory } from "../lib/authoritativePlayerHistory.js";
 import { nbaFirstBasketRecentStarter, type FirstBasketSummary } from "../lib/nbaFirstBasketHistory";
 import { resolveNbaOpeningScore, type NbaOpeningSummary } from "../lib/nbaOpeningScore";
@@ -1001,7 +1002,7 @@ router.get("/sports/player-history", async (req, res): Promise<void> => {
       sport: sportId,
       athleteId,
       labels,
-      recent,
+      recent: recent.map(g => ({ ...g, stats: withNflSnapStats(sportId,g.eventId,athleteId,g.date,g.stats) })),
       vsOpponent,
       vsOpponentName,
       homeSplit,

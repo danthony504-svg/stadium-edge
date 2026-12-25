@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { EspnGame, OddsGame, PropPoolEntry } from "../lib/api.ts";
 import { coachResearchOnlyEnabled, selectResearchTicket } from "../lib/coach/researchOnly.ts";
-import { researchSummaryForCards } from "../lib/coach/researchEvidencePresentation.ts";
+import { researchSummaryForCards, researchRoleEvidence } from "../lib/coach/researchEvidencePresentation.ts";
 import { redactPremiumPickFields } from "../lib/coachPremiumGate.ts";
 
 const now = Date.parse("2026-12-09T19:00:00Z");
@@ -231,4 +231,37 @@ test("verified position matchup is attached to the correct research card without
   } } } });
   assert.equal(missing.picks.length, baseline.picks.length);
   assert.match(missing.note, /position-specific matchup still loading/);
+});
+
+test("verified position-specific history changes the ranking but cannot qualify thin form", () => {
+  const prop2 = { ...prop, athleteId: "2", player: "Other Player", position: "C" };
+  const history = { ...propsInput.history, "Other Player#2": propsInput.history["Fixture Player#1"]! };
+  const defense = propsInput.defense["nba#18"]!;
+  const withPosition = (guard: number, center: number): typeof propsInput => ({
+    ...propsInput, target: 1, props: [prop, prop2], history,
+    defense: { "nba#18": { ...defense, positionEvidence: {
+      sport: "nba", teamId: "18", state: "settled", pack: {
+        source: "ESPN completed opposing player box scores", receivedAt: "2026-12-08",
+        rows: [], thresholds: [["G",guard],["C",center]].map(([position,value])=>({
+          position: String(position), market: "player_points",
+          games: [1,2,3,4,5].map(i=>({ eventId: String(i), date: "2026-12-0"+i, values: [Number(value)] })),
+        })),
+      },
+    } } },
+  });
+  assert.match(selectResearchTicket(withPosition(10,20)).picks[0]!.pick, /Other Player/);
+  assert.match(selectResearchTicket(withPosition(20,10)).picks[0]!.pick, /Fixture Player/);
+  const thin = withPosition(10,20);
+  thin.history = { ...history, "Other Player#2": { recent: history["Other Player#2"].recent!.slice(0,4) } };
+  assert.match(selectResearchTicket(thin).picks[0]!.pick, /Fixture Player/);
+});
+
+test("verified NFL offensive snaps include observed zeros, source and sample; malformed data never invents snaps", () => {
+  const rows = ["0", "45", "54"].map(x=>({ stats: { nflverseOffenseSnaps: x }, minutes: null }));
+  const present = researchRoleEvidence("nfl","player_receptions",rows,new Set());
+  assert.match(present.used.join(" "), /33.0 offensive snaps\/game \(3 games\).*nflverse/);
+  assert.deepEqual(present.thin, []);
+  const invalid = researchRoleEvidence("nfl","player_receptions",rows.map(r=>({ ...r, stats: { nflverseOffenseSnaps: "unknown", receivingTargets: "4" } })),new Set());
+  assert.match(invalid.used.join(" "), /4.0 receiving targets/);
+  assert.match(invalid.thin.join(" "), /verified snap counts unavailable/);
 });
