@@ -249,7 +249,7 @@ router.get("/sports/games", async (req, res): Promise<void> => {
           return (await r.json()) as { events?: EspnEvent[] };
         };
         const loadPath = async (p: string): Promise<{ events: EspnEvent[]; evidenceComplete: boolean }> => {
-          const batch = await fetchEspnScoreboardDaysWithCoverage<EspnEvent>(p, dayKeys).catch(() => ({ events: [], verifiedDays: [] }));
+          const batch = await fetchEspnScoreboardDaysWithCoverage<EspnEvent>(p, dayKeys).catch((): { events: EspnEvent[]; verifiedDays: string[] } => ({ events: [], verifiedDays: [] }));
           const evidenceComplete = evidenceDayKeys.every(day => batch.verifiedDays.includes(day));
           const merged = mergeEspnEventsById([batch.events]);
           if (merged.length > 0) return { events: merged, evidenceComplete };
