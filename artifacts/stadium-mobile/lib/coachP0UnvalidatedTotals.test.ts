@@ -4,6 +4,7 @@ import {
   BLOCKED_UNVALIDATED_MARKET_REASON,
   canonicalizeCoachSport,
   isGameLineSideMarket,
+  isPlayerPropMarketIdentity,
   isP0UnvalidatedNcaafGameLineMarket,
   isP0UnvalidatedSimTotalMarket,
   NCAAF_GAME_LINE_SIM_VALIDATED,
@@ -656,4 +657,19 @@ test("P0 still blocks NCAAF spreads; player props stay open", () => {
     }),
     null,
   );
+});
+
+// A warmed label cache cannot change a market's meaning or use another sport/key's decision.
+test("repeated market classification preserves aliases and explicit prop-key precedence", () => {
+  for (let run = 0; run < 3; run++) {
+    assert.equal(isGameLineSideMarket("  SPREADS_Q2  ", true), true);
+    assert.equal(isGameLineSideMarket("Player Receiving Yards"), false);
+    assert.equal(isGameLineSideMarket("Team Total"), false);
+    assert.equal(isPlayerPropMarketIdentity("Player Receiving Yards"), true);
+    assert.equal(isPlayerPropMarketIdentity("Team Total"), false);
+    assert.equal(isPlayerPropMarketIdentity("Team Total", { propMarketKey: "player_points" }), true);
+    assert.equal(isPlayerPropMarketIdentity("Team Total"), false);
+    assert.equal(isP0UnvalidatedNcaafGameLineMarket({ market: "Spread", sport: "cfb" }), true);
+    assert.equal(isP0UnvalidatedNcaafGameLineMarket({ market: "Spread", sport: "nfl" }), false);
+  }
 });

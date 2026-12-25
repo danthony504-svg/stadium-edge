@@ -96,3 +96,36 @@ test("wrong-team and wrong-sport defense responses cannot reach the candidate ev
     clearCoachContextCache();
   }
 });
+
+test("fast research reads retain each completed pack before a slow sibling and distinguish not checked", async () => {
+  const {loadFootballOppRushDefense, opponentPackNotChecked, opponentPackPending} = await import("./footballOppDefenseContext.ts");
+  const prev = globalThis.fetch;
+  const controller = new AbortController();
+  const fallback = {};
+  let first!: () => void;
+  const ready = new Promise<void>(r => {first=r;});
+  const games = Array.from({length: 3}, (_,i) => ({sport:"nba",homeTeamId:String(2*i+1),awayTeamId:String(2*i+2),homeTeam:"H"+i,awayTeam:"A"+i})) as Parameters<typeof loadFootballOppRushDefense>[0]["espnGames"];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input)); const id = url.searchParams.get("teamId");
+    assert.equal(url.searchParams.get("coachEvidence"), "1");
+    if (id === "1") {
+      first();
+      return Response.json({sport:"nba",teamId:id,opponentMarkets:[{...row,market:"player_points",sampleSize:8}],opponentMarketState:"settled"});
+    }
+    return new Promise<Response>((_, reject) => {
+      if (init?.signal?.aborted) reject(new Error("aborted"));
+      else init?.signal?.addEventListener("abort",()=>reject(new Error("aborted")), {once:true});
+    });
+  };
+  try {
+    const work = loadFootballOppRushDefense({espnGames:games, researchOnly:true, deadlineFallback:fallback, signal:controller.signal});
+    await ready;
+    for (let i=0;i<20&&!Object.keys(fallback).length;i++) await new Promise(r=>setImmediate(r));
+    assert.ok(Object.keys(fallback).includes("nba#1"));
+    controller.abort();
+    const result=await work;
+    assert.equal(result,fallback);
+    assert.ok(opponentPackPending(result,"nba","2"));
+    assert.ok(opponentPackNotChecked(result,"nba","6"));
+  } finally {controller.abort();globalThis.fetch=prev;}
+});

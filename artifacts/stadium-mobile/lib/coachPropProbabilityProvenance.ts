@@ -79,7 +79,7 @@ type TrustedExactEvidence = ExactMarketIdentity & {
   hitAdjustment?: PropHitAdjustment | null;
 };
 
-const trustedExactEvidence = new Map<string, TrustedExactEvidence>();
+const trustedExactEvidence = new Map<string, Readonly<TrustedExactEvidence>>();
 let evidenceSeq = 0;
 
 /** Coverage counters — missing/fail-closed identity (no extra network). */
@@ -207,6 +207,12 @@ export function identitiesMatch(
   a: ExactMarketIdentity,
   b: ExactMarketIdentity,
 ): boolean {
+  // Resolved identities normally have identical canonical fields. Avoid
+  // allocating two serialized keys on every successful provenance check.
+  if (
+    a.athleteId === b.athleteId && a.eventId === b.eventId &&
+    a.marketKey === b.marketKey && a.side === b.side && a.line === b.line
+  ) return true;
   return exactMarketIdentityKey(a) === exactMarketIdentityKey(b);
 }
 
@@ -401,12 +407,12 @@ export function exactMarket10kProvenance(opts: {
   });
   evidenceSeq += 1;
   const evidenceId = `tev_${evidenceSeq}_${integrity.slice(0, 24)}`;
-  trustedExactEvidence.set(evidenceId, {
+  trustedExactEvidence.set(evidenceId, Object.freeze({
     ...identity,
     hitProbability: hit,
     simulations: sims,
     integrity,
-  });
+  }));
   coverageImpact.stampedExact10k += 1;
 
   return {
@@ -499,29 +505,36 @@ function trustedExactEvidenceValid(
   ) {
     return false;
   }
-  const fromProv = resolveExactMarketIdentity({
-    athleteId: provenance.athleteId,
-    eventId: provenance.eventId,
-    propMarketKey: provenance.marketKey,
-    propSide: provenance.side,
-    propLine: provenance.line,
-  });
-  if (!fromProv) return false;
-  if (!identitiesMatch(fromProv, trusted)) return false;
-  const expectedIntegrity = integrityFor({
-    ...trusted,
-    hitProbability: provenance.hitProbability,
-    simulations: provenance.simulations,
-  });
-  if (expectedIntegrity !== trusted.integrity) return false;
-  // Tamper check: provenance hit/sims must match registered evidence.
+  // All stored records are normalized and frozen at mint. Direct field
+  // comparison verifies the same identity/hit/count as the serialized
+  // integrity key; noncanonical caller inputs still use the old normalizer.
   if (
     provenance.hitProbability !== trusted.hitProbability ||
     provenance.simulations !== trusted.simulations
+  ) return false;
+  if (
+    provenance.athleteId !== trusted.athleteId ||
+    provenance.eventId !== trusted.eventId ||
+    provenance.marketKey !== trusted.marketKey ||
+    provenance.side !== trusted.side ||
+    provenance.line !== trusted.line
   ) {
-    return false;
+    const fromProv = resolveExactMarketIdentity({
+      athleteId: provenance.athleteId,
+      eventId: provenance.eventId,
+      propMarketKey: provenance.marketKey,
+      propSide: provenance.side,
+      propLine: provenance.line,
+    });
+    if (!fromProv || !identitiesMatch(fromProv, trusted)) return false;
   }
-  if (candidate) {
+  if (candidate && (
+    candidate.athleteId !== trusted.athleteId ||
+    candidate.eventId !== trusted.eventId ||
+    (candidate.propMarketKey ?? candidate.market) !== trusted.marketKey ||
+    (candidate.propSide ?? candidate.side) !== trusted.side ||
+    (candidate.propLine ?? candidate.line) !== trusted.line
+  )) {
     const cand = resolveExactMarketIdentity(candidate);
     if (!cand || !identitiesMatch(cand, trusted)) return false;
   }
@@ -584,7 +597,7 @@ function mintAdjustedExactEvidence(opts: {
   });
   evidenceSeq += 1;
   const evidenceId = `tev_${evidenceSeq}_adj_${integrity.slice(0, 20)}`;
-  trustedExactEvidence.set(evidenceId, {
+  trustedExactEvidence.set(evidenceId, Object.freeze({
     ...opts.identity,
     hitProbability: opts.adjustedHit,
     simulations: sims,
@@ -592,7 +605,7 @@ function mintAdjustedExactEvidence(opts: {
     parentEvidenceId: parentId,
     rawHitProbability: rawHit,
     hitAdjustment: opts.hitAdjustment,
-  });
+  }));
   coverageImpact.adjustedExact10k += 1;
   return {
     source: "exact_market_10k",

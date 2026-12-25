@@ -176,13 +176,7 @@ async function fetchAndCacheAuthoritative(
 ): Promise<AuthoritativePlayerHistory | null> {
   const path = ESPN_SPORT_PATHS[sport];
   if (!path || !athleteId) return null;
-  const key = `authoritative-history:v2:${path}:${athleteId}:current`;
-  const source = await cachedJson<{ log: GameLog; observedAtMs: number }>(key, AUTHORITATIVE_PLAYER_HISTORY_TTL_MS, async () => {
-    const url = `https://site.web.api.espn.com/apis/common/v3/sports/${path}/athletes/${athleteId}/gamelog`;
-    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) throw new Error(`ESPN gamelog ${r.status}`);
-    return { log: (await r.json()) as GameLog, observedAtMs: Date.now() };
-  });
+  const source = await loadAuthoritativeRawHistory(path, athleteId);
   const { labels, flat } = flattenGameLog(source.log);
   if (!flat.length) return null;
   return {
@@ -386,4 +380,16 @@ export function clearAuthoritativePlayerHistoryForTests(): void {
 
 export function authoritativePlayerHistoryStatsForTests() {
   return { entries: histMem.size };
+}
+
+/** Shared raw current-season cache for the route and scheduled history warmer. */
+export async function loadAuthoritativeRawHistory(path: string, athleteId: string) {
+  const key = `authoritative-history:v2:${path}:${athleteId}:current`;
+  const source = await cachedJson<{ log: GameLog; observedAtMs: number }>(key, AUTHORITATIVE_PLAYER_HISTORY_TTL_MS, async () => {
+    const url = `https://site.web.api.espn.com/apis/common/v3/sports/${path}/athletes/${athleteId}/gamelog`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) throw new Error(`ESPN gamelog ${r.status}`);
+    return { log: (await r.json()) as GameLog, observedAtMs: Date.now() };
+  });
+  return source;
 }

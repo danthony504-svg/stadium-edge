@@ -1559,9 +1559,15 @@ export function getTeamDefense(
   teamId: string,
   signal?: AbortSignal,
   includePositions = false,
+  coachEvidence = false,
 ): Promise<TeamDefense> {
   const q = new URLSearchParams({ sport, teamId });
   if (includePositions) q.set("positions", "1");
+  if (coachEvidence) {
+    // Never cache a pending or unavailable snapshot on the phone.
+    q.set("coachEvidence", "1");
+    return getJsonUncached<TeamDefense>(`/sports/team-defense?${q.toString()}`, signal);
+  }
   return getJson<TeamDefense>(`/sports/team-defense?${q.toString()}`, signal);
 }
 

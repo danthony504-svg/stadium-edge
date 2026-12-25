@@ -388,15 +388,22 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Catalog tokens are fixed. Reuse non-global matchers and their ordering across asks.
+const NICK_PATTERNS = new Map<string, RegExp>();
 function nickPattern(nick: string): RegExp {
-  return nick.includes(" ") || nick.includes(".")
+  const cached = NICK_PATTERNS.get(nick);
+  if (cached) return cached;
+  const pattern = nick.includes(" ") || nick.includes(".")
     ? new RegExp(escapeRegExp(nick), "i")
-    : new RegExp(`\\b${escapeRegExp(nick)}\\b`, "i");
+    : new RegExp(String.raw`\b${escapeRegExp(nick)}\b`, "i");
+  NICK_PATTERNS.set(nick, pattern);
+  return pattern;
 }
 
 /** Sorted longest-first so "anaheim ducks" wins over "ducks" / "anaheim". */
-function nickKeysLongestFirst(): string[] {
-  return Object.keys(NICK_TO_SPORT).sort((a, b) => b.length - a.length);
+const SORTED_NICKS = Object.keys(NICK_TO_SPORT).sort((a, b) => b.length - a.length);
+function nickKeysLongestFirst(): readonly string[] {
+  return SORTED_NICKS;
 }
 
 /** Lightweight league hints — avoids importing chatContextPriority (cycle). */
@@ -422,16 +429,22 @@ function sportsHintFromText(text: string): Set<string> {
 const TEAM_NEGATION_CUE =
   String.raw`(?:no|not|without|exclude|excluding|skip|avoid|anything\s+but)`;
 
+const HAS_TEAM_NEGATION = new RegExp(String.raw`\b${TEAM_NEGATION_CUE}\s+`, "i");
+const NEGATED_NICK_PATTERNS = new Map<string, RegExp>();
 function isDirectlyNegatedNick(text: string, nick: string): boolean {
+  const cached = NEGATED_NICK_PATTERNS.get(nick);
+  if (cached) return cached.test(text);
   const kw = escapeRegExp(nick);
   const nickBody =
     nick.includes(" ") || nick.includes(".")
       ? kw
       : String.raw`\b${kw}\b`;
-  return new RegExp(
+  const pattern = new RegExp(
     String.raw`\b${TEAM_NEGATION_CUE}\s+(?:any\s+)?(?:the\s+)?${nickBody}`,
     "i",
-  ).test(text);
+  );
+  NEGATED_NICK_PATTERNS.set(nick, pattern);
+  return pattern.test(text);
 }
 
 /** Franchise display name for notes / diagnostics. */
@@ -533,7 +546,7 @@ export function excludedTeamScopesFromText(
   text: string | null | undefined,
 ): CoachAskExcludedTeam[] {
   const raw = String(text ?? "");
-  if (!raw.trim()) return [];
+  if (!HAS_TEAM_NEGATION.test(raw)) return [];
   const hintSports = sportsHintFromText(raw);
   const found: CoachAskExcludedTeam[] = [];
   const seen = new Set<string>();

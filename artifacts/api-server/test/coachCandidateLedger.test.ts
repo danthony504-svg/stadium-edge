@@ -83,7 +83,7 @@ test("a nonblocking allowance read reports pending while sharing its original fe
     assert.deepEqual(await opponentMarketAllowanceWithState("nfl", "984127"), { rows: [], state: "pending", positionAllowances: null, positionState: "pending" });
     const settled = opponentMarketAllowanceWithState("nfl", "984127", true);
     resolve();
-    assert.deepEqual(await settled, { rows: [], state: "settled", positionAllowances: null, positionState: "settled" });
+    assert.deepEqual(await settled, { rows: [], state: "unavailable", positionAllowances: null, positionState: "unavailable" });
     assert.equal(calls, 1);
   } finally {
     resolve();
@@ -190,4 +190,16 @@ test("HTTP requires a Coach session to mint and the correct ledger bearer to ing
     else process.env.COACH_LEDGER_HMAC_SECRET = previous;
     await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
   }
+});
+
+test("read-only ledger preflight distinguishes missing signing config, tables and database outage", async () => {
+  const { coachLedgerReadiness, COACH_LEDGER_TABLES } = await import("../src/lib/coachLedgerReadiness.js");
+  const secret = "fixture-only-not-a-real-secret-32bytes";
+  assert.deepEqual(await coachLedgerReadiness(async () => COACH_LEDGER_TABLES, secret),
+    { signingReady: true, databaseReachable: true, missingTables: [], ready: true });
+  assert.equal((await coachLedgerReadiness(async () => COACH_LEDGER_TABLES, "")).ready, false);
+  assert.deepEqual((await coachLedgerReadiness(async () => [], secret)).missingTables, COACH_LEDGER_TABLES);
+  const down = await coachLedgerReadiness(async () => { throw Error(secret); }, secret);
+  assert.equal(down.databaseReachable, false);
+  assert.doesNotMatch(JSON.stringify(down), /fixture-only/);
 });

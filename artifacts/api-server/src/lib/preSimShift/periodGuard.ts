@@ -33,7 +33,7 @@ export function filterSeriesForMarket(
   values: readonly number[],
   tags?: readonly (string | null | undefined)[] | null,
 ): number[] {
-  if (!isFullGameMarket(market) || !tags || tags.length === 0) {
+  if (!tags || tags.length === 0 || !isFullGameMarket(market)) {
     return values.filter((v) => Number.isFinite(v)) as number[];
   }
   const out: number[] = [];
@@ -45,4 +45,23 @@ export function filterSeriesForMarket(
     out.push(v as number);
   }
   return out;
+}
+
+/** Same finite samples and period filtering as filterSeriesForMarket, in one pass. */
+export function summarizeSeriesForMarket(
+  market: string,
+  values: readonly number[],
+  tags?: readonly (string | null | undefined)[] | null,
+): { mean: number | null; count: number } {
+  const filterPeriods = !!tags && tags.length > 0 && isFullGameMarket(market);
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (value === undefined || !Number.isFinite(value)) continue;
+    if (filterPeriods && PERIOD_TOKEN_RE.test(normalizeMarketKey(String(tags![i] ?? "full")))) continue;
+    sum += value;
+    count++;
+  }
+  return { mean: count ? sum / count : null, count };
 }

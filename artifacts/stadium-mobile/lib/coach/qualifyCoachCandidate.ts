@@ -313,18 +313,9 @@ export function withCoachQualification<T extends CoachQualifyInput>(
     requestStyle,
     isProp: ctx.isProp ?? !!pick.isProp,
   };
-  const result = evaluateCoachQualification(
-    {
-      ...pick,
-      // Force fresh metric evaluation (ignore forged qualified).
-      qualificationStatus:
-        pick.qualificationStatus === "rejected" ? "rejected" : undefined,
-      qualificationReason:
-        pick.qualificationStatus === "rejected" ? pick.qualificationReason : undefined,
-      coachRequestStyle: requestStyle,
-    },
-    effectiveCtx,
-  );
+  // evaluateCoachQualification ignores qualified stamps and preserves terminal
+  // rejections. effectiveCtx already carries the resolved style and prop flag.
+  const result = evaluateCoachQualification(pick, effectiveCtx);
   return {
     ...pick,
     coachRequestStyle: requestStyle,

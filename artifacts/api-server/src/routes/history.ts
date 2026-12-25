@@ -1,3 +1,4 @@
+import { loadAuthoritativeRawHistory } from "../lib/authoritativePlayerHistory.js";
 import { nbaFirstBasketRecentStarter, type FirstBasketSummary } from "../lib/nbaFirstBasketHistory";
 import { resolveNbaOpeningScore, type NbaOpeningSummary } from "../lib/nbaOpeningScore";
 import { Router, type IRouter } from "express";
@@ -809,7 +810,7 @@ router.get("/sports/player-history", async (req, res): Promise<void> => {
       glossary?: Array<{ abbreviation?: string; displayName?: string }>;
       filters?: Array<{ name?: string; value?: string; options?: Array<{ value?: string; displayValue?: string }> }>;
     };
-    const log = await cachedJson<GameLog>(key, 30 * 60 * 1000, async () => {
+    const log = !season ? (await loadAuthoritativeRawHistory(path, athleteId)).log as GameLog : await cachedJson<GameLog>(key, 30 * 60 * 1000, async () => {
       const url =
         `https://site.web.api.espn.com/apis/common/v3/sports/${path}/athletes/${athleteId}/gamelog` +
         (season ? `?season=${season}` : "");

@@ -329,3 +329,24 @@ test("preferPropProvenance never promotes insufficient over exact 10k", () => {
   assert.equal(preferPropProvenance(exact, bad).source, "exact_market_10k");
   assert.equal(preferPropProvenance(bad, exact).source, "exact_market_10k");
 });
+
+test("repeated trusted checks preserve normalized matching and reject changed inputs", () => {
+  const stamp = exactMarket10kProvenance({
+    hitProbability: 0.62, simulations: 10_000, sport: "nfl",
+    marketKey: "PLAYER_RECEPTION_YDS_alternate", athleteId: " p ", eventId: " e ",
+    side: "Over", line: 39.5,
+  });
+  const candidate = {
+    athleteId: " p ", eventId: " e ", propMarketKey: "PLAYER_RECEPTION_YDS_alternate",
+    propSide: "Over", propLine: 39.5,
+  };
+  for (let i = 0; i < 5; i++) assert.equal(propProvenanceAllowsSeating(stamp, candidate), true);
+  assert.equal(propProvenanceAllowsSeating(stamp, { ...candidate, propLine: 40.5 }), false);
+  assert.equal(propProvenanceAllowsSeating(stamp, { ...candidate, propSide: "Under" }), false);
+  assert.equal(propProvenanceAllowsSeating(stamp, { ...candidate, eventId: "different" }), false);
+  assert.equal(propProvenanceAllowsSeating({ ...stamp, hitProbability: 0.63 }, candidate), false);
+  assert.equal(propProvenanceAllowsSeating({ ...stamp, simulations: 10001 }, candidate), false);
+  assert.equal(propProvenanceAllowsSeating(stamp, candidate), true);
+  clearTrustedExactEvidenceForTests();
+  assert.equal(propProvenanceAllowsSeating(stamp, candidate), false);
+});

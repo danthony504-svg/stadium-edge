@@ -114,3 +114,13 @@ test("review CI compiles both iOS OTA variants without publishing", () => {
   assert.match(preflight, /test -s \/tmp\/coach-ota-export\/metadata\.json/);
   assert.doesNotMatch(preflight, /EXPO_TOKEN|\beas update\b|\bgit push\b/);
 });
+
+test("CI and OTA gate preserve all timing-sensitive tests in an isolated lane", () => {
+  for (const path of [".github/workflows/mobile-offline.yml", "artifacts/stadium-mobile/scripts/run-full-ota-release-tests.sh"]) {
+    const source = read(path);
+    for (const file of ["lib/coachQa/coachQa.harness.test.ts", "lib/singleEventSeating.perf.test.ts"]) {
+      assert.ok(source.includes('$0 != "' + file + '"'), path);
+    }
+    assert.match(source, /--test-concurrency=1 lib\/coachQa\/coachQa\.harness\.test\.ts lib\/singleEventSeating\.perf\.test\.ts/);
+  }
+});

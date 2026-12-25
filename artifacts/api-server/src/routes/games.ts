@@ -273,6 +273,10 @@ router.get("/sports/games", async (req, res): Promise<void> => {
     const out = (data.events ?? []).flatMap((e) => mapEspnEventToGames(e, sportId, mma));
 
     const filtered = simulatorOnly ? out.filter((g) => isSimulatorPregame(g)) : out;
+    if (req.query.coachEvidenceBoard === "1") {
+      res.json(GetGamesResponse.parse(filtered));
+      return;
+    }
     res.json(await attachPreparedGameContexts(sportId, GetGamesResponse.parse(filtered)));
     schedulePreparedGameContexts(sportId, out);
   } catch (err) {

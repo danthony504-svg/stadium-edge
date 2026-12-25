@@ -150,9 +150,15 @@ export function opportunityMarketFamily(
 ): string | null {
   const raw = String(market ?? "").trim();
   if (!raw) return null;
-  const key = norm(raw);
-  const stripped = key.replace(/_alternate$/, "").replace(/_alt$/, "");
-  let fam = DIRECT[stripped] ?? DIRECT[key] ?? null;
+  // Posted provider keys already use exactly the canonical spelling. Keep the
+  // same alias/alternate handling for every other input, without normalizing
+  // known keys three times during a pre-simulation shift build.
+  let fam: string | null = Object.hasOwn(DIRECT, raw) ? DIRECT[raw]! : null;
+  if (!fam) {
+    const key = norm(raw);
+    const stripped = key.replace(/_alternate$/, "").replace(/_alt$/, "");
+    fam = DIRECT[stripped] ?? DIRECT[key] ?? null;
+  }
 
   if (!fam) {
     const m = raw.toLowerCase();

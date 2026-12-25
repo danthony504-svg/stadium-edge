@@ -70,6 +70,18 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
     const opponents = box.boxscore?.players?.filter(x => x.team?.id === ids.find(t => t !== teamId)) ?? [];
     if (opponents.length !== 1) continue;
     seen.add(id);
+    // Position is sometimes absent in an individual stat group. Only recover
+    // it from the same completed event and same verified opposing team/athlete.
+    const positions = new Map<string, Set<string>>();
+    const addPosition = (athlete?: {id?: string; position?: {abbreviation?: string}}) => {
+      const pos = role(sport, athlete?.position?.abbreviation);
+      if (!athlete?.id || !pos) return;
+      const set = positions.get(athlete.id) ?? new Set<string>();
+      set.add(pos); positions.set(athlete.id, set);
+    };
+    for (const group of opponents[0]!.statistics ?? []) for (const a of group.athletes ?? []) addPosition(a.athlete);
+    const roster = box.rosters?.filter(r => r.team?.id === opponents[0]!.team?.id) ?? [];
+    if (roster.length === 1) for (const row of roster[0]!.roster ?? []) addPosition(row.athlete);
     for (const rule of rules) {
       const groups = (opponents[0]!.statistics ?? []).filter(g =>
         rule.group === "skaters" ? ["forwards", "defenses"].includes(g.name ?? "") :
@@ -90,7 +102,8 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
           const aid = a.athlete?.id;
           // Unmapped players and ambiguous stats make this market's sample
           // incomplete; never use the rest of that game's partial denominator.
-          const pos = role(sport, a.athlete?.position?.abbreviation);
+          const known = aid ? positions.get(aid) : undefined;
+          const pos = known?.size === 1 ? [...known][0] : null;
           const stat = valueFor(rule, group.labels ?? [], a.stats ?? []);
           if (!aid || athleteIds.has(aid) || !pos || stat == null) { valid = false; break; }
           athleteIds.add(aid);

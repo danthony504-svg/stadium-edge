@@ -143,3 +143,19 @@ test("explicit lower cap and configurable ceiling are respected", () => {
     if (previous === undefined) delete process.env[name]; else process.env[name] = previous;
   }
 });
+
+for (const target of [5, 10, 15, 30]) {
+  test(`research ledger reconciles ${target} requested seats and every screened side (synthetic)`, () => {
+    const input = fixture(Array.from({length:8},()=> "nba" as const),target,8);
+    const tracker = createCandidateTracking("offline-accounting-"+target,target);
+    const audit = trackCandidateAudit(createCoachPropAudit("offline-accounting-"+target, work=>work(),"research"),tracker);
+    const result=selectResearchTicket({...input,audit});
+    assert.equal(result.picks.length,target);
+    const report=tracker.finish(result.picks,"completed");
+    assert.equal(report.rows.length,input.props.length);
+    assert.equal(report.rows.filter(r=>r.disposition==="selected").length,target);
+    assert.equal(report.rows.filter(r=>r.qualified).length,input.props.length/2);
+    assert.equal(report.rows.filter(r=>!r.qualified && r.disposition==="excluded").length + report.rows.filter(r=>r.qualified).length,input.props.length);
+    assert.equal(report.omittedObservations,0);
+  });
+}

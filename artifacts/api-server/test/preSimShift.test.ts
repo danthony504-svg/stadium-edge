@@ -1,3 +1,4 @@
+import { summarizeSeriesForMarket } from "../src/lib/preSimShift/periodGuard.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -203,6 +204,17 @@ describe("preSimShift no double-counting", () => {
 });
 
 describe("preSimShift period guards", () => {
+  it("single-pass summary matches the original finite and market-period filter", () => {
+    const values = [10, NaN, 0, Infinity, -2, 9, 50];
+    for (const market of ["player_points", "player_points_1h", "player_pass_yds"]) {
+      for (const tags of [undefined, [], ["full", "full", "1h", null, "full", "q3"]]) {
+        const original = filterSeriesForMarket(market, values, tags);
+        const expected = original.length ? original.reduce((sum, v) => sum + v, 0) / original.length : null;
+        assert.deepEqual(summarizeSeriesForMarket(market, values, tags), { mean: expected, count: original.length });
+      }
+    }
+  });
+
   it("detects period vs full-game markets", () => {
     assert.equal(isPeriodMarket("player_pass_yds_1h"), true);
     assert.equal(isPeriodMarket("player_points_q1"), true);

@@ -192,8 +192,14 @@ export function seatSingleEventTicket<T extends SeatPick>(
   let limitingRule: SingleEventLimitingRule = null;
 
   const prepared: PreparedSeat<T>[] = [];
+  const gameKeys = new Map<string, string>();
   for (const row of ranked) {
-    if (canonicalGameKey(row.pick.game) !== eventKey) continue;
+    let key = gameKeys.get(row.pick.game);
+    if (key === undefined) {
+      key = canonicalGameKey(row.pick.game);
+      gameKeys.set(row.pick.game, key);
+    }
+    if (key !== eventKey) continue;
     const fam = familyFor(adapter, row.pick);
     if (!isFamilySeatable(adapter, fam)) continue;
     if (row.pick.isProp && !adapter.supportsParticipantProps) continue;
@@ -251,7 +257,8 @@ export function seatSingleEventTicket<T extends SeatPick>(
 
   while (out.length < opts.target) {
     let best: PreparedSeat<T> | null = null;
-    let bestRank: [number, number, number, number] | null = null;
+    let bestPriority = 0;
+    let bestScore = 0;
     let sawAny = false;
     let sawParticipantBlock = false;
     let sawLadderBlock = false;
@@ -283,28 +290,17 @@ export function seatSingleEventTicket<T extends SeatPick>(
         continue;
       }
 
-      const newParticipant =
-        cand.isProp && cand.participant && !usedParticipants.has(cand.participant) ? 0 : 1;
-      const newFamily = cand.fam && !usedFamilies.has(cand.fam) ? 0 : 1;
-      const altLast = cand.alt ? 1 : 0;
-      const rank: [number, number, number, number] = [
-        newParticipant,
-        newFamily,
-        altLast,
-        -cand.row.rankScore,
-      ];
-      if (
-        !bestRank ||
-        rank[0]! < bestRank[0]! ||
-        (rank[0] === bestRank[0] && rank[1]! < bestRank[1]!) ||
-        (rank[0] === bestRank[0] && rank[1] === bestRank[1] && rank[2]! < bestRank[2]!) ||
-        (rank[0] === bestRank[0] &&
-          rank[1] === bestRank[1] &&
-          rank[2] === bestRank[2] &&
-          rank[3]! < bestRank[3]!)
-      ) {
+      // Binary priorities preserve the previous lexicographic tuple ordering:
+      // new participant, new family, main before alt, then rank score.
+      // Already-used participants were rejected above.
+      const priority = (cand.isProp && cand.participant ? 0 : 4) +
+        (cand.fam && !usedFamilies.has(cand.fam) ? 0 : 2) +
+        (cand.alt ? 1 : 0);
+      if (!best || priority < bestPriority ||
+          (priority === bestPriority && cand.row.rankScore > bestScore)) {
         best = cand;
-        bestRank = rank;
+        bestPriority = priority;
+        bestScore = cand.row.rankScore;
       }
     }
 

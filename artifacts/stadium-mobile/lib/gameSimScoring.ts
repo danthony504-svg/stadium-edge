@@ -153,8 +153,21 @@ const normGame = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+const canonicalGameCache = new Map<string, string>();
+
 /** Stable matchup key — nickname vs full-name labels collapse to the same game. */
 export function canonicalGameKey(game: string): string {
+  const raw = String(game ?? "");
+  const cached = canonicalGameCache.get(raw);
+  if (cached !== undefined) return cached;
+  const key = canonicalGameKeyUncached(raw);
+  // Bounded cache of pure label normalization, not event/evidence state.
+  if (canonicalGameCache.size >= 512) canonicalGameCache.clear();
+  canonicalGameCache.set(raw, key);
+  return key;
+}
+
+function canonicalGameKeyUncached(game: string): string {
   const { away, home } = splitLabel(game);
   if (!away || !home) return normGame(game);
   const a = teamNick(away);

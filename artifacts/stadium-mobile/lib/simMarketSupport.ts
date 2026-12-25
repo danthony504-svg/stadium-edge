@@ -34,7 +34,20 @@ export type SimPeriodScope =
 
 const PERIOD_UNSUPPORTED_SPORTS = new Set(["tennis", "tabletennis", "cricket", "ufc", "mma", "soccer", "ncaaf"]);
 
+const marketPeriodCache = new Map<string, SimPeriodScope>();
+
 export function parseMarketPeriod(market: string): SimPeriodScope {
+  const raw = String(market ?? "");
+  const cached = marketPeriodCache.get(raw);
+  if (cached !== undefined) return cached;
+  const period = parseMarketPeriodUncached(raw);
+  // Only pure label classification; never cache score, evidence or eligibility.
+  if (marketPeriodCache.size >= 256) marketPeriodCache.clear();
+  marketPeriodCache.set(raw, period);
+  return period;
+}
+
+function parseMarketPeriodUncached(market: string): SimPeriodScope {
   // Odds API keys (`spreads_q2`) need `_` → space so `\bq2\b` can match.
   const m = String(market ?? "")
     .toLowerCase()

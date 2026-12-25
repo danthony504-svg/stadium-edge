@@ -5,6 +5,9 @@ import { buildCoachParlay } from './buildParlay.ts';
 import { coachTotalRequestBudgetMs } from './coachRequestDeadline.ts';
 
 test('actual Coach build returns on its shared deadline when loading ignores cancellation', async t => {
+  // Drive the same 300ms remaining request window with a controlled clock.
+  // A busy CI runner must not consume it before the loader starts.
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     calls++;
@@ -13,9 +16,9 @@ test('actual Coach build returns on its shared deadline when loading ignores can
   });
   const statuses: string[] = [];
   const budgets: number[] = [];
-  const workPhases = createCoachWorkPhases();
+  const workPhases = createCoachWorkPhases(() => Date.now());
   const start = Date.now();
-  const result = await buildCoachParlay({
+  const pending = buildCoachParlay({
     requestedLegs: 6, askText: '6 leg NFL moneylines only',
     signal: new AbortController().signal,
     requestStartedAtMs: start - coachTotalRequestBudgetMs(6) + 300,
@@ -23,6 +26,16 @@ test('actual Coach build returns on its shared deadline when loading ignores can
     onTimingState: timing => budgets.push(timing.budgetMs),
     workPhases,
   });
+  let settled = false;
+  void pending.then(() => { settled = true; });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.ok(calls > 0);
+  assert.equal(typeof workPhases.snapshot().oddsFetchMs, "number");
+  t.mock.timers.tick(299);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(settled, false, "must not finish before the shared deadline");
+  t.mock.timers.tick(1);
+  const result = await pending;
   assert.equal(result.timedOut, true);
   assert.deepEqual(budgets, [90_000]);
   assert.ok((workPhases.snapshot().oddsFetchMs ?? 0) > 0);
@@ -38,7 +51,8 @@ test('actual Coach build returns on its shared deadline when loading ignores can
   assert.ok(['absolute_budget', 'load_deadline'].includes(result.timing?.timeoutReason ?? ''));
   assert.ok(calls > 0);
   const deliveredStatuses = statuses.length;
-  await new Promise(resolve => setTimeout(resolve, 600));
+  t.mock.timers.tick(600);
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(statuses.length, deliveredStatuses, 'late loader cannot change terminal status');
 });
 
