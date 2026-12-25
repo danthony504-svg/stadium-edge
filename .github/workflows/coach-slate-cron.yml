@@ -1,8 +1,7 @@
 name: Coach slate cron
 
-# Production generation runs on a Render Cron Job (coachSlateWorker).
-# This workflow verifies snapshot freshness on the public API and can optionally
-# trigger the Render Cron Job via API (does not POST heavy work to the web dyno).
+# Default: read the evidence-only Coach warmer status.
+# Legacy simulation snapshot verification remains explicit/manual only.
 
 on:
   schedule:
@@ -10,8 +9,16 @@ on:
     - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
+      verification_mode:
+        description: "Evidence warmer (default), or legacy simulated slate"
+        type: choice
+        required: false
+        default: "evidence"
+        options:
+          - "evidence"
+          - "legacy"
       trigger_render_cron:
-        description: "Also trigger Render Cron Job via API (cancels an active run)"
+        description: "Legacy only: trigger Render Cron Job via API (cancels an active run)"
         required: false
         default: "false"
         type: choice
@@ -23,7 +30,74 @@ jobs:
   coach-slate-verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify production slate snapshot (read-only)
+      - name: Verify evidence-only Coach warmer (read-only)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.verification_mode != 'legacy' }}
+        env:
+          TRIGGER_RENDER: ${{ github.event.inputs.trigger_render_cron || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$TRIGGER_RENDER" = "true" ]; then
+            echo "FAIL: legacy trigger requires explicit legacy mode"
+            exit 1
+          fi
+          EVIDENCE_BODY="$(mktemp)"
+          trap 'rm -f "$EVIDENCE_BODY"' EXIT
+          curl --fail --silent --show-error --max-time 30 -o "$EVIDENCE_BODY" "https://stadium-edge.onrender.com/api/coach/evidence-readiness"
+          python3 - "$EVIDENCE_BODY" <<'PY'
+          import json, sys, time
+          def fail(message):
+              print("::error::" + message)
+              sys.exit(1)
+          try:
+              with open(sys.argv[1]) as f:
+                  data = json.load(f)
+          except (OSError, ValueError):
+              fail("Invalid evidence status response")
+          if not isinstance(data, dict) or data.get("schema") != "coach-evidence-warmer-v1" or data.get("scope") != "opponent_packs_only":
+              fail("Missing or incompatible evidence warmer schema")
+          print("Evidence warmer state:", data.get("state"))
+          sports = ("nfl", "ncaaf", "nba", "wnba", "ncaab", "nhl", "soccer", "mlb")
+          rows = data.get("bySport")
+          if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+              fail("Malformed sport coverage")
+          if sorted(str(r.get("sport")) for r in rows) != sorted(sports) or data.get("missingSports") != []:
+              fail("Missing or duplicate sport coverage")
+          completed = data.get("completedAt")
+          if type(completed) is not int or not 0 <= time.time()*1000 - completed <= 45*60_000:
+              fail("No fresh completed evidence warm cycle")
+          fields = ("upcomingGames", "unmappedGames", "invalidGameTimes", "teams", "attempted", "settled", "unavailable", "positionSettled")
+          gaps = False
+          active = False
+          rotating = False
+          for row in rows:
+              print(row)
+              if row.get("boardUnavailable") is True:
+                  gaps = True
+                  continue
+              if not all(type(row.get(f)) is int and row[f] >= 0 for f in fields):
+                  fail("Invalid evidence counters")
+              if type(row.get("boardIncomplete")) is not bool or row.get("positionExpected") is not (row["sport"] != "mlb"):
+                  fail("Missing evidence coverage metadata")
+              if not (row["attempted"] <= row["teams"] and row["settled"] + row["unavailable"] == row["attempted"]
+                      and row["positionSettled"] <= row["attempted"] and row["unmappedGames"] <= row["upcomingGames"]):
+                  fail("Evidence counters do not reconcile")
+              active |= row["upcomingGames"] > 0
+              rotating |= row["attempted"] < row["teams"]
+              gaps |= (row["boardIncomplete"] or row["unmappedGames"] > 0 or row["invalidGameTimes"] > 0
+                       or row["unavailable"] > 0 or (row["positionExpected"] and row["positionSettled"] != row["attempted"])
+                       or (row["teams"] > 0 and row["attempted"] == 0))
+          if gaps:
+              fail("Incomplete opponent or position evidence coverage; no simulation was run")
+          expected = "no_upcoming_games" if not active else "rotating_sample_ready" if rotating else "sample_ready"
+          if data.get("state") != expected:
+              fail("Warmer is disabled, failed, stale or status contradicts counters")
+          if rotating:
+              print("::warning::Bounded rotating sample only; not all teams were checked this cycle")
+          print("PASS: evidence warmer sample checked; not a full ticket, quote, prop-cache or ledger verification")
+          PY
+
+      - name: Verify production slate snapshot (legacy only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.verification_mode == 'legacy' }}
         env:
           COACH_SLATE_GET_URL: ${{ secrets.COACH_SLATE_GET_URL }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}

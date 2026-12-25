@@ -16,7 +16,15 @@ import {
 import { userHasCoachPremiumAccess } from "../lib/subscriptionAccess.js";
 import { logger } from "../lib/logger.js";
 
+import { getCoachEvidenceWarmStatus } from "../lib/coachEvidenceWarm.js";
+
 const router: IRouter = Router();
+
+/** Aggregate operational status; never starts work or exposes a ticket. */
+router.get("/coach/evidence-readiness", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(getCoachEvidenceWarmStatus());
+});
 
 function parseLegsQuery(raw: unknown): number | undefined {
   if (raw == null || raw === "") return undefined;

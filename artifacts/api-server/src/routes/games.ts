@@ -1,4 +1,5 @@
-import { fetchEspnScoreboardDays } from "../lib/espnScoreboardFetch.js";
+import { fetchEspnScoreboardDays, fetchEspnScoreboardDaysWithCoverage } from "../lib/espnScoreboardFetch.js";
+import { rememberCoachSoccerLeagueHints } from "../lib/coachSoccerLeagueHint.js";
 import { attachPreparedGameContexts, schedulePreparedGameContexts } from "../lib/preparedGameContext.js";
 import { Router, type IRouter } from "express";
 import { GetGamesQueryParams, GetGamesResponse } from "@workspace/api-zod";
@@ -234,6 +235,7 @@ router.get("/sports/games", async (req, res): Promise<void> => {
   // IMPORTANT: include YESTERDAY so late-night games still live after UTC midnight.
   const now = new Date();
   const dayKeys = espnScoreboardDayKeys(now.getTime());
+  const evidenceDayKeys = espnScoreboardDayKeys(now.getTime(), 0, 2);
 
   try {
     const data = await cachedJson(
@@ -246,34 +248,47 @@ router.get("/sports/games", async (req, res): Promise<void> => {
           if (!r.ok) throw new Error(`ESPN ${r.status}`);
           return (await r.json()) as { events?: EspnEvent[] };
         };
-        const loadPath = async (p: string): Promise<EspnEvent[]> => {
-          const batches = await fetchEspnScoreboardDays<EspnEvent>(p, dayKeys).catch(() => []);
-          const merged = mergeEspnEventsById([batches]);
-          if (merged.length > 0) return merged;
+        const loadPath = async (p: string): Promise<{ events: EspnEvent[]; evidenceComplete: boolean }> => {
+          const batch = await fetchEspnScoreboardDaysWithCoverage<EspnEvent>(p, dayKeys).catch(() => ({ events: [], verifiedDays: [] }));
+          const evidenceComplete = evidenceDayKeys.every(day => batch.verifiedDays.includes(day));
+          const merged = mergeEspnEventsById([batch.events]);
+          if (merged.length > 0) return { events: merged, evidenceComplete };
           // Fallback: ESPN's default response (next scheduled batch).
           try {
             const def = await fetchEspn(p, "");
-            return def.events ?? [];
+            return { events: def.events ?? [], evidenceComplete };
           } catch {
-            return [];
+            return { events: [], evidenceComplete };
           }
         };
         // The configured league keeps the original throw-on-error semantics (a
         // transient ESPN hiccup → outer catch → []). Extra paths (World Cup) are
         // best-effort so an error there can never wipe the primary feed.
         const primary = await loadPath(path);
-        const extra = (
-          await Promise.all(extraPaths.map((p) => loadPath(p).catch(() => [] as EspnEvent[])))
-        ).flat();
-        return { events: mergeEspnEventsById([primary, extra]) };
+        const extra = await Promise.all(extraPaths.map((p) => loadPath(p).catch(() => ({ events: [], evidenceComplete: false }))));
+        const evidenceLeagueHints = sportId === "soccer" ? [primary, ...extra].flatMap((batch, i) =>
+          batch.events.flatMap(event => {
+            const comp = event.competitions?.[0];
+            const { home, away } = resolveEspnCompetitorSides(comp?.competitors, false);
+            const homeId = espnCompetitorId(home), awayId = espnCompetitorId(away);
+            const startsAt = Date.parse(comp?.date ?? event.date);
+            if (!homeId || !awayId || homeId === awayId || !(startsAt > now.getTime())) return [];
+            return [homeId, awayId].map(teamId => ({ teamId, path: allPaths[i]!, startsAt }));
+          })) : [];
+        return { events: mergeEspnEventsById([primary.events, ...extra.map(x => x.events)]),
+          evidenceLeagueHints, evidenceComplete: primary.evidenceComplete && extra.every(x => x.evidenceComplete) };
       },
     );
 
+    if (sportId === "soccer") {
+      rememberCoachSoccerLeagueHints(data.evidenceLeagueHints ?? [], ESPN_SOCCER_SCOREBOARD_PATHS);
+    }
     const mma = sportId === "ufc";
     const out = (data.events ?? []).flatMap((e) => mapEspnEventToGames(e, sportId, mma));
 
     const filtered = simulatorOnly ? out.filter((g) => isSimulatorPregame(g)) : out;
     if (req.query.coachEvidenceBoard === "1") {
+      res.set("x-coach-evidence-board-complete", data.evidenceComplete === true ? "1" : "0");
       res.json(GetGamesResponse.parse(filtered));
       return;
     }
@@ -281,6 +296,10 @@ router.get("/sports/games", async (req, res): Promise<void> => {
     schedulePreparedGameContexts(sportId, out);
   } catch (err) {
     req.log.error({ err }, "Failed to fetch games");
+    if (req.query.coachEvidenceBoard === "1") {
+      res.status(503).json({ error: "evidence board unavailable" });
+      return;
+    }
     res.json([]);
   }
 });

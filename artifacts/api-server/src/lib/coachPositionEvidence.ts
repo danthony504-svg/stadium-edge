@@ -81,7 +81,12 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
     };
     for (const group of opponents[0]!.statistics ?? []) for (const a of group.athletes ?? []) addPosition(a.athlete);
     const roster = box.rosters?.filter(r => r.team?.id === opponents[0]!.team?.id) ?? [];
-    if (roster.length === 1) for (const row of roster[0]!.roster ?? []) addPosition(row.athlete);
+    if (roster.length === 1) for (const row of roster[0]!.roster ?? []) {
+      addPosition(row.athlete);
+      // Some completed-event rosters attach the role to the roster entry,
+      // not the nested athlete. Conflicting roles still invalidate the sample.
+      if (row.athlete?.id && row.position) addPosition({ id: row.athlete.id, position: row.position });
+    }
     for (const rule of rules) {
       const groups = (opponents[0]!.statistics ?? []).filter(g =>
         rule.group === "skaters" ? ["forwards", "defenses"].includes(g.name ?? "") :
