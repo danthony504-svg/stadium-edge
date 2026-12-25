@@ -20,9 +20,45 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck:libs
+      - run: pnpm --filter @workspace/api-server run typecheck
       - name: Run guarded API tests without parallel workers
         working-directory: artifacts/api-server
         run: node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test --test-concurrency=1 'test/**/*.test.ts'
+
+  ledger-roundtrip:
+    name: Signed ledger round trip (disposable Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: coach_fixture
+          POSTGRES_PASSWORD: coach_fixture_only
+          POSTGRES_DB: coach_fixture
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd "pg_isready -U coach_fixture -d coach_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://coach_fixture:coach_fixture_only@127.0.0.1:55439/coach_fixture
+      COACH_LEDGER_LOCAL_ROUNDTRIP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: '10.34.9' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Apply ledger migrations and verify local signed upload/read
+        working-directory: artifacts/api-server
+        shell: bash
+        run: |
+          export COACH_LEDGER_HMAC_SECRET="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+          node --import ./test/offline-fetch.mjs --import ./test/register-hooks.mjs --test --test-concurrency=1 test/coachLedgerLocalPostgres.test.ts
 
   mobile-typecheck:
     name: Mobile typecheck

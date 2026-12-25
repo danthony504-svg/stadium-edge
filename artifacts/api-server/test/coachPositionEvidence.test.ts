@@ -74,3 +74,15 @@ test("verified same-event roster repairs missing roles but contradictory or fore
   for (const b of conflict) b.rosters = boxes[0]!.rosters;
   assert.deepEqual(buildCoachPositionEvidence("nfl","DEF",conflict,cutoff)?.thresholds,[]);
 });
+
+test("same-event roster-entry positions are accepted, but conflicting role or foreign team is not", () => {
+  const boxes = five([{name:"receiving",labels:["REC","YDS"],athletes:[{athlete:{id:"w"},stats:["4","45"]}]}]);
+  for (const b of boxes) {
+    const group = b.boxscore!.players![0]!.statistics!.find(g => g.name === "receiving")!;
+    for (const a of group.athletes!) a.athlete!.position = undefined;
+    b.rosters = [{team:{id:"OPP"},roster:group.athletes!.map(a=>({athlete:{id:a.athlete!.id},position:{abbreviation:"WR"}}))}];
+  }
+  assert.equal(buildCoachPositionEvidence("nfl","DEF",boxes,cutoff)?.thresholds?.find(r=>r.position==="WR"&&r.market==="player_receptions")?.games.length,5);
+  for (const b of boxes) for (const r of b.rosters![0]!.roster!) r.athlete!.position = {abbreviation:"TE"};
+  assert.equal(buildCoachPositionEvidence("nfl","DEF",boxes,cutoff)?.thresholds?.some(r=>r.market==="player_receptions"),false);
+});

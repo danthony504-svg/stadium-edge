@@ -1,0 +1,45 @@
+import { supportsCoachPositionEvidence } from "./coachPositionEvidence.js";
+import { COACH_EVIDENCE_SPORTS, type WarmSportSummary } from "./coachEvidenceWarmStatus.js";
+export type BoardGame = { startsAt: string; homeTeamId?: string | null; awayTeamId?: string | null };
+export type WarmDeps = {
+  games: (sport: string) => Promise<BoardGame[] | { games: BoardGame[]; complete: boolean }>;
+  warm: (sport: string, id: string) => Promise<{state: string; positionState: string}>;
+};
+
+
+const cursor = new Map<string,number>();
+/** Pure scheduling and aggregation; callers supply board and evidence sources. */
+export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now(), sports: readonly string[] = COACH_EVIDENCE_SPORTS) {
+  const summary: WarmSportSummary[] = [];
+  for (const sport of sports) {
+    let games: BoardGame[], boardIncomplete: boolean;
+    try {
+      const result = await deps.games(sport);
+      games = Array.isArray(result) ? result : result.games;
+      boardIncomplete = !Array.isArray(result) && !result.complete;
+    } catch { summary.push({ sport, boardUnavailable: true }); continue; }
+    const validId = (id: unknown): id is string => typeof id === "string" && /^\d{1,20}$/.test(id);
+    const invalidGameTimes = games.filter(g => !Number.isFinite(Date.parse(g.startsAt))).length;
+    const upcoming = games.filter(g => Date.parse(g.startsAt) > now && Date.parse(g.startsAt) <= now + 48 * 3600_000)
+      .sort((a,b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+    const unmappedGames = upcoming.filter(g => !validId(g.homeTeamId) || !validId(g.awayTeamId) || g.homeTeamId === g.awayTeamId).length;
+    const ids = [...new Set(upcoming.flatMap(g => [g.homeTeamId, g.awayTeamId]).filter(validId))];
+    const max = sport === "ncaab" ? 40 : 24;
+    const start = (cursor.get(sport) ?? 0) % Math.max(1, ids.length);
+    const selected = Array.from({length: Math.min(max, ids.length)}, (_, i) => ids[(start + i) % ids.length]!);
+    cursor.set(sport, (start + selected.length) % Math.max(1, ids.length));
+    let settled = 0, unavailable = 0, positionSettled = 0;
+    for (let i = 0; i < selected.length; i += 4) {
+      await Promise.all(selected.slice(i, i + 4).map(async id => {
+        try {
+          const r = await deps.warm(sport, id);
+          if (r.state === "settled") settled++; else unavailable++;
+          if (r.positionState === "settled") positionSettled++;
+        } catch { unavailable++; }
+      }));
+    }
+    summary.push({ sport, boardIncomplete, upcomingGames: upcoming.length, unmappedGames, invalidGameTimes,
+      teams: ids.length, attempted: selected.length, settled, unavailable, positionExpected: supportsCoachPositionEvidence(sport), positionSettled });
+  }
+  return summary;
+}

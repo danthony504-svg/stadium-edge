@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { COACH_EVIDENCE_SPORTS, describeCoachEvidenceWarm, EVIDENCE_WARM_FRESH_MS, type WarmSportSummary } from "../src/lib/coachEvidenceWarmStatus.js";
+import { rememberCoachSoccerLeagueHints, coachSoccerLeagueHint } from "../src/lib/coachSoccerLeagueHint.js";
+import { readEspnScoreboardCoverage } from "../src/lib/espnScoreboardCoverage.js";
+
+const now = 1_800_000_000_000;
+const rows = (): WarmSportSummary[] => COACH_EVIDENCE_SPORTS.map(sport => ({sport, boardIncomplete:false,
+  upcomingGames:1, unmappedGames:0, invalidGameTimes:0,teams:2,attempted:2,settled:2,unavailable:0,
+  positionExpected:sport !== "mlb",positionSettled:sport === "mlb" ? 0 : 2}));
+const describe = (summary = rows()) => describeCoachEvidenceWarm({ summary, completedAt:now },false,false,now);
+test("warm status distinguishes disabled, cold, failed, future and stale cycles", () => {
+  assert.equal(describeCoachEvidenceWarm(null,false,true,now).state,"not_started");
+  assert.equal(describeCoachEvidenceWarm(null,true,false,now).state,"disabled");
+  assert.equal(describeCoachEvidenceWarm({completedAt:now+1,summary:rows()},false,false,now).state,"stale");
+  assert.equal(describeCoachEvidenceWarm({completedAt:now-EVIDENCE_WARM_FRESH_MS-1,summary:rows()},false,true,now).state,"stale");
+  assert.equal(describeCoachEvidenceWarm({completedAt:now-1,summary:rows()},false,false,now,now).state,"failed");
+});
+test("real coverage reports ready samples and labels bounded rotations", () => {
+  assert.equal(describe().state,"sample_ready");
+  const summary = rows();
+  summary[0] = {...summary[0], teams:40} as WarmSportSummary;
+  assert.equal(describe(summary).state,"rotating_sample_ready");
+});
+test("missing, incomplete, unmapped, unavailable or position-missing coverage is not ready", () => {
+  assert.equal(describe(rows().slice(1)).state,"incomplete");
+  for (const patch of [{boardUnavailable:true}, {boardIncomplete:true}, {unmappedGames:1},
+    {invalidGameTimes:1}, {settled:1,unavailable:1}, {positionSettled:0}]) {
+    const summary = rows(); summary[0] = {...summary[0], ...patch} as WarmSportSummary;
+    assert.equal(describe(summary).state,"incomplete",JSON.stringify(patch));
+  }
+});
+test("idle requires all sport boards covered; MLB has no new position requirement", () => {
+  const idle = rows().map(r => ({...r,upcomingGames:0,teams:0,attempted:0,settled:0,positionSettled:0})) as WarmSportSummary[];
+  assert.equal(describe(idle).state,"no_upcoming_games");
+  idle[0] = {...idle[0],boardIncomplete:true} as WarmSportSummary;
+  assert.equal(describe(idle).state,"incomplete");
+});
+test("soccer path selection uses the verified nearest fixture, rejects unapproved paths and expires", () => {
+  const paths = ["soccer/uefa.champions","soccer/fra.1"];
+  rememberCoachSoccerLeagueHints([
+    {teamId:"913",path:paths[0]!,startsAt:now+20_000},
+    {teamId:"913",path:paths[1]!,startsAt:now+10_000},
+    {teamId:"914",path:"soccer/unknown",startsAt:now+10_000},
+    {teamId:"fake",path:paths[1]!,startsAt:now+10_000},
+  ],paths,now);
+  assert.equal(coachSoccerLeagueHint("913",now),paths[1]);
+  assert.equal(coachSoccerLeagueHint("914",now),undefined);
+  assert.equal(coachSoccerLeagueHint("fake",now),undefined);
+  assert.equal(coachSoccerLeagueHint("913",now+10_000),undefined);
+});
+test("coverage distinguishes verified empty days from partial errors and missing event arrays", async () => {
+  const days = ["20261225","20261226","20261227"];
+  const data = await readEspnScoreboardCoverage("soccer/fra.1",days,async url => {
+    if (url.includes(days[0]!)) return {events:[]};
+    if (url.includes(days[1]!)) throw Error("upstream failed");
+    return {};
+  });
+  assert.deepEqual(data,{events:[],verifiedDays:[days[0]]});
+  await assert.rejects(readEspnScoreboardCoverage("soccer/fra.1",days,async () => {throw Error("offline")}),/all_days_failed/);
+});
+
+test("real warmer cycle rotates bounded work, continues through board failures and preserves missing mapping",async()=>{
+  const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
+  const games=Array.from({length:20},(_,i)=>({startsAt:new Date(now+(i+1)*60_000).toISOString(),
+    homeTeamId:String(i*2+1),awayTeamId:String(i*2+2)}));
+  let active=0,peak=0;const seen=new Set<string>();
+  const deps={games:async(sport:string)=>{if(sport==="nfl")throw Error("offline");return {games,complete:true};},
+    warm:async(_sport:string,id:string)=>{seen.add(id);peak=Math.max(peak,++active);
+      await new Promise(r=>setImmediate(r));active--;return {state:"settled",positionState:"settled"};}};
+  const first=await runCoachEvidenceWarmCycle(deps,now,["nfl","nba"]);
+  assert.deepEqual(first[0],{sport:"nfl",boardUnavailable:true});
+  assert.deepEqual(first[1],{sport:"nba",boardIncomplete:false,upcomingGames:20,unmappedGames:0,invalidGameTimes:0,
+    teams:40,attempted:24,settled:24,unavailable:0,positionExpected:true,positionSettled:24});
+  await runCoachEvidenceWarmCycle(deps,now,["nba"]);
+  assert.equal(seen.size,40);assert.equal(peak,4);
+  const partial=await runCoachEvidenceWarmCycle({...deps,games:async()=>({complete:false,games:[
+    {startsAt:new Date(now+60_000).toISOString(),homeTeamId:"10",awayTeamId:null},
+    {startsAt:"bad",homeTeamId:"11",awayTeamId:"12"}]})},now,["nfl"]);
+  assert.deepEqual(partial[0],{sport:"nfl",boardIncomplete:true,upcomingGames:1,unmappedGames:1,invalidGameTimes:1,
+    teams:1,attempted:1,settled:1,unavailable:0,positionExpected:true,positionSettled:1});
+});

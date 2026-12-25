@@ -1,0 +1,27 @@
+/** Operational evidence warmer coverage only: never a pick count or a paid refresh. */
+export const COACH_EVIDENCE_SPORTS = ["nfl", "ncaaf", "nba", "wnba", "ncaab", "nhl", "soccer", "mlb"] as const;
+export const EVIDENCE_WARM_FRESH_MS = 45 * 60_000;
+export type WarmSportSummary = { sport: string; boardUnavailable: true } | {
+  sport: string; boardIncomplete: boolean; upcomingGames: number; unmappedGames: number;
+  invalidGameTimes: number; teams: number; attempted: number; settled: number;
+  unavailable: number; positionExpected: boolean; positionSettled: number;
+};
+export type WarmCycle = { completedAt: number; summary: WarmSportSummary[] };
+export function describeCoachEvidenceWarm(cycle: WarmCycle | null, disabled: boolean, running: boolean, now = Date.now(), lastFailedAt: number | null = null) {
+  const rows = cycle?.summary ?? [];
+  const missingSports = COACH_EVIDENCE_SPORTS.filter(s => !rows.some(r => r.sport === s));
+  const ageMs = cycle ? now - cycle.completedAt : null;
+  const gaps = rows.some(r => "boardUnavailable" in r || r.boardIncomplete || r.unmappedGames > 0 ||
+    r.invalidGameTimes > 0 || r.unavailable > 0 ||
+    (r.positionExpected && r.positionSettled !== r.attempted) ||
+    (r.teams > 0 && r.attempted === 0));
+  const active = rows.some(r => !("boardUnavailable" in r) && r.upcomingGames > 0);
+  const rotating = rows.some(r => !("boardUnavailable" in r) && r.attempted < r.teams);
+  const state = disabled ? "disabled" : lastFailedAt !== null && (!cycle || lastFailedAt >= cycle.completedAt) ? "failed" : !cycle ? "not_started" :
+    ageMs === null || ageMs < 0 || ageMs > EVIDENCE_WARM_FRESH_MS ? "stale" :
+    missingSports.length || gaps ? "incomplete" :
+    !active ? "no_upcoming_games" : rotating ? "rotating_sample_ready" : "sample_ready";
+  return { schema: "coach-evidence-warmer-v1", scope: "opponent_packs_only",
+    checkedAt: now, completedAt: cycle?.completedAt ?? null, maxAgeMs: EVIDENCE_WARM_FRESH_MS,
+    running, state, lastFailedAt, missingSports, bySport: rows };
+}

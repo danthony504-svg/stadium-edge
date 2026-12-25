@@ -37,3 +37,51 @@ test("published slate verifier continues rejecting incomplete and stale snapshot
   assert.equal(result.code, 0);
   assert.match(result.output, /PASS: published slate snapshot/);
 });
+
+const evidencePython = workflow.match(/python3 - "\$EVIDENCE_BODY" <<'PY'\n([\s\S]*?)\n          PY/)?.[1]
+  ?.split("\n").map(line => line.replace(/^ {10}/, "")).join("\n");
+assert.ok(evidencePython, "evidence workflow verifier must be found");
+function verifyEvidence(data: object) {
+  const directory = mkdtempSync(join(tmpdir(), "coach-evidence-verify-"));
+  try {
+    const file = join(directory,"response.json");
+    writeFileSync(file,JSON.stringify(data));
+    const result=spawnSync("python3",["-c",evidencePython!,file],{encoding:"utf8"});
+    if(result.error) throw result.error;
+    return {code:result.status,output:result.stdout+result.stderr};
+  } finally {rmSync(directory,{recursive:true,force:true});}
+}
+function healthyEvidence() {
+  return {schema:"coach-evidence-warmer-v1",scope:"opponent_packs_only",state:"sample_ready",
+    completedAt:Date.now()-1000,missingSports:[],bySport:["nfl","ncaaf","nba","wnba","ncaab","nhl","soccer","mlb"].map(sport=>({
+      sport,boardIncomplete:false,upcomingGames:1,unmappedGames:0,invalidGameTimes:0,teams:2,attempted:2,
+      settled:2,unavailable:0,positionExpected:sport!=="mlb",positionSettled:sport==="mlb"?0:2
+    }))};
+}
+test("scheduled workflow verifies evidence-only state, legacy is manual",()=>{
+  assert.match(workflow,/github.event_name != 'workflow_dispatch' \|\| inputs.verification_mode != 'legacy'/);
+  assert.match(workflow,/github.event_name == 'workflow_dispatch' && inputs.verification_mode == 'legacy'/);
+  assert.match(workflow,/api\/coach\/evidence-readiness/);
+  const r=verifyEvidence(healthyEvidence());
+  assert.equal(r.code,0,r.output);
+  assert.match(r.output,/not a full ticket/);
+});
+test("real missing evidence remains red even with HTTP 200 and a claimed healthy state",()=>{
+  const base=healthyEvidence();
+  assert.equal(verifyEvidence({...base,completedAt:Date.now()-46*60_000}).code,1);
+  assert.equal(verifyEvidence({...base,bySport:base.bySport.slice(1)}).code,1);
+  for(const patch of [{boardIncomplete:true},{unmappedGames:1},{settled:1,unavailable:1},{positionSettled:0},{attempted:0}]){
+    const rows=[...base.bySport];rows[0]={...rows[0]!,...patch};
+    assert.equal(verifyEvidence({...base,bySport:rows}).code,1,JSON.stringify(patch));
+  }
+  assert.equal(verifyEvidence({...base,state:"failed"}).code,1);
+});
+test("rotating and idle cycles are distinguished from complete coverage",()=>{
+  const base=healthyEvidence();
+  const rotating=[...base.bySport];rotating[0]={...rotating[0]!,teams:40};
+  const r=verifyEvidence({...base,state:"rotating_sample_ready",bySport:rotating});
+  assert.equal(r.code,0,r.output);assert.match(r.output,/not all teams/);
+  const idle=base.bySport.map(row=>({...row,upcomingGames:0,teams:0,attempted:0,settled:0,positionSettled:0}));
+  assert.equal(verifyEvidence({...base,state:"no_upcoming_games",bySport:idle}).code,0);
+  assert.equal(verifyEvidence({...base,state:"no_upcoming_games",bySport:idle.slice(0,7)}).code,1);
+});
