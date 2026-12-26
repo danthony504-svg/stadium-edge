@@ -1,7 +1,7 @@
 import { supportsCoachPositionEvidence } from "./coachPositionEvidence.js";
 import { COACH_EVIDENCE_SPORTS, type WarmSportSummary, type WarmTeamGap } from "./coachEvidenceWarmStatus.js";
 export type BoardGame = { startsAt: string; homeTeamId?: string | null; awayTeamId?: string | null };
-export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number};
+export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number;completedScheduleGames?:number};
 export type WarmDeps = {
   games: (sport: string) => Promise<BoardGame[] | { games: BoardGame[]; complete: boolean }>;
   peek?: (sport:string,id:string)=>Promise<WarmPackCheck>;
@@ -44,7 +44,10 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
     const positionExpected=supportsCoachPositionEvidence(sport);
     const teamGaps:WarmTeamGap[]=[];
     function recordGap(id:string,phase:"warm"|"cache",r:WarmPackCheck) {
-      if(r.state!=="settled")teamGaps.push({teamId:id,phase,reason:phase==="cache"?"cache_not_ready":"pack_unavailable"});
+      if(r.state!=="settled")teamGaps.push({teamId:id,phase,
+        ...(r.completedScheduleGames!==undefined&&Number.isInteger(r.completedScheduleGames)&&r.completedScheduleGames>=0&&r.completedScheduleGames<3
+          ? {reason:"schedule_sample_below_minimum" as const,completedScheduleGames:r.completedScheduleGames}
+          : {reason:phase==="cache"?"cache_not_ready":"pack_unavailable"})});
       else if(positionExpected&&r.positionState!=="settled")teamGaps.push({teamId:id,phase,
         reason:(r.maxPositionGames??0)>0?"position_sample_below_minimum":"position_unavailable",
         ...(r.maxPositionGames!==undefined?{maxPositionGames:r.maxPositionGames}:{})});
