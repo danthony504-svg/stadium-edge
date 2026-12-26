@@ -119,3 +119,17 @@ test("full-board gaps identify actual team IDs and distinguish position insuffic
  assert.equal(new Set(row.teamGaps?.map(g=>g.teamId)).size,28);
  assert.equal(describe([...rows().filter(r=>r.sport!=="nba"),row]).fullCoverageState,"incomplete");
 });
+
+
+test("a known thin provider schedule remains incomplete and distinct from an unknown upstream failure",async()=>{
+ const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
+ const summary=await runCoachEvidenceWarmCycle({games:async()=>[{startsAt:new Date(now+60000).toISOString(),homeTeamId:"1",awayTeamId:"2"}],
+   warm:async(_sport,id)=>({state:"unavailable",positionState:"unavailable",...(id==="1"?{completedScheduleGames:1}:{})})},now,["ncaab"]);
+ const row=summary[0]!;
+ assert.ok(!("boardUnavailable" in row));
+ assert.deepEqual(row.teamGaps,[
+  {teamId:"1",phase:"warm",reason:"schedule_sample_below_minimum",completedScheduleGames:1},
+  {teamId:"2",phase:"warm",reason:"pack_unavailable"},
+ ]);
+ assert.equal(describe([...rows().filter(r=>r.sport!=="ncaab"),row]).fullCoverageState,"incomplete");
+});
