@@ -71,7 +71,7 @@ test("7-leg reserved prop slots leave exactly 3 game-line preview capacity", () 
   assert.equal(nonPropCap, 3);
 });
 
-test("P0-blocked NCAAF game-line asks exit before loadScanInputs / slate sims", async () => {
+test("legacy P0 and explicit research-market holds precede loading; bare research NCAAF proceeds", async () => {
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const { dirname, join } = await import("node:path");
@@ -79,11 +79,25 @@ test("P0-blocked NCAAF game-line asks exit before loadScanInputs / slate sims", 
     join(dirname(fileURLToPath(import.meta.url)), "buildParlay.ts"),
     "utf8",
   );
-  assert.match(src, /ncaafGameLineAskIsP0Blocked/);
+  const { resolveCoachRequestMarketPolicy } = await import("./researchCollegeRequest.ts");
+  assert.match(src, /resolveCoachRequestMarketPolicy\(opts\.askText, opts\.priorUserTexts \?\? \[\], researchMode\)/);
   assert.match(src, /p0BlockedNcaafGameLineAskNote/);
-  const gateAt = src.indexOf("ncaafGameLineAskIsP0Blocked");
+  const gateAt = src.indexOf("if (requestPolicy.legacyCollegeBlock)");
+  const researchHoldAt = src.indexOf("if (requestPolicy.researchCollegeHeldOnly)");
   const loadAt = src.indexOf("await loadScanInputs");
-  assert.ok(gateAt > 0 && loadAt > gateAt, "P0 gate must precede loadScanInputs");
+  assert.ok(gateAt > 0 && loadAt > gateAt, "legacy P0 gate must precede loadScanInputs");
+  assert.ok(researchHoldAt > 0 && loadAt > researchHoldAt, "explicit research hold must precede loadScanInputs");
+  const ask = "8 leg college football";
+  assert.equal(resolveCoachRequestMarketPolicy(ask, [], false).legacyCollegeBlock, true);
+  const research = resolveCoachRequestMarketPolicy(ask, [], true);
+  assert.equal(research.legacyCollegeBlock, false);
+  assert.equal(research.researchCollegeHeldOnly, false);
+  assert.equal(research.allowNcaafPlayerProps, true);
+  assert.equal(research.moneylines, true);
+  assert.equal(resolveCoachRequestMarketPolicy("8 leg CFB spreads", [], true).researchCollegeHeldOnly, true);
+  assert.match(src, /propBoardGamesForScope\(oddsGames, requestPolicy\)/);
+  assert.match(src, /const collegeTeamPropPool = requestPolicy\.allowNcaafPlayerProps/);
+  assert.match(src, /moneylines: requestPolicy\.moneylines/);
 });
 
 test("replay: 6 leg NCAAF P0 gate + note is ask-only and sub-second", async () => {
