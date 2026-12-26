@@ -62,6 +62,50 @@ function valueFor(rule: Rule, labels: string[], stats: string[]): number | null 
   const result = values.reduce((sum, v) => sum + Number(v), 0);
   return Number.isSafeInteger(result) ? result : null;
 }
+/** ESPN's completed soccer summaries carry lineup stats in rosters, not
+ * boxscore.players. SUB has no verified role: use a distinct starter cohort,
+ * never assign a substitute the position of the player they replace. */
+export const SOCCER_STARTER_SOURCE = "ESPN completed opposing starting lineups; starters only (substitutes excluded)";
+function soccerStartingRole(position?: HistoricalPosition): string | null {
+  const p = position?.abbreviation?.trim().toUpperCase() ?? "";
+  if (p === "G" || p === "GK") return "GK";
+  if (/^(D|DF|CD(?:-[LR])?|CB|LB|RB|WB|LWB|RWB)$/.test(p)) return "D";
+  if (/^(M|MF|CM(?:-[LR])?|DM(?:-[LR])?|AM(?:-[LR])?|LM|RM)$/.test(p)) return "M";
+  if (/^(F|FW|CF(?:-[LR])?|ST|LW|RW)$/.test(p)) return "F";
+  return null;
+}
+function soccerStartingHistory(teamId: string, boxes: AllowanceBox[], cutoff: number): PositionThresholdRow[] {
+  const bins = new Map<string, PositionThresholdRow>(), seen = new Set<string>();
+  const fields = [["player_shots","totalShots"],["player_shots_on_target","shotsOnTarget"],["player_assists","goalAssists"]] as const;
+  for (const box of boxes) {
+    const id=box.header?.id,c=box.header?.competitions?.[0],date=c?.date,ids=c?.competitors?.map(t=>t.team?.id)??[];
+    if (!id || seen.has(id) || !date || !(Date.parse(date)<cutoff) || !c?.status?.type?.completed ||
+        ids.length!==2 || ids.some(x=>!x) || ids[0]===ids[1] || !ids.includes(teamId)) continue;
+    const opponent=box.rosters?.filter(t=>t.team?.id===ids.find(x=>x!==teamId))??[];
+    if (opponent.length!==1) continue;
+    const starters=opponent[0]!.roster?.filter(r=>r.starter===true)??[];
+    if (starters.length!==11 || new Set(starters.map(r=>r.athlete?.id)).size!==11) continue;
+    const stat=(r:typeof starters[number],name:string) => {
+      const cells=r.stats?.filter(x=>x.name===name)??[];
+      const v=cells[0]?.value;
+      return cells.length===1 && typeof v==="number" && Number.isSafeInteger(v) && v>=0 ? v:null;
+    };
+    const verified=starters.map(r=>({r,role:soccerStartingRole(r.position)}));
+    if (verified.some(({r,role})=>!r.athlete?.id || !role || stat(r,"appearances")!==1)) continue;
+    seen.add(id);
+    for (const [market,field] of fields) {
+      const values=verified.map(({r,role})=>({role,value:stat(r,field)}));
+      if (values.some(v=>v.value===null)) continue;
+      for (const position of ["GK","D","M","F"]) {
+        const entries=values.filter(v=>v.role===position).map(v=>v.value!);
+        if (!entries.length) continue;
+        const key=position+":"+market,row=bins.get(key)??{position,market,games:[]};
+        row.games.push({eventId:id,date,values:entries});bins.set(key,row);
+      }
+    }
+  }
+  return [...bins.values()].filter(r=>r.games.length>=3);
+}
 /** Observed player appearances only, never missing players treated as zero.
  * Football participation is category-specific; no inferred snaps or target share.
  * All records must belong to the verified opposing team in a completed game.
@@ -97,6 +141,12 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
       // Some completed-event rosters attach the role to the roster entry,
       // not the nested athlete. Conflicting roles still invalidate the sample.
       if (row.athlete?.id && row.position) addPosition({ id: row.athlete.id, position: row.position });
+    }
+    // ESPN leaders supply an explicit role for an exact same-event athlete.
+    // Never substitute a leader's statistics for the complete category.
+    if (football.has(sport)) {
+      const leaders=box.leaders?.filter(t=>t.team?.id===opponents[0]!.team?.id)??[];
+      if (leaders.length===1) for(const group of leaders[0]!.leaders??[]) for(const entry of group.leaders??[]) addPosition(entry.athlete);
     }
     for (const rule of rules) {
       const groups = (opponents[0]!.statistics ?? []).filter(g =>
@@ -150,13 +200,14 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
 export function buildCoachPositionEvidence(sport: string, teamId: string, boxes: AllowanceBox[], cutoff: number): PositionAllowance | null {
   if (!supportsCoachPositionEvidence(sport)) return null;
   let crosswalkUsed = false;
-  const thresholds = basketball.has(sport) ? positionThresholdHistory(boxes, teamId, cutoff) : aggregateCoachRoleHistory(sport, teamId, boxes, cutoff, (eventId, athleteId) => {
+  const lineup = sport === "soccer" && boxes.some(b=>b.rosters?.some(t=>t.roster?.some(r=>r.starter===true)));
+  const thresholds = lineup ? soccerStartingHistory(teamId,boxes,cutoff) : basketball.has(sport) ? positionThresholdHistory(boxes, teamId, cutoff) : aggregateCoachRoleHistory(sport, teamId, boxes, cutoff, (eventId, athleteId) => {
     const row = peekNflParticipation(eventId, athleteId);
     if (row && role(sport,row.position)) crosswalkUsed = true;
     return row;
   });
   return {
-    source: crosswalkUsed ? "ESPN completed opposing player box scores; historical position crosswalk: " + NFL_PARTICIPATION_SOURCE : "ESPN completed opposing player box scores",
+    source: lineup ? SOCCER_STARTER_SOURCE : crosswalkUsed ? "ESPN completed opposing player box scores; historical position crosswalk: " + NFL_PARTICIPATION_SOURCE : "ESPN completed opposing player box scores",
     receivedAt: new Date(cutoff).toISOString(),
     rows: basketball.has(sport) ? aggregatePositionAllowances(boxes, teamId, cutoff) : [],
     thresholds,

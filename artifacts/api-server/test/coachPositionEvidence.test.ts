@@ -112,3 +112,31 @@ test("NFL crosswalk repairs absent positions only for exact historical event and
   assert.equal(explicit.find(r=>r.position==="TE"&&r.market==="player_receptions")?.games.length,5);
   assert.equal(explicit.some(r=>r.position==="WR"),false);
 });
+
+test("real soccer lineup schema uses complete starters, not missing substitute roles",()=>{
+  const boxes=five([]);
+  for(const b of boxes) {
+    b.boxscore={};
+    b.rosters=[{team:{id:"OPP"},roster:[
+      ...["G","CD-L","CD-R","LB","RB","CM-L","CM-R","AM","LM","RM","F"].map((position,i)=>({
+        starter:true,athlete:{id:String(i)},position:{abbreviation:position},
+        stats:[{name:"appearances",value:1},{name:"totalShots",value:i},{name:"shotsOnTarget",value:0},{name:"goalAssists",value:0}]
+      })),
+      {starter:false,athlete:{id:"sub"},position:{abbreviation:"SUB"},stats:[{name:"appearances",value:1},{name:"totalShots",value:99}]}
+    ]}];
+  }
+  const pack=buildCoachPositionEvidence("soccer","DEF",boxes,cutoff)!;
+  assert.match(pack.source,/starters only/);
+  assert.deepEqual(pack.thresholds?.find(r=>r.position==="D"&&r.market==="player_shots")?.games[0]?.values,[1,2,3,4]);
+  assert.deepEqual(pack.thresholds?.find(r=>r.position==="F"&&r.market==="player_shots")?.games[0]?.values,[10]);
+  for(const b of boxes)b.rosters![0]!.roster![1]!.position={abbreviation:"UNKNOWN"};
+  assert.deepEqual(buildCoachPositionEvidence("soccer","DEF",boxes,cutoff)?.thresholds,[]);
+});
+
+test("same-event football leaders repair a role only when all category participants remain verified",()=>{
+  const boxes=five([{name:"passing",labels:["C/ATT","YDS"],athletes:[{athlete:{id:"q"},stats:["10/20","120"]}]}]);
+  for (const b of boxes)b.leaders=[{team:{id:"OPP"},leaders:[{leaders:[{athlete:{id:"q",position:{abbreviation:"QB"}}}]}]}];
+  assert.equal(buildCoachPositionEvidence("ncaaf","DEF",boxes,cutoff)?.thresholds?.find(r=>r.position==="QB"&&r.market==="player_pass_yds")?.games.length,5);
+  for (const b of boxes)b.boxscore!.players![0]!.statistics![0]!.athletes!.push({athlete:{id:"unknown"},stats:["1/1","3"]});
+  assert.deepEqual(buildCoachPositionEvidence("ncaaf","DEF",boxes,cutoff)?.thresholds,[]);
+});

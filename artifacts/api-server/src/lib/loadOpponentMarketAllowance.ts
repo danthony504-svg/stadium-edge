@@ -1,3 +1,4 @@
+import { enrichFootballEventRoster } from "./coachFootballEventRoster.js";
 import { coachSoccerLeagueHint } from "./coachSoccerLeagueHint.js";
 import { cacheGet } from "./store.js";
 import { cachedJson, ESPN_SPORT_PATHS } from "./sports.js";
@@ -8,7 +9,7 @@ import type { AllowanceBox, PositionAllowance } from "./positionAllowance.js";
 
 type Pack = { rows: MarketAllowanceRow[]; positionAllowances: PositionAllowance | null };
 type State = "settled" | "pending" | "unavailable";
-type PackResult = Pack & { state: State; positionState: State };
+export type PackResult = Pack & { state: State; positionState: State };
 const ready = new Map<string, { expires: number; pack: Pack }>();
 const pending = new Map<string, Promise<Pack>>();
 const MAX_ACTIVE = 8;
@@ -29,6 +30,29 @@ function bounded<T>(run: () => Promise<T>): Promise<T> {
 }
 const empty: Pack = { rows: [], positionAllowances: null };
 
+function coachOpponentKey(sport:string,teamId:string,ownProduction=false) {
+  const withPositions=!ownProduction&&supportsCoachPositionEvidence(sport);
+  const baseKey=sport+":"+teamId+(ownProduction?":production":"");
+  const path=(sport==="soccer"?coachSoccerLeagueHint(teamId):undefined)??ESPN_SPORT_PATHS[sport];
+  const key=sport==="soccer"?baseKey+":"+path:sport==="nfl"&&withPositions&&hasWarmNflParticipation()?baseKey+":nflverse":baseKey;
+  const version=withPositions&&["nfl","ncaaf","soccer"].includes(sport)?"v9":"v8";
+  return {baseKey,path,key,version,cacheKey:`opponent-markets:${key}:${version}`};
+}
+/** Readiness requires at least one usable five-game position row per team.
+ * This is pack coverage, not a guarantee of a usable row for every market. */
+export function coachWarmPackStatus(pack:Pack) {
+  const p=pack.positionAllowances;
+  const positionReady=pack.rows.length>0 && Boolean(p?.thresholds?.some(row=>row.games.filter(g=>g.values.length>0).length>=5) ||
+    p?.rows.some(row=>row.games>=5));
+  return {state:pack.rows.length?"settled":"unavailable",positionState:positionReady?"settled":"unavailable"};
+}
+/** A cache-only read, never enqueues work or calls a data provider. */
+export async function peekCoachOpponentMarketAllowance(sport:string,teamId:string) {
+  const {cacheKey}=coachOpponentKey(sport,teamId);
+  const pack=await cacheGet<Pack>(cacheKey).catch(()=>undefined);
+  return coachWarmPackStatus(pack??empty);
+}
+
 /** Coach gets cached evidence immediately; cold work prewarms in background, not on ticket's critical path. */
 export async function opponentMarketAllowance(sport: string, teamId: string, wait = false, ownProduction = false): Promise<MarketAllowanceRow[]> {
   return (await opponentMarketAllowanceWithState(sport, teamId, wait, ownProduction)).rows;
@@ -43,21 +67,16 @@ export async function opponentMarketAllowanceWithState(
       Boolean(pack.positionAllowances?.thresholds?.length || pack.positionAllowances?.rows.length))
       ? positionState : "unavailable" });
   if (!opponentMarketRules(sport).length) return result(empty, "unavailable");
-  const baseKey = sport + ":" + teamId + (ownProduction ? ":production" : "");
-  // Soccer's default is UCL, but a verified scoreboard can place the team
-  // in another supported competition. Keep separate cache entries so a
-  // UCL miss cannot suppress a real domestic-league history.
-  const path = (sport === "soccer" ? coachSoccerLeagueHint(teamId) : undefined) ?? ESPN_SPORT_PATHS[sport];
-  const key = sport === "soccer" ? baseKey + ":" + path : sport === "nfl" && withPositions && hasWarmNflParticipation() ? baseKey + ":nflverse" : baseKey;
+  const {baseKey,path,key,version,cacheKey}=coachOpponentKey(sport,teamId,ownProduction);
   const old = ready.get(key);
   if (old && old.expires > Date.now() && old.pack.rows.length) return result(old.pack, "settled");
   const legacyKey = `opponent-markets:${baseKey}:v5`;
-  const cacheKey = `opponent-markets:${key}:v8`;
   const shared = await cacheGet<Pack>(cacheKey).catch(() => undefined);
   if (shared?.rows.length) return result(shared, "settled");
   // The old team cache remains usable during rollout; do not expose an empty
   // board solely because a new positional pack has not been populated yet.
-  const prior = (key !== baseKey && sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v8`).catch(() => undefined) : undefined)
+  const prior = (version === "v9" ? await cacheGet<Pack>(`opponent-markets:${key}:v8`).catch(() => undefined) : undefined)
+    ?? (key !== baseKey && sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v8`).catch(() => undefined) : undefined)
     ?? await cacheGet<Pack>(`opponent-markets:${key}:v7`).catch(() => undefined)
     ?? (sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v7`).catch(() => undefined) : undefined)
     ?? (sport === "soccer" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v7`).catch(() => undefined) : undefined)
@@ -90,7 +109,14 @@ export async function opponentMarketAllowanceWithState(
         try {
           const prefix = sport === "nhl" ? "nhl-shot-box" : sport === "soccer" ? `opponent-box:${sport}:${path}` : `opponent-box:${sport}`;
           const b = await cachedJson<MarketAllowanceBox & AllowanceBox>(`${prefix}:${e.id}:v1`, 6*60*60*1000, () => read(`https://site.api.espn.com/apis/site/v2/sports/${path}/summary?event=${encodeURIComponent(e.id!)}`) as Promise<MarketAllowanceBox & AllowanceBox>);
-          return b.header?.id === e.id ? b : {};
+          if (b.header?.id !== e.id) return {};
+          if (withPositions && (sport === "ncaaf" || (sport === "nfl" && !hasWarmNflParticipation()))) {
+            try {
+              const enriched=await enrichFootballEventRoster(sport,teamId,b,(url,key,ttl)=>cachedJson(key,ttl,()=>read(url)));
+              return {...b,rosters:enriched.rosters};
+            } catch { /* optional official roster must not discard the box */ }
+          }
+          return b;
         } catch { return {}; }
       })));
       const rows = aggregateOpponentMarkets(sport, teamId, boxes, now, ownProduction);

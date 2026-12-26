@@ -1,4 +1,4 @@
-import { opponentMarketAllowanceWithState } from "./loadOpponentMarketAllowance.js";
+import { opponentMarketAllowanceWithState, peekCoachOpponentMarketAllowance, coachWarmPackStatus } from "./loadOpponentMarketAllowance.js";
 import { logger } from "./logger.js";
 import { COACH_EVIDENCE_SPORTS, describeCoachEvidenceWarm, type WarmCycle } from "./coachEvidenceWarmStatus.js";
 
@@ -20,7 +20,8 @@ const defaults: WarmDeps = {
     if (!Array.isArray(rows)) throw new Error("board response invalid");
     return { games: rows as BoardGame[], complete: response.headers.get("x-coach-evidence-board-complete") === "1" };
   },
-  warm: (sport, id) => opponentMarketAllowanceWithState(sport, id, true),
+  warm: async (sport, id) => coachWarmPackStatus(await opponentMarketAllowanceWithState(sport, id, true)),
+  peek: peekCoachOpponentMarketAllowance,
 };
 /** ESPN and opt-in NFLverse, independent of the paid-odds switches. No user requests or
  * frozen tickets; rotate bounded work so busy slates are not starved. */

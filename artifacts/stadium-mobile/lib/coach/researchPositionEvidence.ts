@@ -42,7 +42,8 @@ export function researchPositionEvidence(opts: {
       !Number.isFinite(line)) return absent("verified position-specific matchup unavailable");
   const market = opts.market.replace(/_alternate$/, "");
   const rows = pack.thresholds?.filter(row => row.market === market && row.position === position) ?? [];
-  const posName = sport === "soccer" ? position : sport === "nhl" && position === "F" ? "forwards"
+  const starterCohort = sport === "soccer" && pack.source === "ESPN completed opposing starting lineups; starters only (substitutes excluded)";
+  const posName = sport === "soccer" ? (starterCohort ? ({ GK: "starting goalkeepers", D: "starting defenders", M: "starting midfielders", F: "starting forwards" } as Record<string,string>)[position] ?? position : position) : sport === "nhl" && position === "F" ? "forwards"
     : basketball.has(sport) && position === "F" ? "forwards (F/SF/PF grouped)" : labels[position] ?? position;
   const stat = market.replace(/^player_/, "").replaceAll("_", " ").replace("rush yds", "rushing yards")
     .replace("pass yds", "passing yards").replace("reception yds", "receiving yards");
@@ -67,7 +68,7 @@ export function researchPositionEvidence(opts: {
         // small samples; never reinterpret it as EV, probability, or a gate.
         const support = observed.reduce((sum, game) => sum + game.values.reduce((n, value) =>
           n + (value === line ? 0 : (side === "Over" ? value > line : value < line) ? 1 : -1), 0) / game.values.length, 0) / gamesCount;
-        rankAdjustment = 2 * support * gamesCount / (gamesCount + 5);
+        rankAdjustment = starterCohort ? 0 : 2 * support * gamesCount / (gamesCount + 5);
 
         used.push(`opponent vs ${posName}: ${fmt(values.reduce((sum,v)=>sum+v,0)/values.length)} ${stat} per recorded player entry (${gamesCount} games, ${values.length} entries; ${pack.source})`);
         used.push(`${clears}/${values.length} opposing ${posName} entries were ${side} ${line} ${stat}${pushes ? ` (${pushes} equal to line)` : ""}; historical sample, not this player's win probability`);

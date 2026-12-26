@@ -65,7 +65,7 @@ jobs:
           completed = data.get("completedAt")
           if type(completed) is not int or not 0 <= time.time()*1000 - completed <= 45*60_000:
               fail("No fresh completed evidence warm cycle")
-          fields = ("upcomingGames", "unmappedGames", "invalidGameTimes", "teams", "attempted", "settled", "unavailable", "positionSettled")
+          fields = ("upcomingGames", "unmappedGames", "invalidGameTimes", "teams", "attempted", "settled", "unavailable", "positionSettled", "cachedUnattempted", "cachedPositionUnattempted")
           gaps = False
           active = False
           rotating = False
@@ -79,7 +79,9 @@ jobs:
               if type(row.get("boardIncomplete")) is not bool or row.get("positionExpected") is not (row["sport"] != "mlb"):
                   fail("Missing evidence coverage metadata")
               if not (row["attempted"] <= row["teams"] and row["settled"] + row["unavailable"] == row["attempted"]
-                      and row["positionSettled"] <= row["attempted"] and row["unmappedGames"] <= row["upcomingGames"]):
+                      and row["positionSettled"] <= row["attempted"] and row["unmappedGames"] <= row["upcomingGames"]
+                      and row["cachedUnattempted"] <= row["teams"] - row["attempted"]
+                      and row["cachedPositionUnattempted"] <= row["cachedUnattempted"]):
                   fail("Evidence counters do not reconcile")
               active |= row["upcomingGames"] > 0
               rotating |= row["attempted"] < row["teams"]
@@ -91,9 +93,12 @@ jobs:
           expected = "no_upcoming_games" if not active else "rotating_sample_ready" if rotating else "sample_ready"
           if data.get("state") != expected:
               fail("Warmer is disabled, failed, stale or status contradicts counters")
-          if rotating:
-              print("::warning::Bounded rotating sample only; not all teams were checked this cycle")
-          print("PASS: evidence warmer sample checked; not a full ticket, quote, prop-cache or ledger verification")
+          if data.get("fullCoverageState") != "complete" or any(
+              row["settled"] + row["cachedUnattempted"] != row["teams"] or
+              (row["positionExpected"] and row["positionSettled"] + row["cachedPositionUnattempted"] != row["teams"])
+              for row in rows):
+              fail("Full-board evidence pack coverage incomplete or unverified; rotating sample alone is insufficient")
+          print("PASS: full-board evidence pack coverage checked; not a full ticket, quote, prop-cache or ledger verification")
           PY
 
       - name: Verify production slate snapshot (legacy only)
@@ -216,3 +221,4 @@ jobs:
           PY
 
           echo "coach slate verify: done"
+
