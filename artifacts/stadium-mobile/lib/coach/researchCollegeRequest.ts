@@ -8,7 +8,7 @@ import { ncaafGameLineAskIsP0Blocked } from "../coachP0UnvalidatedTotals.ts";
 // request and "run line" is not interpreted as the batter_runs stat.
 const MONEYLINE = String.raw`(?:money[-\s]*lines?|ml)`;
 const PROPS = String.raw`(?:(?:player[-\s]+)?props?)`;
-const TOTAL = String.raw`(?:(?:game[-\s]+|team[-\s]+)?totals?|over\s*(?:\/|or|and)\s*under|o\s*\/\s*u)`;
+const TOTAL = String.raw`(?:(?:(?:game|team)[-\s]+totals?|totals?(?![-\s]+bases?\b))|over\s*(?:\/|or|and)\s*under|o\s*\/\s*u)`;
 const HELD = String.raw`(?:${TOTAL}|(?:game[-\s]+|team[-\s]+)?spreads?|handicaps?|puck[-\s]*lines?|run[-\s]*lines?|team[-\s]+props?|btts|both\s+teams?\s+to\s+score|draw\s*no\s*bet|dnb|double\s+chance|method\s+of\s+(?:victory|win)|fight\s+(?:to\s+go\s+the\s+distance|winner\s+by\s+method)|set\s+(?:winner|betting)|correct\s+score)`;
 const GAME_LINES = String.raw`(?:(?:game|team)[-\s]*lines?|sides?)`;
 const PERIOD = /\b(?:quarters?|periods?|innings?|q[1-4]|[1-4]q|[12]h|h[12]|f[1-9]|p[1-3]|[1-3]p|race[-\s]+to|(?:first|second|1st|2nd)\s+half|half\s+(?:money[-\s]*lines?|ml|spreads?|totals?|props?)|(?:first|1st)\s+(?:five|5)\b|(?:set|round)\s*\d+|(?:first|second|third|1st|2nd|3rd)\s+(?:set|round))\b/i;
