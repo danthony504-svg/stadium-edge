@@ -233,7 +233,7 @@ test("verified position matchup is attached to the correct research card without
   assert.match(missing.note, /position-specific matchup still loading/);
 });
 
-test("verified position-specific history changes the ranking but cannot qualify thin form", () => {
+test("verified adverse position-specific history holds candidates and cannot qualify thin form", () => {
   const prop2 = { ...prop, athleteId: "2", player: "Other Player", position: "C" };
   const history = { ...propsInput.history, "Other Player#2": propsInput.history["Fixture Player#1"]! };
   const defense = propsInput.defense["nba#18"]!;
@@ -253,7 +253,9 @@ test("verified position-specific history changes the ranking but cannot qualify 
   assert.match(selectResearchTicket(withPosition(20,10)).picks[0]!.pick, /Fixture Player/);
   const thin = withPosition(10,20);
   thin.history = { ...history, "Other Player#2": { recent: history["Other Player#2"].recent!.slice(0,4) } };
-  assert.match(selectResearchTicket(thin).picks[0]!.pick, /Fixture Player/);
+  const held = selectResearchTicket(thin);
+  assert.equal(held.picks.length,0);
+  assert.match(held.note,/verified position matchup conflicts with selected side/);
 });
 
 test("verified NFL offensive snaps include observed zeros, source and sample; malformed data never invents snaps", () => {
