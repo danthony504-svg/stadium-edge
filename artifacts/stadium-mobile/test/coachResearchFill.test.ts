@@ -382,3 +382,19 @@ test("individual sport period and method requests cannot be silently replaced wi
     assert.equal(p.moneylines, false, ask);
   }
 });
+
+test("MLB total bases stays a named player market, not a held game total", () => {
+  const single = resolveCoachRequestMarketPolicy("5 leg MLB total bases", [], true);
+  assert.equal(single.moneylines, false);
+  assert.equal(single.gameLinesOnly, false);
+  assert.equal(single.heldMarketRequested, false);
+  assert.deepEqual(single.constraint.allowedMarketKeys, ["batter_total_bases"]);
+  const mixed = resolveCoachRequestMarketPolicy("5 leg MLB ML and total bases", [], true);
+  assert.equal(mixed.moneylines, true);
+  assert.equal(mixed.requireMix, true);
+  assert.deepEqual(mixed.constraint.allowedMarketKeys, ["batter_total_bases"]);
+  const held = resolveCoachRequestMarketPolicy("5 leg MLB totals and total bases", [], true);
+  assert.equal(held.moneylines, false);
+  assert.equal(held.heldMarketRequested, true);
+  assert.deepEqual(held.constraint.allowedMarketKeys, ["batter_total_bases"]);
+});
