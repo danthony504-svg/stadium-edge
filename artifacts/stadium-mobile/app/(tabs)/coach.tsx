@@ -30,6 +30,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/components/AppHeader";
+import { CoachPlayerStatus } from "@/components/coach/CoachPlayerStatus";
+import { coachPlayerStatusIdentity } from "@/lib/coach/playerStatus";
 import { CoachBuildProgress } from "@/components/coach/CoachBuildProgress";
 import {
   PickCard,
@@ -145,6 +147,8 @@ export default function CoachScreen() {
       text: "Ask for a parlay, value bet, or matchup. Picks are grounded in tonight's real odds — never invented.",
     },
   ]);
+  const [statusPick,setStatusPick] = useState<ParsedPick | null>(null);
+  useEffect(() => { if (!coachPremiumUnlocked || !isSignedIn) setStatusPick(null); }, [coachPremiumUnlocked,isSignedIn]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [expandedHeldLines, setExpandedHeldLines] = useState<string | null>(null);
@@ -1303,7 +1307,7 @@ export default function CoachScreen() {
                         } : undefined}
                         hideReadout={item.researchOnlyMode}
                         freeCoachPreview={isFreeTwoLegCoachPreview(item.requestedLegs)}
-                        onPress={item.researchOnlyMode ? undefined : statsHandlerFor(pick)}
+                        onPress={item.researchOnlyMode ? (coachPlayerStatusIdentity(pick) ? (coachPremiumUnlocked && isSignedIn ? () => setStatusPick(pick) : () => sub?.openSoftPaywall(COACH_PREMIUM_FEATURE_LABEL)) : undefined) : statsHandlerFor(pick)}
                         lockPickDetails={freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).showSubscribeToReveal}
                         allowSlipActions={!item.researchOnly && item.responseKind !== "nleg_ticket" && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).allowSlipActions}
                       />
@@ -1588,6 +1592,7 @@ export default function CoachScreen() {
         </>
         ) : null}
       </KeyboardAvoidingView>
+      {statusPick && coachPremiumUnlocked && isSignedIn ? <CoachPlayerStatus pick={statusPick} onClose={() => setStatusPick(null)} /> : null}
     </View>
   );
 }
