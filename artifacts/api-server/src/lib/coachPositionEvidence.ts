@@ -1,5 +1,7 @@
-import { aggregatePositionAllowances, type AllowanceBox, type PositionAllowance } from "./positionAllowance.js";
+import { aggregatePositionAllowances, type AllowanceBox, type PositionAllowance, type HistoricalPosition } from "./positionAllowance.js";
 import { positionThresholdHistory, type PositionThresholdRow } from "./positionThresholdHistory.js";
+
+import { peekNflParticipation, NFL_PARTICIPATION_SOURCE, type NflParticipation } from "./coachNflParticipation.js";
 
 const basketball = new Set(["nba", "wnba", "ncaab"]);
 const football = new Set(["nfl", "ncaaf"]);
@@ -34,9 +36,15 @@ const soccerRules: Rule[] = [
 function role(sport: string, raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const p = raw.trim().toUpperCase();
-  if (football.has(sport)) return p === "HB" ? "RB" : /^(QB|RB|FB|WR|TE)$/.test(p) ? p : null;
+  if (football.has(sport)) {
+    const aliases: Record<string,string> = {"QUARTERBACK":"QB","RUNNING BACK":"RB","HALFBACK":"RB","FULLBACK":"FB","WIDE RECEIVER":"WR","TIGHT END":"TE","HB":"RB","OFFENSIVE TACKLE":"OT","OFFENSIVE GUARD":"OG","CENTER":"C","KICKER":"K","PUNTER":"P","LINEBACKER":"LB","CORNERBACK":"CB","SAFETY":"S","DEFENSIVE END":"DE","DEFENSIVE TACKLE":"DT"};
+    return aliases[p] ?? (/^(QB|RB|FB|WR|TE|OL|OT|OG|C|G|T|K|P|LS|LB|ILB|OLB|MLB|CB|DB|S|FS|SS|DE|DT|DL|NT|EDGE)$/.test(p) ? p : null);
+  }
   if (sport === "nhl") return /^(C|LW|RW|W|F|D)$/.test(p) ? p : null;
-  if (sport === "soccer") return /^(GK|D|DF|CB|LB|RB|WB|M|MF|CM|DM|AM|LM|RM|F|FW|ST|CF|LW|RW)$/.test(p) ? p : null;
+  if (sport === "soccer") {
+    const aliases: Record<string,string> = {"DF":"D","MF":"M","FW":"F","GOALKEEPER":"GK","DEFENDER":"D","MIDFIELDER":"M","FORWARD":"F","CENTRE BACK":"CB","CENTER BACK":"CB","LEFT BACK":"LB","RIGHT BACK":"RB","STRIKER":"ST","CENTRE FORWARD":"CF","CENTER FORWARD":"CF","LEFT WING":"LW","RIGHT WING":"RW"};
+    return aliases[p] ?? (/^(GK|D|DF|CB|LB|RB|WB|M|MF|CM|DM|AM|LM|RM|F|FW|ST|CF|LW|RW)$/.test(p) ? p : null);
+  }
   return null;
 }
 function cell(labels: string[], stats: string[], aliases: string[]): string | null {
@@ -58,7 +66,7 @@ function valueFor(rule: Rule, labels: string[], stats: string[]): number | null 
  * Football participation is category-specific; no inferred snaps or target share.
  * All records must belong to the verified opposing team in a completed game.
  */
-export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: AllowanceBox[], cutoff: number): PositionThresholdRow[] {
+export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: AllowanceBox[], cutoff: number, participation: (eventId: string, athleteId: string) => NflParticipation | undefined = peekNflParticipation): PositionThresholdRow[] {
   const rules = football.has(sport) ? footballRules : sport === "nhl" ? hockeyRules : sport === "soccer" ? soccerRules : [];
   const bins = new Map<string, PositionThresholdRow>();
   const seen = new Set<string>();
@@ -73,11 +81,14 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
     // Position is sometimes absent in an individual stat group. Only recover
     // it from the same completed event and same verified opposing team/athlete.
     const positions = new Map<string, Set<string>>();
-    const addPosition = (athlete?: {id?: string; position?: {abbreviation?: string}}) => {
-      const pos = role(sport, athlete?.position?.abbreviation);
-      if (!athlete?.id || !pos) return;
+    const addPosition = (athlete?: {id?: string; position?: HistoricalPosition}) => {
+      if (!athlete?.id) return;
       const set = positions.get(athlete.id) ?? new Set<string>();
-      set.add(pos); positions.set(athlete.id, set);
+      for (const value of [athlete.position?.abbreviation, athlete.position?.name, athlete.position?.displayName]) {
+        const pos = role(sport, value);
+        if (pos) set.add(pos);
+      }
+      positions.set(athlete.id, set);
     };
     for (const group of opponents[0]!.statistics ?? []) for (const a of group.athletes ?? []) addPosition(a.athlete);
     const roster = box.rosters?.filter(r => r.team?.id === opponents[0]!.team?.id) ?? [];
@@ -107,7 +118,13 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
           const aid = a.athlete?.id;
           // Unmapped players and ambiguous stats make this market's sample
           // incomplete; never use the rest of that game's partial denominator.
-          const known = aid ? positions.get(aid) : undefined;
+          const known = aid ? new Set(positions.get(aid) ?? []) : undefined;
+          // Only repair absent historical roles from an independently verified
+          // completed-event athlete mapping. Never overwrite ESPN evidence.
+          if (sport === "nfl" && aid && known?.size === 0) {
+            const observed = role(sport, participation(id, aid)?.position);
+            if (observed) known.add(observed);
+          }
           const pos = known?.size === 1 ? [...known][0] : null;
           const stat = valueFor(rule, group.labels ?? [], a.stats ?? []);
           if (!aid || athleteIds.has(aid) || !pos || stat == null) { valid = false; break; }
@@ -132,10 +149,16 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
 
 export function buildCoachPositionEvidence(sport: string, teamId: string, boxes: AllowanceBox[], cutoff: number): PositionAllowance | null {
   if (!supportsCoachPositionEvidence(sport)) return null;
+  let crosswalkUsed = false;
+  const thresholds = basketball.has(sport) ? positionThresholdHistory(boxes, teamId, cutoff) : aggregateCoachRoleHistory(sport, teamId, boxes, cutoff, (eventId, athleteId) => {
+    const row = peekNflParticipation(eventId, athleteId);
+    if (row && role(sport,row.position)) crosswalkUsed = true;
+    return row;
+  });
   return {
-    source: "ESPN completed opposing player box scores",
+    source: crosswalkUsed ? "ESPN completed opposing player box scores; historical position crosswalk: " + NFL_PARTICIPATION_SOURCE : "ESPN completed opposing player box scores",
     receivedAt: new Date(cutoff).toISOString(),
     rows: basketball.has(sport) ? aggregatePositionAllowances(boxes, teamId, cutoff) : [],
-    thresholds: basketball.has(sport) ? positionThresholdHistory(boxes, teamId, cutoff) : aggregateCoachRoleHistory(sport, teamId, boxes, cutoff),
+    thresholds,
   };
 }

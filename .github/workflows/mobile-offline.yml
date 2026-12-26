@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  nfl-public-source:
+    name: NFL historical participation source validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Verify public CSV download and exact joins (no paid odds)
+        working-directory: artifacts/api-server
+        run: node --import ./test/register-hooks.mjs test/coachNflParticipation.live.ts
+
   api-offline:
     name: API offline suite
     runs-on: ubuntu-latest

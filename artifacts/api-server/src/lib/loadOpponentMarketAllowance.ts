@@ -3,6 +3,7 @@ import { cacheGet } from "./store.js";
 import { cachedJson, ESPN_SPORT_PATHS } from "./sports.js";
 import { aggregateOpponentMarkets, opponentMarketRules, type MarketAllowanceBox, type MarketAllowanceRow } from "./opponentMarketAllowance.js";
 import { buildCoachPositionEvidence, supportsCoachPositionEvidence } from "./coachPositionEvidence.js";
+import { hasWarmNflParticipation } from "./coachNflParticipation.js";
 import type { AllowanceBox, PositionAllowance } from "./positionAllowance.js";
 
 type Pack = { rows: MarketAllowanceRow[]; positionAllowances: PositionAllowance | null };
@@ -47,16 +48,19 @@ export async function opponentMarketAllowanceWithState(
   // in another supported competition. Keep separate cache entries so a
   // UCL miss cannot suppress a real domestic-league history.
   const path = (sport === "soccer" ? coachSoccerLeagueHint(teamId) : undefined) ?? ESPN_SPORT_PATHS[sport];
-  const key = sport === "soccer" ? baseKey + ":" + path : baseKey;
+  const key = sport === "soccer" ? baseKey + ":" + path : sport === "nfl" && withPositions && hasWarmNflParticipation() ? baseKey + ":nflverse" : baseKey;
   const old = ready.get(key);
   if (old && old.expires > Date.now() && old.pack.rows.length) return result(old.pack, "settled");
   const legacyKey = `opponent-markets:${baseKey}:v5`;
-  const cacheKey = `opponent-markets:${key}:v7`;
+  const cacheKey = `opponent-markets:${key}:v8`;
   const shared = await cacheGet<Pack>(cacheKey).catch(() => undefined);
   if (shared?.rows.length) return result(shared, "settled");
   // The old team cache remains usable during rollout; do not expose an empty
   // board solely because a new positional pack has not been populated yet.
-  const prior = (sport === "soccer" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v7`).catch(() => undefined) : undefined)
+  const prior = (key !== baseKey && sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v8`).catch(() => undefined) : undefined)
+    ?? await cacheGet<Pack>(`opponent-markets:${key}:v7`).catch(() => undefined)
+    ?? (sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v7`).catch(() => undefined) : undefined)
+    ?? (sport === "soccer" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v7`).catch(() => undefined) : undefined)
     ?? await cacheGet<Pack>(`opponent-markets:${baseKey}:v6`).catch(() => undefined);
   const legacy = prior?.rows?.length ? prior.rows : await cacheGet<MarketAllowanceRow[]>(legacyKey).catch(() => undefined);
   if (!withPositions && legacy?.length) return result({ rows: legacy, positionAllowances: null }, "settled");

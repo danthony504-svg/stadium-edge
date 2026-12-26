@@ -29,6 +29,7 @@
  * Never reuse across wrong player/sport. Opponent filter applied at read time.
  */
 
+import { withNflSnapStats } from "./coachNflParticipation.js";
 import { ESPN_SPORT_PATHS, cachedJson } from "./sports.js";
 import type { PlayerHistoryShape } from "./monteCarloBuild.js";
 import { withInflightCoalesce } from "./propSimDedicatedStore.js";
@@ -364,7 +365,7 @@ export function toEnrichmentHistory(
       opponentName: g.opponentName,
       opponentId: g.opponentId,
       isHome: g.isHome,
-      stats: g.stats,
+      stats: withNflSnapStats(auth.sport,g.eventId,auth.athleteId,g.date,g.stats),
     })),
     vsOpponent: vsOpponent.map((g) => ({
       date: g.date,

@@ -12,11 +12,14 @@ function positionFor(sport: string, raw: string | null | undefined): string | nu
   if (basketball.has(sport)) return /^(PG|SG|SF|PF|C|G|F)$/.test(p) ? p : null;
   if (football.has(sport)) return p === "HB" ? "RB" : /^(QB|RB|FB|WR|TE)$/.test(p) ? p : null;
   if (sport === "nhl") return /^(C|LW|RW|W|F|D)$/.test(p) ? p : null;
-  if (sport === "soccer") return /^(GK|D|DF|CB|LB|RB|WB|M|MF|CM|DM|AM|LM|RM|F|FW|ST|CF|LW|RW)$/.test(p) ? p : null;
+  if (sport === "soccer") {
+    const aliases: Record<string,string> = { DF: "D", MF: "M", FW: "F" };
+    return aliases[p] ?? (/^(GK|D|CB|LB|RB|WB|M|CM|DM|AM|LM|RM|F|ST|CF|LW|RW)$/.test(p) ? p : null);
+  }
   return null;
 }
-type Evidence = { used: string[]; thin: string[] };
-const absent = (why: string): Evidence => ({ used: [], thin: [why] });
+type Evidence = { used: string[]; thin: string[]; rankAdjustment: number };
+const absent = (why: string): Evidence => ({ used: [], thin: [why], rankAdjustment: 0 });
 const fmt = (n: number) => Number(n.toFixed(2)).toString();
 
 /** Optional observed positional context, not an individual forecast or a new
@@ -45,6 +48,7 @@ export function researchPositionEvidence(opts: {
     .replace("pass yds", "passing yards").replace("reception yds", "receiving yards");
   const used: string[] = [];
   let gamesCount = 0;
+  let rankAdjustment = 0;
   if (rows.length === 1) {
     const games = rows[0]!.games;
     const signed = football.has(sport) && ["player_pass_yds","player_rush_yds","player_reception_yds"].includes(market);
@@ -58,6 +62,13 @@ export function researchPositionEvidence(opts: {
       if (gamesCount >= minimumGames && values.length) {
         const clears = values.filter(v => side === "Over" ? v > line : v < line).length;
         const pushes = values.filter(v => v === line).length;
+        // Equal weight per completed game, not per player entry. Pushes are
+        // neutral. Shrink the bounded descriptive tie-break toward zero for
+        // small samples; never reinterpret it as EV, probability, or a gate.
+        const support = observed.reduce((sum, game) => sum + game.values.reduce((n, value) =>
+          n + (value === line ? 0 : (side === "Over" ? value > line : value < line) ? 1 : -1), 0) / game.values.length, 0) / gamesCount;
+        rankAdjustment = 2 * support * gamesCount / (gamesCount + 5);
+
         used.push(`opponent vs ${posName}: ${fmt(values.reduce((sum,v)=>sum+v,0)/values.length)} ${stat} per recorded player entry (${gamesCount} games, ${values.length} entries; ${pack.source})`);
         used.push(`${clears}/${values.length} opposing ${posName} entries were ${side} ${line} ${stat}${pushes ? ` (${pushes} equal to line)` : ""}; historical sample, not this player's win probability`);
       }
@@ -74,7 +85,7 @@ export function researchPositionEvidence(opts: {
     const r = rateRows[0]!;
     used.push(`opponent vs ${posName}: ${fmt(r.per36)} ${stat} per 36 pooled minutes (${r.games} games, ${r.appearances} appearances; ${pack.source})`);
   }
-  return used.length ? { used, thin: [] } : absent(gamesCount > 0
+  return used.length ? { used, thin: [], rankAdjustment } : absent(gamesCount > 0
     ? `position-specific matchup sample: ${gamesCount}/${minimumGames} required games; team-wide context only`
     : "verified position-specific matchup unavailable for this market; team-wide context only");
 }
