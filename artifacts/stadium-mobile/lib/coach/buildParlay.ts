@@ -1,6 +1,6 @@
 import { createCoachPropFunnel, type CoachPropFunnel, type CoachPropFunnelRecorder } from "../coachPropFunnel.ts";
 import { researchTimeoutDetails } from "./researchTimeout.ts";
-import { resolveCoachRequestMarketPolicy, RESEARCH_COLLEGE_HELD_NOTE } from "./researchCollegeRequest.ts";
+import { resolveCoachRequestMarketPolicy, RESEARCH_COLLEGE_HELD_NOTE, RESEARCH_MARKET_HELD_NOTE, RESEARCH_NO_ALLOWED_MARKETS_NOTE } from "./researchCollegeRequest.ts";
 import { researchEventBindings, verifiedResearchPropBinding } from "./researchBindings.ts";
 import { coachResearchOnlyEnabled, RESEARCH_RANKING_NOTICE, selectResearchTicket } from "./researchOnly.ts";
 import { countLoadedPregameGames, describeShortfall } from "../coachShortfallReason.ts";
@@ -512,9 +512,11 @@ async function buildCoachParlayImpl(opts: {
   // Explicit unsupported market asks still receive an honest hold, before I/O.
   {
     const requestPolicy = resolveCoachRequestMarketPolicy(opts.askText, opts.priorUserTexts ?? [], researchMode);
-    if (requestPolicy.researchCollegeHeldOnly) {
+    if (requestPolicy.researchHeldOnly) {
       markCoachPhase(timing, "terminal");
-      return { picks: [], note: RESEARCH_COLLEGE_HELD_NOTE, scan: null, timedOut: false,
+      return { picks: [], note: requestPolicy.heldMarketRequested
+        ? (requestPolicy.researchCollege ? RESEARCH_COLLEGE_HELD_NOTE : RESEARCH_MARKET_HELD_NOTE)
+        : RESEARCH_NO_ALLOWED_MARKETS_NOTE, scan: null, timedOut: false,
         propPoolSize: 0, reliabilityRequestId: coachRelRequestId, timing, perf };
     }
     if (requestPolicy.legacyCollegeBlock) {
@@ -661,7 +663,7 @@ async function buildCoachParlayImpl(opts: {
     ? inputs.liveOdds.filter((r) => marketFamily(r.market) !== "total")
     : inputs.liveOdds;
   const postedGameLines = [...scanRealOdds, ...scanLiveOdds];
-  if (!requestPolicy.researchCollege && gameLinesOnly && postedGameLines.length > 0 &&
+  if (!researchMode && gameLinesOnly && postedGameLines.length > 0 &&
       postedGameLines.every(line => coachLineHoldReason(line) === "check_line")) {
     return {
       picks: [], note: "No eligible game lines are posted for this request.",
@@ -949,7 +951,7 @@ async function buildCoachParlayImpl(opts: {
       gameCap: terminalSeatCaps ? target : legsPerGameCap,
       propCap: terminalSeatCaps?.maxProps,
       gameLineCap: terminalSeatCaps?.maxGameEventLines,
-      requireMix: !satisfiesExplicitGamePropMix(opts.askText, []),
+      requireMix: requestPolicy.requireMix,
       maxGames: marketConstraint.maxGames,
       preScreenDrops: researchPreScreenDrops,
       includeProps: !gameLinesOnly,
@@ -960,10 +962,12 @@ async function buildCoachParlayImpl(opts: {
           games: countLoadedPregameGames(inputs.oddsGamesBeforeTeamFilter, askSportScope.allowedSports),
           sports: askSportScope.allowedSports.length === DEFAULT_SPORTS.length ? [] : askSportScope.allowedSports,
           maxLegsPerGame: (gameLinesOnly ? 0 : terminalSeatCaps?.maxProps ?? maxPropsPerGame(target))
-            + (propsOnly ? 0 : terminalSeatCaps?.maxGameEventLines ?? maxLegsPerGame(target, legsPerGameCap)),
+            + (!requestPolicy.moneylines ? 0 : terminalSeatCaps?.maxGameEventLines ?? maxLegsPerGame(target, legsPerGameCap)),
         } : undefined,
     });
-    return { ...result, scan: null, timedOut: false, propPoolSize, propFunnel,
+    return { ...result, note: requestPolicy.heldMarketRequested
+      ? [result.note, RESEARCH_MARKET_HELD_NOTE].join("\n\n") : result.note,
+      scan: null, timedOut: false, propPoolSize, propFunnel,
       deliveryStatus: propBoardPauseMessage(inputs.propBoardHealth) || undefined,
       timing, reliabilityRequestId: coachRelRequestId };
   }
@@ -2392,4 +2396,5 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
   } finally { closed = true; releaseAudit(); release(); }
   });
 }
+
 

@@ -83,7 +83,7 @@ test("legacy P0 and explicit research-market holds precede loading; bare researc
   assert.match(src, /resolveCoachRequestMarketPolicy\(opts\.askText, opts\.priorUserTexts \?\? \[\], researchMode\)/);
   assert.match(src, /p0BlockedNcaafGameLineAskNote/);
   const gateAt = src.indexOf("if (requestPolicy.legacyCollegeBlock)");
-  const researchHoldAt = src.indexOf("if (requestPolicy.researchCollegeHeldOnly)");
+  const researchHoldAt = src.indexOf("if (requestPolicy.researchHeldOnly)");
   const loadAt = src.indexOf("await loadScanInputs");
   assert.ok(gateAt > 0 && loadAt > gateAt, "legacy P0 gate must precede loadScanInputs");
   assert.ok(researchHoldAt > 0 && loadAt > researchHoldAt, "explicit research hold must precede loadScanInputs");
@@ -211,3 +211,4 @@ test("Coach's actual builder must preserve free 2-leg target, never force a 3-le
   assert.match(src, /const target = Math\.max\(1, Math\.min\(opts\.requestedLegs \|\| 6, 15\)\)/);
   assert.doesNotMatch(src, /Math\.max\(3, Math\.min\(opts\.requestedLegs/);
 });
+
