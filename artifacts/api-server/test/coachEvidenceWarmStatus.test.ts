@@ -95,3 +95,27 @@ test("bounded rotation does not imply complete board coverage; only fresh cache 
  const old=rows();old[0]={...old[0],teams:40} as WarmSportSummary;
  assert.equal(describe(old).fullCoverageState,"unverified");
 });
+
+test("cache-only full-board checks reuse a live serving pack but reject expired local entries",async()=>{
+ const {readFreshWarmPack}=await import("../src/lib/coachEvidenceWarmCycle.js");
+ let calls=0;const shared=async()=>{calls++;return "shared";};
+ assert.equal(await readFreshWarmPack({expires:now+1,pack:"local"},shared,now),"local");
+ assert.equal(calls,0);
+ assert.equal(await readFreshWarmPack({expires:now,pack:"expired"},shared,now),"shared");
+ assert.equal(calls,1);
+ assert.equal(await readFreshWarmPack(undefined,async()=>undefined,now),undefined);
+});
+test("full-board gaps identify actual team IDs and distinguish position insufficiency and cache absence",async()=>{
+ const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
+ const games=Array.from({length:14},(_,i)=>({startsAt:new Date(now+60000).toISOString(),homeTeamId:String(2*i+1),awayTeamId:String(2*i+2)}));
+ const summary=await runCoachEvidenceWarmCycle({games:async()=>games,
+   warm:async()=>({state:"settled",positionState:"unavailable",maxPositionGames:4}),
+   peek:async()=>({state:"unavailable",positionState:"unavailable"})},now,["nba"]);
+ const row=summary[0]!;
+ assert.ok(!("boardUnavailable" in row));
+ assert.equal(row.teamGaps?.length,28);
+ assert.equal(row.teamGaps?.filter(g=>g.reason==="position_sample_below_minimum"&&g.maxPositionGames===4).length,24);
+ assert.equal(row.teamGaps?.filter(g=>g.reason==="cache_not_ready").length,4);
+ assert.equal(new Set(row.teamGaps?.map(g=>g.teamId)).size,28);
+ assert.equal(describe([...rows().filter(r=>r.sport!=="nba"),row]).fullCoverageState,"incomplete");
+});
