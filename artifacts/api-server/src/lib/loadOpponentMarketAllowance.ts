@@ -43,7 +43,7 @@ function coachOpponentKey(sport:string,teamId:string,ownProduction=false) {
   const baseKey=sport+":"+teamId+(ownProduction?":production":"");
   const path=(sport==="soccer"?coachSoccerLeagueHint(teamId):undefined)??ESPN_SPORT_PATHS[sport];
   const key=sport==="soccer"?baseKey+":"+path:sport==="nfl"&&withPositions&&hasWarmNflParticipation()?baseKey+":nflverse":baseKey;
-  const version=withPositions&&sport==="ncaaf"?"v11":withPositions&&["nfl","soccer"].includes(sport)?"v10":"v8";
+  const version=withPositions&&sport==="ncaaf"?"v11":withPositions&&["nfl","soccer"].includes(sport)?"v10":withPositions&&["nba","wnba","ncaab"].includes(sport)?"v12":"v8";
   return {baseKey,path,key,version,cacheKey:`opponent-markets:${key}:${version}`};
 }
 /** Readiness requires at least one usable five-game position row per team.
