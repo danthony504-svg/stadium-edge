@@ -1,3 +1,4 @@
+import { resolveBasketballPosition, type HistoricalPosition } from "./positionAllowance.js";
 import { ESPN_SPORT_PATHS, cachedJson } from "./sports.js";
 
 export const normalizePlayerName = (s: string) =>
@@ -8,7 +9,7 @@ type RosterAthlete = {
   fullName?: string;
   displayName?: string;
   headshot?: { href?: string } | string;
-  position?: { abbreviation?: string };
+  position?: HistoricalPosition;
 };
 type EspnRoster = {
   athletes?: Array<RosterAthlete | { items?: RosterAthlete[]; position?: string }>;
@@ -55,7 +56,7 @@ export async function fetchGameRoster(
       const href = typeof a.headshot === "string" ? a.headshot : a.headshot?.href;
       entries.push({
         name,
-        position: a.position?.abbreviation ?? null,
+        position: ["nba","wnba","ncaab","ncaaw"].includes(sport) ? resolveBasketballPosition(a.position) : a.position?.abbreviation ?? null,
         headshot: href ?? null,
         athleteId: a.id != null ? String(a.id) : null,
         teamId,
