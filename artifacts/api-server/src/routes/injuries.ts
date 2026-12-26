@@ -12,7 +12,8 @@ type RawInjuries = {
     displayName?: string;
     abbreviation?: string;
     injuries?: Array<{
-      athlete?: { displayName?: string; position?: { abbreviation?: string } };
+      date?: string;
+      athlete?: { id?: string | number; displayName?: string; position?: { abbreviation?: string } };
       status?: string;
       details?: { detail?: string; type?: string; returnDate?: string };
       shortComment?: string;
@@ -51,8 +52,10 @@ router.get("/sports/injuries", async (req, res): Promise<void> => {
       teamAbbr: team.abbreviation ?? "",
       entries: (team.injuries ?? []).map((i) => ({
         player: i.athlete?.displayName ?? "Unknown",
+        athleteId: i.athlete?.id != null && /^\d+$/.test(String(i.athlete.id)) ? String(i.athlete.id) : null,
+        reportedAt: i.date && Number.isFinite(Date.parse(i.date)) ? i.date : null,
         position: i.athlete?.position?.abbreviation ?? null,
-        status: i.status ?? "Day-To-Day",
+        status: i.status?.trim() || "Unknown",
         description:
           i.shortComment ??
           i.details?.detail ??
@@ -61,7 +64,11 @@ router.get("/sports/injuries", async (req, res): Promise<void> => {
       })),
     }));
 
-    res.json(GetInjuriesResponse.parse(out));
+    // Validate the existing response contract; preserve optional verified identity metadata.
+    const validated = GetInjuriesResponse.parse(out);
+    res.json(validated.map((team, ti) => ({ ...team, entries: team.entries.map((entry, ei) => ({
+      ...entry, athleteId: out[ti]?.entries[ei]?.athleteId ?? null, reportedAt: out[ti]?.entries[ei]?.reportedAt ?? null,
+    })) })));
   } catch (err) {
     req.log.error({ err }, "Failed to fetch injuries");
     res.json([]);
