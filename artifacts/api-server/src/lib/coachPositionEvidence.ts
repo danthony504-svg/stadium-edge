@@ -159,6 +159,13 @@ export function aggregateCoachRoleHistory(sport: string, teamId: string, boxes: 
       for (const group of groups) {
         for (const a of group.athletes ?? []) {
           if (a.didNotPlay) continue;
+          // ESPN football player groups also include administrative " Team"
+          // rows (negative synthetic ID, no athlete position). They are not
+          // player appearances. An unknown real athlete still invalidates
+          // that market/game; never drop a positive-ID or named player.
+          if (football.has(sport) && /^-\d+$/.test(a.athlete?.id??"") &&
+              a.athlete?.displayName?.trim()==="Team" &&
+              !a.athlete?.position && !positions.get(a.athlete.id!)?.size) continue;
           if (sport === "nhl" || sport === "soccer") {
             const time = cell(group.labels ?? [], a.stats ?? [], sport === "nhl" ? ["TOI"] : ["MIN", "minutes"]);
             if (time == null || !/^\d+(?::[0-5]\d|\.\d+)?$/.test(time)) { valid = false; break; }
