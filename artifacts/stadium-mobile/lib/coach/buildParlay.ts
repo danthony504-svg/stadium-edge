@@ -1,5 +1,6 @@
 import { createCoachPropFunnel, type CoachPropFunnel, type CoachPropFunnelRecorder } from "../coachPropFunnel.ts";
 import { researchTimeoutDetails } from "./researchTimeout.ts";
+import { resolveCoachRequestMarketPolicy, RESEARCH_COLLEGE_HELD_NOTE } from "./researchCollegeRequest.ts";
 import { researchEventBindings, verifiedResearchPropBinding } from "./researchBindings.ts";
 import { coachResearchOnlyEnabled, RESEARCH_RANKING_NOTICE, selectResearchTicket } from "./researchOnly.ts";
 import { countLoadedPregameGames, describeShortfall } from "../coachShortfallReason.ts";
@@ -102,7 +103,6 @@ import { applyDeliveryGroundingGate } from "@/lib/coachDeliveryGrounding";
 import { revalidateCoachTerminalDeliveryPicks } from "@/lib/coachTicketHold";
 import {
   BLOCKED_UNVALIDATED_MARKET_REASON,
-  ncaafGameLineAskIsP0Blocked,
   p0BlockedNcaafGameLineAskNote,
   P0_UNVALIDATED_NCAAF_GAME_LINE_REASON,
 } from "@/lib/coachP0UnvalidatedTotals";
@@ -152,7 +152,6 @@ import {
 import {
   filterPicksByAllowedSports,
   filterPoolByAllowedSports,
-  hardLockedSportsFromAsk,
   resolveImmutableAskSportScope,
 } from "@/lib/coachAskSportScope";
 import {
@@ -361,12 +360,9 @@ export async function loadScanInputs(
   }
   const realOdds = realOddsFromOddsGames(oddsGames);
   onPartialBoard?.({ espnGames, oddsGames, realOdds, sports, prioritySports, slateDay });
-  const constraint = parseCoachAskMarketConstraint(askText, priorUserTexts);
-  const gameLinesOnly = constraint.gameLinesOnly && !constraint.propsOnly;
-  const propOddsGames = propBoardGamesForScope(oddsGames, {
-    gameLinesOnly,
-    allowNcaafPlayerProps: askAllowsNcaafPlayerProps(askText),
-  });
+  const requestPolicy = resolveCoachRequestMarketPolicy(askText, priorUserTexts, coachResearchOnlyEnabled());
+  const constraint = requestPolicy.constraint;
+  const propOddsGames = propBoardGamesForScope(oddsGames, requestPolicy);
   const propFunnelRecorder = createCoachPropFunnel();
   let propBoardHealth: CoachPropBoardHealth | undefined;
   const observePropHealth = (health: CoachPropBoardHealth) => { propBoardHealth = health; onPropBoardHealth?.(health); };
@@ -512,26 +508,18 @@ async function buildCoachParlayImpl(opts: {
     };
   };
 
-  // Ask-only gate — before loadScanInputs / slate sims. Bare "6 leg NCAAF" /
-  // "8 leg college" is gameLinesOnly + NCAAF-locked; every FG market is P0
-  // while NCAAF_GAME_LINE_SIM_VALIDATED=false, so waiting on slate sims only stalls.
+  // Research uses posted evidence, never the retired simulated college line gate.
+  // Explicit unsupported market asks still receive an honest hold, before I/O.
   {
-    const earlyConstraint = parseCoachAskMarketConstraint(
-      opts.askText,
-      opts.priorUserTexts ?? [],
-    );
-    const earlyPropsOnly = earlyConstraint.propsOnly;
-    const earlyGameLinesOnly = earlyConstraint.gameLinesOnly && !earlyPropsOnly;
-    const earlyLockedSports = hardLockedSportsFromAsk(opts.askText);
-    if (
-      ncaafGameLineAskIsP0Blocked({
-        gameLinesOnly: earlyGameLinesOnly,
-        lockedSports: earlyLockedSports,
-      })
-    ) {
-      opts.onStatus?.(researchMode ? "College game lines are held." : "College game lines blocked (unvalidated simulation)…");
-      // Short fixed copy only — no long clarification / quality-bar wording.
-      const note = researchMode ? "College game lines are held for this request." : sanitizeCoachUserNote(p0BlockedNcaafGameLineAskNote(target));
+    const requestPolicy = resolveCoachRequestMarketPolicy(opts.askText, opts.priorUserTexts ?? [], researchMode);
+    if (requestPolicy.researchCollegeHeldOnly) {
+      markCoachPhase(timing, "terminal");
+      return { picks: [], note: RESEARCH_COLLEGE_HELD_NOTE, scan: null, timedOut: false,
+        propPoolSize: 0, reliabilityRequestId: coachRelRequestId, timing, perf };
+    }
+    if (requestPolicy.legacyCollegeBlock) {
+      opts.onStatus?.("College game lines blocked (unvalidated simulation)…");
+      const note = sanitizeCoachUserNote(p0BlockedNcaafGameLineAskNote(target));
       markCoachPhase(timing, "terminal");
       reportPassReliability({
         requestId: coachRelRequestId,
@@ -655,10 +643,8 @@ async function buildCoachParlayImpl(opts: {
 
   // Yards asks ("rushing and passing yards") → props-only + market allowlist.
   // Does not change hold/delivery — only which markets enter the scan pool.
-  const marketConstraint = parseCoachAskMarketConstraint(
-    opts.askText,
-    opts.priorUserTexts ?? [],
-  );
+  const requestPolicy = resolveCoachRequestMarketPolicy(opts.askText, opts.priorUserTexts ?? [], researchMode);
+  const marketConstraint = requestPolicy.constraint;
   const scanPropPool = filterPropPoolByAskMarkets(
     inputs.propPool,
     marketConstraint.allowedMarketKeys,
@@ -675,7 +661,7 @@ async function buildCoachParlayImpl(opts: {
     ? inputs.liveOdds.filter((r) => marketFamily(r.market) !== "total")
     : inputs.liveOdds;
   const postedGameLines = [...scanRealOdds, ...scanLiveOdds];
-  if (gameLinesOnly && postedGameLines.length > 0 &&
+  if (!requestPolicy.researchCollege && gameLinesOnly && postedGameLines.length > 0 &&
       postedGameLines.every(line => coachLineHoldReason(line) === "check_line")) {
     return {
       picks: [], note: "No eligible game lines are posted for this request.",
@@ -697,11 +683,10 @@ async function buildCoachParlayImpl(opts: {
   });
   // Game-lines-only asks skip the prop board entirely.
   const constrainedPropPool = gameLinesOnly ? [] : scanPropPool;
-  // College books mostly post team markets — drop NCAAF player props unless
-  // the ask named yards / TD / player props (mixed "soccer and college" still
-  // keeps soccer props; only CFB player rows are stripped — even on props-only
-  // soccer paths that would otherwise pull CFB yards from the board).
-  const collegeTeamPropPool = askAllowsNcaafPlayerProps(opts.askText)
+  // Use the same request policy at load and selection. Bare research-only
+  // college asks admit college props; legacy and explicit game-line asks retain
+  // their existing restrictions.
+  const collegeTeamPropPool = requestPolicy.allowNcaafPlayerProps
     ? constrainedPropPool
     : filterNcaafPlayerPropsUnlessAsked(constrainedPropPool, opts.askText);
   // Immutable league belt — explicit NFL/NCAAF never admit the other league;
@@ -960,8 +945,7 @@ async function buildCoachParlayImpl(opts: {
       history: earlyHistory,
       injuries: injuryPack.injuriesBySport,
       matchups: matchupHistoryRaw,
-      moneylines: !propsOnly && filterPicksByAskMarketConstraint(
-        [{ market: "Moneyline", game: "", pick: "", odds: 100 }], marketConstraint).length > 0,
+      moneylines: requestPolicy.moneylines,
       gameCap: terminalSeatCaps ? target : legsPerGameCap,
       propCap: terminalSeatCaps?.maxProps,
       gameLineCap: terminalSeatCaps?.maxGameEventLines,
@@ -2010,7 +1994,7 @@ export async function buildCoachParlay(opts: Parameters<typeof buildCoachParlayI
       timing,
       loadedLines: (capture.board?.realOdds?.length ?? 0) + (capture.board?.propPool?.length ?? 0),
       requested: target,
-      propsOnly: parseCoachAskMarketConstraint(opts.askText).propsOnly,
+      propsOnly: resolveCoachRequestMarketPolicy(opts.askText, opts.priorUserTexts ?? [], true).constraint.propsOnly,
       intro,
     });
     try {

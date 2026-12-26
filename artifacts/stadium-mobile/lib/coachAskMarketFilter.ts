@@ -297,6 +297,7 @@ function hasSoccerSpecialAsk(t: string): boolean {
 export function parseCoachAskMarketConstraint(
   text: string | null | undefined,
   priorUserTexts: string[] = [],
+  options: { researchOnly?: boolean } = {},
 ): CoachAskMarketConstraint {
   const t = normalizeCoachLegTypos(String(text ?? "").trim());
   const empty: CoachAskMarketConstraint = {
@@ -311,9 +312,9 @@ export function parseCoachAskMarketConstraint(
   const maxGames = parseMaxGamesFromAsk(t);
   const excludeTotals = wantsNoTotalsAsk(t);
   // No O/U / no totals → game lines only (ML / puck line / spread), never props fill.
-  // College bare asks also default here via wantsGameLinesOnlyAsk — but an
+  // Legacy college bare asks default here via wantsGameLinesOnlyAsk — but an
   // explicit market-family lock below takes precedence over that automatic default.
-  const gameLinesOnly = wantsGameLinesOnlyAsk(t) || excludeTotals;
+  const gameLinesOnly = wantsGameLinesOnlyAsk(t, options) || excludeTotals;
   const fullGameOnly = /\bfull[-\s]+games?\b/i.test(t);
 
   // Explicit single/multi-stat lock (all sports) — shared with server chat.
@@ -493,7 +494,7 @@ export function wantsNoTotalsAsk(text: string | null | undefined): boolean {
 }
 
 /** "no player props" / "without props" / "game lines only" — not "props only". */
-export function wantsGameLinesOnlyAsk(text: string | null | undefined): boolean {
+export function wantsGameLinesOnlyAsk(text: string | null | undefined, options: { researchOnly?: boolean } = {}): boolean {
   const t = String(text ?? "").toLowerCase();
   if (!t) return false;
   if (wantsNoTotalsAsk(t)) return true;
@@ -510,10 +511,10 @@ export function wantsGameLinesOnlyAsk(text: string | null | undefined): boolean 
   const namesGameMarket = /\b(?:spreads?|money\s*lines?|ml|totals?|puck\s*lines?|run\s*lines?|handicaps?)\b/i.test(t);
   const namesProps = /\b(?:player|props?)\b/i.test(t) || !!matchExplicitMarketLocks(t);
   if (namesGameMarket && !namesProps) return true;
-  // Phone: college books post team spreads / totals / Q lines — not player
+  // Legacy simulation path: college books generally post team spreads / totals / Q lines — not player
   // yards. Bare "8 leg college" / "8 leg Collage" / NCAAF → game lines only
   // unless the user named player props. Mixed "soccer and college" stays off.
-  if (askIsCollegeFootballOnly(t) && !askAllowsNcaafPlayerProps(t)) return true;
+  if (!options.researchOnly && askIsCollegeFootballOnly(t) && !askAllowsNcaafPlayerProps(t)) return true;
   return false;
 }
 
