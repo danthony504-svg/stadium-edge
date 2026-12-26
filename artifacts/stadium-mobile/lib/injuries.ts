@@ -45,14 +45,22 @@ export type InjuryLookup =
 export function findPlayerInjury(
   teams: InjuryTeam[] | undefined,
   player: string,
+  athleteId?: string | null,
 ): InjuryLookup {
   if (!teams || !player) return { status: "none" };
   const target = norm(player);
   if (!target) return { status: "none" };
+  const all = teams.flatMap(t => t.entries);
+  if (athleteId) {
+    const exact = all.filter(e => e.athleteId === athleteId);
+    if (exact.length === 1) return { status: "found", entry: exact[0]! };
+    if (exact.length > 1) return { status: "ambiguous" };
+    if (all.some(e => norm(e.player) === target && e.athleteId && e.athleteId !== athleteId)) return { status: "ambiguous" };
+  }
   const matches: InjuryEntry[] = [];
   for (const t of teams) {
     for (const e of t.entries) {
-      if (norm(e.player) === target) matches.push(e);
+      if (norm(e.player) === target && (!athleteId || !e.athleteId)) matches.push(e);
     }
   }
   if (matches.length === 0) return { status: "none" };
@@ -85,13 +93,14 @@ export function injuriesForMatchup(
 export type InjuryTone = "out" | "doubt" | "ok";
 export function injuryTone(status: string): InjuryTone {
   const s = status.toLowerCase();
-  if (/probable|active|available/.test(s)) return "ok";
   if (
-    /\bout\b|injured reserve|\bir\b|\bil\b|suspend|inactive|doubtful|10-day|15-day|60-day|season/.test(
+    /\bout\b|injured reserve|\bir\b|\bil\b|suspend|inactive|unavailable|not available|doubtful|10-day|15-day|60-day|season/.test(
       s,
     )
   )
     return "out";
+  if (/questionable|day.to.day|game.time|not active/.test(s)) return "doubt";
+  if (/\b(probable|active|available)\b/.test(s)) return "ok";
   return "doubt";
 }
 
@@ -114,16 +123,16 @@ export type InjurySeverity = {
 };
 export function friendlyInjury(status: string): InjurySeverity {
   const s = status.toLowerCase();
-  if (/probable|\bactive\b|available/.test(s))
-    return { label: "Probable", tier: "ok", severity: 0 };
   if (/season|60-?day|injured reserve|\bir\b|out for (the )?season/.test(s))
     return { label: "Out Long-Term", tier: "long", severity: 3 };
-  if (/\bout\b|10-?day|15-?day|doubtful|suspend|inactive|\bil\b|\bdl\b/.test(s))
+  if (/\bout\b|10-?day|15-?day|doubtful|suspend|inactive|unavailable|not available|\bil\b|\bdl\b/.test(s))
     return { label: "Out", tier: "out", severity: 2 };
   if (/day-?to-?day|questionable|game-?time/.test(s))
     return { label: "Questionable", tier: "quest", severity: 1 };
   if (/bereavement|paternity|personal|family|illness|covid|\brest\b/.test(s))
     return { label: "Unavailable", tier: "quest", severity: 1 };
+  if (/\bprobable\b/.test(s)) return { label: "Probable", tier: "ok", severity: 0 };
+  if (/\b(active|available)\b/.test(s)) return { label: status, tier: "ok", severity: 0 };
   // On the report but unrecognised — show ESPN's own wording, treat as short.
   return { label: status, tier: "quest", severity: 1 };
 }
