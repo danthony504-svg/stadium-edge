@@ -5,6 +5,10 @@ import { createCoachPropAudit } from "../lib/coachPropAudit.ts";
 import { createCandidateTracking, trackCandidateAudit } from "../lib/coachCandidateTracking.ts";
 import { researchEventBindings, verifiedResearchPropBinding } from "../lib/coach/researchBindings.ts";
 import type { EspnGame, OddsGame, PropPoolEntry } from "../lib/api.ts";
+import { resolveCoachRequestMarketPolicy, RESEARCH_COLLEGE_HELD_NOTE } from "../lib/coach/researchCollegeRequest.ts";
+import { propBoardGamesForScope } from "../lib/coach/propPoolPolicy.ts";
+import { resolveImmutableAskSportScope, filterPoolByAllowedSports } from "../lib/coachAskSportScope.ts";
+import { filterPropPoolByAskMarkets } from "../lib/coachAskMarketFilter.ts";
 
 type ResearchInput = Parameters<typeof selectResearchTicket>[0];
 const now = Date.now();
@@ -159,3 +163,103 @@ for (const target of [5, 10, 15, 30]) {
     assert.equal(report.omittedObservations,0);
   });
 }
+
+function collegeRequest(input: ResearchInput, ask: string): ResearchInput {
+  const policy = resolveCoachRequestMarketPolicy(ask, [], true);
+  assert.equal(policy.legacyCollegeBlock, false);
+  assert.equal(policy.researchCollegeHeldOnly, false);
+  const scope = { allowedSports: resolveImmutableAskSportScope({ askText: ask, boardSports: ["ncaaf", "nfl"] }) };
+  const oddsGames = filterPoolByAllowedSports(input.oddsGames, scope);
+  const propGames = new Set(propBoardGamesForScope(oddsGames, policy).map(game => game.id));
+  const props = filterPropPoolByAskMarkets(input.props.filter(row => propGames.has(row.eventId!)),
+    policy.constraint.allowedMarketKeys, policy.constraint);
+  return { ...input, oddsGames, props, moneylines: policy.moneylines, includeProps: !policy.gameLinesOnly };
+}
+
+for (const target of [5, 8, 10, 15]) {
+  test(`bare ${target}-leg college research loads verified props and never invokes the legacy hold (synthetic)`, () => {
+    const ask = `${target} leg college football`;
+    const policy = resolveCoachRequestMarketPolicy(ask, [], true);
+    assert.equal(policy.gameLinesOnly, false);
+    assert.equal(policy.allowNcaafPlayerProps, true);
+    assert.equal(policy.moneylines, true);
+    // NFL decoy: the actual immutable league policy must keep it out.
+    const input = collegeRequest(fixture(["ncaaf", "ncaaf", "ncaaf", "ncaaf", "nfl"], target), ask);
+    assert.equal(input.oddsGames.length, 4);
+    assert.ok(input.props.every(row => row.sport === "ncaaf"));
+    check(input, target, Math.ceil(target / 4));
+  });
+}
+test("legacy college simulation guard remains; research respects aliases, no-prop and named-market scopes", () => {
+  for (const ask of ["8 leg CFB", "8 leg NCAAF", "8 leg college", "8 leg collage football"]) {
+    assert.equal(resolveCoachRequestMarketPolicy(ask, [], false).legacyCollegeBlock, true);
+    const research = resolveCoachRequestMarketPolicy(ask, [], true);
+    assert.equal(research.legacyCollegeBlock, false);
+    assert.equal(research.allowNcaafPlayerProps, true);
+    assert.equal(research.moneylines, true);
+  }
+  for (const ask of ["8 leg college football moneylines only", "8 leg CFB no player props", "8 leg NCAAF game lines only", "8 leg NCAAF no totals"]) {
+    const policy = resolveCoachRequestMarketPolicy(ask, [], true);
+    assert.equal(policy.gameLinesOnly, true, ask);
+    assert.equal(policy.allowNcaafPlayerProps, false, ask);
+    assert.equal(policy.moneylines, true, ask);
+    assert.equal(policy.researchCollegeHeldOnly, false, ask);
+  }
+  const props = resolveCoachRequestMarketPolicy("8 leg college football receiving yards", [], true);
+  assert.equal(props.constraint.propsOnly, true);
+  assert.equal(props.moneylines, false);
+  assert.deepEqual(props.constraint.allowedMarketKeys, ["player_reception_yds"]);
+  assert.equal(props.allowNcaafPlayerProps, true);
+  assert.equal(resolveCoachRequestMarketPolicy("8 leg NFL", [], true).allowNcaafPlayerProps, false);
+});
+test("explicit held college markets do not fall through to other markets", () => {
+  for (const ask of ["8 leg college football spreads", "8 leg CFB totals", "8 leg NCAAF team props",
+    "8 leg CFB first half moneylines", "8 leg college football Q1", "8 leg college football over/under"]) {
+    const policy = resolveCoachRequestMarketPolicy(ask, [], true);
+    assert.equal(policy.researchCollegeHeldOnly, true, ask);
+    assert.equal(policy.moneylines, false, ask);
+    assert.equal(policy.allowNcaafPlayerProps, false, ask);
+  }
+  assert.match(RESEARCH_COLLEGE_HELD_NOTE, /held in research mode/);
+});
+function collegeMoneylineFixture(target: number, games: number, players = 0) {
+  const input = fixture(Array(games).fill("ncaaf"), target, players);
+  for (const odds of input.oddsGames) {
+    const sourceUpdatedAt = new Date(now - 60_000).toISOString();
+    odds.markets = ["h2h", "spreads", "totals", "h2h_h1"].map(key => ({ key, outcomes: [
+      { name: odds.homeTeam, price: -110, sourceUpdatedAt, books: [{ book: "FixtureBook", price: -110 }] },
+      { name: odds.awayTeam, price: 100, sourceUpdatedAt, books: [{ book: "FixtureBook", price: 100 }] },
+    ] }));
+    input.matchups[odds.awayTeam + " @ " + odds.homeTeam] = {
+      home: null, away: null, homePace: null, awayPace: null, homeStreak: null, awayStreak: null,
+      homeSeason: null, awaySeason: null, homeRest: null, awayRest: null, h2h: null, lastMeeting: null,
+      mlLean: null, homeVenueForm: { games: 5, record: "5-0" }, awayVenueForm: { games: 5, record: "0-5" },
+    };
+  }
+  return input;
+}
+test("college full-game moneylines use five-game venue evidence; posted spreads, totals and periods remain held", () => {
+  const input = collegeRequest(collegeMoneylineFixture(8, 8, 2), "8 leg CFB moneylines only");
+  assert.equal(input.props.length, 0);
+  const result = selectResearchTicket(input);
+  assert.equal(result.picks.length, 8);
+  assert.ok(result.picks.every(p => p.market === "Moneyline" && p.sport === "ncaaf"));
+  const thin = collegeRequest(collegeMoneylineFixture(1, 1), "1 leg CFB moneylines only");
+  Object.values(thin.matchups)[0]!.homeVenueForm = { games: 4, record: "4-0" };
+  assert.equal(selectResearchTicket(thin).picks.length, 0);
+  const stale = collegeRequest(collegeMoneylineFixture(1, 1), "1 leg CFB moneylines only");
+  stale.oddsGames[0]!.markets[0]!.outcomes.forEach(outcome => { outcome.sourceUpdatedAt = date(10); });
+  assert.equal(selectResearchTicket(stale).picks.length, 0);
+});
+test("college evidence-only mix works without filler when posted rows are insufficient", () => {
+  const input = collegeRequest(collegeMoneylineFixture(8, 4, 1), "8 leg college football");
+  const result = selectResearchTicket(input);
+  assert.equal(result.picks.length, 8);
+  assert.equal(result.picks.filter(p => p.market === "Moneyline").length, 4);
+  assert.equal(result.picks.filter(p => p.isProp).length, 4);
+  const thin = collegeRequest(fixture(["ncaaf"], 15), "15 leg college football");
+  assert.equal(check(thin, 6, 6).picks.length, 6);
+  const unavailable = collegeRequest(fixture(["ncaaf"], 8), "8 leg college football");
+  unavailable.history = {};
+  assert.equal(selectResearchTicket(unavailable).picks.length, 0);
+});
