@@ -97,7 +97,7 @@ export async function opponentMarketAllowanceWithState(
   const legacy = prior?.rows?.length ? prior.rows : await cacheGet<MarketAllowanceRow[]>(legacyKey).catch(() => undefined);
   if (!withPositions && legacy?.length) return result({ rows: legacy, positionAllowances: null }, "settled");
   const fallback = { rows: legacy ?? [], positionAllowances: null };
-  if (old && old.expires > Date.now()) return result({...fallback,completedScheduleGames:old.pack.completedScheduleGames}, legacy?.length ? "settled" : "unavailable", "unavailable");
+  if (old && old.expires > Date.now()) return result({...fallback,...(old.pack.completedScheduleGames!==undefined?{completedScheduleGames:old.pack.completedScheduleGames}:{})}, legacy?.length ? "settled" : "unavailable", "unavailable");
   let work = pending.get(key);
   if (!work && pending.size >= MAX_PENDING) return result(fallback, legacy?.length ? "settled" : "unavailable", "unavailable");
   if (!work) {
@@ -170,7 +170,7 @@ export async function opponentMarketAllowanceWithState(
   }
   if (wait) {
     const pack = await work;
-    return result(pack.rows.length ? pack : {...fallback,completedScheduleGames:pack.completedScheduleGames}, pack.rows.length || legacy?.length ? "settled" : "unavailable", pack.rows.length ? "settled" : "unavailable");
+    return result(pack.rows.length ? pack : {...fallback,...(pack.completedScheduleGames!==undefined?{completedScheduleGames:pack.completedScheduleGames}:{})}, pack.rows.length || legacy?.length ? "settled" : "unavailable", pack.rows.length ? "settled" : "unavailable");
   }
   return result(fallback, legacy?.length ? "settled" : "pending", "pending");
 }
