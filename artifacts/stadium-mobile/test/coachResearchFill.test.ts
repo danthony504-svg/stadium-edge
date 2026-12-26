@@ -164,16 +164,16 @@ for (const target of [5, 10, 15, 30]) {
   });
 }
 
-function collegeRequest(input: ResearchInput, ask: string): ResearchInput {
+function scopedResearchRequest(input: ResearchInput, ask: string): ResearchInput {
   const policy = resolveCoachRequestMarketPolicy(ask, [], true);
   assert.equal(policy.legacyCollegeBlock, false);
-  assert.equal(policy.researchCollegeHeldOnly, false);
-  const scope = { allowedSports: resolveImmutableAskSportScope({ askText: ask, boardSports: ["ncaaf", "nfl"] }) };
+  assert.equal(policy.researchHeldOnly, false);
+  const scope = { allowedSports: resolveImmutableAskSportScope({ askText: ask, boardSports: input.oddsGames.map(g => g.sport) }) };
   const oddsGames = filterPoolByAllowedSports(input.oddsGames, scope);
   const propGames = new Set(propBoardGamesForScope(oddsGames, policy).map(game => game.id));
   const props = filterPropPoolByAskMarkets(input.props.filter(row => propGames.has(row.eventId!)),
     policy.constraint.allowedMarketKeys, policy.constraint);
-  return { ...input, oddsGames, props, moneylines: policy.moneylines, includeProps: !policy.gameLinesOnly };
+  return { ...input, oddsGames, props, moneylines: policy.moneylines, includeProps: !policy.gameLinesOnly, requireMix: policy.requireMix };
 }
 
 for (const target of [5, 8, 10, 15]) {
@@ -184,7 +184,7 @@ for (const target of [5, 8, 10, 15]) {
     assert.equal(policy.allowNcaafPlayerProps, true);
     assert.equal(policy.moneylines, true);
     // NFL decoy: the actual immutable league policy must keep it out.
-    const input = collegeRequest(fixture(["ncaaf", "ncaaf", "ncaaf", "ncaaf", "nfl"], target), ask);
+    const input = scopedResearchRequest(fixture(["ncaaf", "ncaaf", "ncaaf", "ncaaf", "nfl"], target), ask);
     assert.equal(input.oddsGames.length, 4);
     assert.ok(input.props.every(row => row.sport === "ncaaf"));
     check(input, target, Math.ceil(target / 4));
@@ -222,8 +222,8 @@ test("explicit held college markets do not fall through to other markets", () =>
   }
   assert.match(RESEARCH_COLLEGE_HELD_NOTE, /held in research mode/);
 });
-function collegeMoneylineFixture(target: number, games: number, players = 0) {
-  const input = fixture(Array(games).fill("ncaaf"), target, players);
+function moneylineFixture(target: number, games: number, players = 0, sport: Sport = "ncaaf") {
+  const input = fixture(Array(games).fill(sport), target, players);
   for (const odds of input.oddsGames) {
     const sourceUpdatedAt = new Date(now - 60_000).toISOString();
     odds.markets = ["h2h", "spreads", "totals", "h2h_h1"].map(key => ({ key, outcomes: [
@@ -239,27 +239,146 @@ function collegeMoneylineFixture(target: number, games: number, players = 0) {
   return input;
 }
 test("college full-game moneylines use five-game venue evidence; posted spreads, totals and periods remain held", () => {
-  const input = collegeRequest(collegeMoneylineFixture(8, 8, 2), "8 leg CFB moneylines only");
+  const input = scopedResearchRequest(moneylineFixture(8, 8, 2), "8 leg CFB moneylines only");
   assert.equal(input.props.length, 0);
   const result = selectResearchTicket(input);
   assert.equal(result.picks.length, 8);
   assert.ok(result.picks.every(p => p.market === "Moneyline" && p.sport === "ncaaf"));
-  const thin = collegeRequest(collegeMoneylineFixture(1, 1), "1 leg CFB moneylines only");
+  const thin = scopedResearchRequest(moneylineFixture(1, 1), "1 leg CFB moneylines only");
   Object.values(thin.matchups)[0]!.homeVenueForm = { games: 4, record: "4-0" };
   assert.equal(selectResearchTicket(thin).picks.length, 0);
-  const stale = collegeRequest(collegeMoneylineFixture(1, 1), "1 leg CFB moneylines only");
+  const stale = scopedResearchRequest(moneylineFixture(1, 1), "1 leg CFB moneylines only");
   stale.oddsGames[0]!.markets[0]!.outcomes.forEach(outcome => { outcome.sourceUpdatedAt = date(10); });
   assert.equal(selectResearchTicket(stale).picks.length, 0);
 });
 test("college evidence-only mix works without filler when posted rows are insufficient", () => {
-  const input = collegeRequest(collegeMoneylineFixture(8, 4, 1), "8 leg college football");
+  const input = scopedResearchRequest(moneylineFixture(8, 4, 1), "8 leg college football");
   const result = selectResearchTicket(input);
   assert.equal(result.picks.length, 8);
   assert.equal(result.picks.filter(p => p.market === "Moneyline").length, 4);
   assert.equal(result.picks.filter(p => p.isProp).length, 4);
-  const thin = collegeRequest(fixture(["ncaaf"], 15), "15 leg college football");
+  const thin = scopedResearchRequest(fixture(["ncaaf"], 15), "15 leg college football");
   assert.equal(check(thin, 6, 6).picks.length, 6);
-  const unavailable = collegeRequest(fixture(["ncaaf"], 8), "8 leg college football");
+  const unavailable = scopedResearchRequest(fixture(["ncaaf"], 8), "8 leg college football");
   unavailable.history = {};
   assert.equal(selectResearchTicket(unavailable).picks.length, 0);
+});
+
+
+// Every sport shares one request policy. Explicit exclusions are not positive
+// market requests, and a held market isn't permission to substitute a different
+// supported market. These fixtures contain NO live odds or simulation.
+const supportedSports = [...Object.keys(configs), "ufc", "tennis"];
+const cases = [
+  ["", true, true, false],
+  ["no over/under", true, false, false],
+  ["excluding totals", true, false, false],
+  ["no spreads or totals", true, false, false],
+  ["no spreads or ML", false, true, false],
+  ["no ML", false, true, false],
+  ["excluding ML", false, true, false],
+  ["without spreads, totals and ML", false, true, false],
+  ["spreads with props", false, true, false],
+  ["totals with props", false, true, false],
+  ["team props with player props", false, true, false],
+  ["moneylines and player props", true, true, true],
+  ["mix ML with player props", true, true, true],
+  ["ML only", true, false, false],
+  ["game lines only", true, false, false],
+  ["player props only", false, true, false],
+  ["player props no totals", false, true, false],
+  ["no player props", true, false, false],
+  ["no team props", true, true, false],
+  ["no ML or player props", false, false, false],
+  ["spreads only", false, false, false],
+  ["totals only", false, false, false],
+  ["team props only", false, false, false],
+  ["first half moneylines", false, false, false],
+  ["moneylines and spreads", true, false, false],
+  ["puck lines", false, false, false],
+  ["run lines", false, false, false],
+  ["double chance", false, false, false],
+  ["BTTS", false, false, false],
+] as const;
+for (const sport of supportedSports) {
+  test(`${sport}: ${cases.length} positive, negative, mixed and held market intents`, () => {
+    for (const [suffix, moneylines, includeProps, requireMix] of cases) {
+      const ask = `8 leg ${sport} ${suffix}`.trim();
+      const p = resolveCoachRequestMarketPolicy(ask, [], true);
+      assert.equal(p.moneylines, moneylines, ask);
+      assert.equal(!p.gameLinesOnly, includeProps, ask);
+      assert.equal(p.requireMix, requireMix, ask);
+      assert.equal(p.researchHeldOnly, !moneylines && !includeProps, ask);
+      assert.equal(p.legacyCollegeBlock, false, ask);
+      assert.deepEqual(resolveImmutableAskSportScope({ askText: ask, boardSports: supportedSports }), [sport], ask);
+    }
+  });
+}
+
+for (const sport of Object.keys(configs) as Sport[]) {
+  for (const target of [5, 8, 10, 15]) {
+    test(`${sport}: ${target}-leg scoped evidence-only delivery, decoy sport excluded`, () => {
+      const decoy = sport === "nba" ? "nfl" : "nba";
+      const input = scopedResearchRequest(fixture([sport, sport, sport, sport, decoy], target), `${target} leg ${sport}`);
+      assert.ok(input.props.every(row => row.sport === sport));
+      assert.equal(input.oddsGames.length, 4);
+      check(input, target, Math.ceil(target / 4));
+    });
+  }
+  test(`${sport}: actual selector respects no ML, held market plus props, ML plus named props`, () => {
+    for (const suffix of ["no ML", "without spreads, totals and ML", "team props with player props", "spreads with props", "totals with props"]) {
+      const input = scopedResearchRequest(moneylineFixture(5, 5, 2, sport), `5 leg ${sport} ${suffix}`);
+      const result = selectResearchTicket(input);
+      assert.equal(result.picks.length, 5, suffix);
+      assert.ok(result.picks.every(p => p.isProp && p.sport === sport), suffix);
+    }
+    const input = scopedResearchRequest(moneylineFixture(5, 5, 2, sport), `5 leg ${sport} ML and ${configs[sport][4]}`);
+    const picks = selectResearchTicket(input).picks;
+    assert.equal(picks.length, 5);
+    assert.ok(picks.some(p => p.isProp));
+    assert.ok(picks.some(p => p.market === "Moneyline"));
+    assert.ok(picks.every(p => p.sport === sport && (!p.isProp || p.propMarketKey === configs[sport][0])));
+  });
+  test(`${sport}: moneyline-only uses verified venue form and no alternate market substitutions`, () => {
+    const input = scopedResearchRequest(moneylineFixture(5, 5, 2, sport), `5 leg ${sport} ML only`);
+    assert.equal(input.props.length, 0);
+    assert.equal(selectResearchTicket(input).picks.length, 5);
+    assert.ok(selectResearchTicket(input).picks.every(p => p.market === "Moneyline"));
+    input.matchups = {};
+    assert.equal(selectResearchTicket(input).picks.length, 0);
+  });
+  test(`${sport}: thin, stale and absent evidence stays blocked`, () => {
+    const input = scopedResearchRequest(fixture([sport], 5), `5 leg ${sport} player props`);
+    for (const h of Object.values(input.history)) h.recent = (h.recent ?? []).slice(0, 4);
+    assert.equal(selectResearchTicket(input).picks.length, 0);
+    const stale = scopedResearchRequest(fixture([sport], 5), `5 leg ${sport} player props`);
+    for (const row of stale.props) row.sourceUpdatedAt = date(10);
+    assert.equal(selectResearchTicket(stale).picks.length, 0);
+    const noOpponent = scopedResearchRequest(fixture([sport], 5), `5 leg ${sport} player props`);
+    noOpponent.defense = {};
+    assert.equal(selectResearchTicket(noOpponent).picks.length, 0);
+  });
+}
+
+for (const sport of ["ufc", "tennis"]) {
+  test(`${sport}: no unverified picks when the individual-sport fixture has no venue evidence`, () => {
+    const input = moneylineFixture(5, 5);
+    // Individual-sport events are not assumed to have team venue histories.
+    // Exercise the real binding/selector with missing data, not fabricated
+    // positive venue form or a pretend live provider response.
+    input.games = input.games.map(g => ({ ...g, sport }));
+    input.oddsGames = input.oddsGames.map(g => ({ ...g, sport }));
+    input.matchups = {};
+    const scoped = scopedResearchRequest(input, `5 leg ${sport}`);
+    assert.equal(scoped.oddsGames.length, 5);
+    assert.equal(selectResearchTicket(scoped).picks.length, 0);
+  });
+}
+
+test("individual sport period and method requests cannot be silently replaced with match moneylines", () => {
+  for (const ask of ["5 leg tennis first set moneylines", "5 leg tennis set winner", "5 leg UFC method of victory", "5 leg UFC first round moneylines"]) {
+    const p = resolveCoachRequestMarketPolicy(ask, [], true);
+    assert.equal(p.researchHeldOnly, true, ask);
+    assert.equal(p.moneylines, false, ask);
+  }
 });
