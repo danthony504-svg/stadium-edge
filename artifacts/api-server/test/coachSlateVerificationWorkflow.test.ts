@@ -52,10 +52,10 @@ function verifyEvidence(data: object) {
   } finally {rmSync(directory,{recursive:true,force:true});}
 }
 function healthyEvidence() {
-  return {schema:"coach-evidence-warmer-v1",scope:"opponent_packs_only",state:"sample_ready",
+  return {schema:"coach-evidence-warmer-v1",scope:"opponent_packs_only",state:"sample_ready",fullCoverageState:"complete",
     completedAt:Date.now()-1000,missingSports:[],bySport:["nfl","ncaaf","nba","wnba","ncaab","nhl","soccer","mlb"].map(sport=>({
       sport,boardIncomplete:false,upcomingGames:1,unmappedGames:0,invalidGameTimes:0,teams:2,attempted:2,
-      settled:2,unavailable:0,positionExpected:sport!=="mlb",positionSettled:sport==="mlb"?0:2
+      settled:2,unavailable:0,cachedUnattempted:0,cachedPositionUnattempted:0,positionExpected:sport!=="mlb",positionSettled:sport==="mlb"?0:2
     }))};
 }
 test("scheduled workflow verifies evidence-only state, legacy is manual",()=>{
@@ -80,7 +80,13 @@ test("rotating and idle cycles are distinguished from complete coverage",()=>{
   const base=healthyEvidence();
   const rotating=[...base.bySport];rotating[0]={...rotating[0]!,teams:40};
   const r=verifyEvidence({...base,state:"rotating_sample_ready",bySport:rotating});
-  assert.equal(r.code,0,r.output);assert.match(r.output,/not all teams/);
+  assert.equal(r.code,1,r.output);assert.match(r.output,/Full-board evidence pack coverage incomplete/);
+  rotating[0]={...rotating[0]!,cachedUnattempted:38,cachedPositionUnattempted:38};
+  const complete=verifyEvidence({...base,state:"rotating_sample_ready",bySport:rotating});
+  assert.equal(complete.code,0,complete.output);assert.match(complete.output,/full-board evidence pack coverage checked/);
+  assert.equal(verifyEvidence({...base,state:"rotating_sample_ready",fullCoverageState:"unverified",bySport:rotating}).code,1);
+  rotating[0]={...rotating[0]!,cachedPositionUnattempted:37};
+  assert.equal(verifyEvidence({...base,state:"rotating_sample_ready",bySport:rotating}).code,1);
   const idle=base.bySport.map(row=>({...row,upcomingGames:0,teams:0,attempted:0,settled:0,positionSettled:0}));
   assert.equal(verifyEvidence({...base,state:"no_upcoming_games",bySport:idle}).code,0);
   assert.equal(verifyEvidence({...base,state:"no_upcoming_games",bySport:idle.slice(0,7)}).code,1);
