@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildCoachPositionEvidence, aggregateCoachRoleHistory } from "../src/lib/coachPositionEvidence.js";
+import { buildCoachPositionEvidence, aggregateCoachRoleHistory, recoverThinNcaafPositionEvidence } from "../src/lib/coachPositionEvidence.js";
 import type { AllowanceBox } from "../src/lib/positionAllowance.js";
 const cutoff = Date.parse("2026-12-15");
 type Group = NonNullable<NonNullable<NonNullable<AllowanceBox["boxscore"]>["players"]>[number]["statistics"]>[number];
@@ -155,4 +155,40 @@ test("ESPN football synthetic Team rows are not athlete appearances; unknown rea
  assert.equal(buildCoachPositionEvidence("ncaaf","DEF",rows,cutoff)?.thresholds?.some(r=>r.market==="player_pass_yds"),false);
  for(const b of rows){const a=b.boxscore!.players![0]!.statistics![0]!.athletes![1]!.athlete!;a.id="-7741";a.displayName="Unknown athlete";}
  assert.equal(buildCoachPositionEvidence("ncaaf","DEF",rows,cutoff)?.thresholds?.some(r=>r.market==="player_pass_yds"),false);
+});
+
+
+test("ESPN Serie B rear center, left and right forwards belong to the broad starter forward cohort", () => {
+  const boxes=five([]);
+  for (const b of boxes) b.rosters=[{team:{id:"OPP"},roster:
+    ["G","CD-L","CD-R","LB","RB","CM","LM","RM","RCF","LF","RF"].map((p,i)=>({
+      starter:true,athlete:{id:String(i)},position:{abbreviation:p},
+      stats:[{name:"appearances",value:1},{name:"totalShots",value:i},{name:"shotsOnTarget",value:0},{name:"goalAssists",value:0}],
+    }))
+  }];
+  const p=buildCoachPositionEvidence("soccer","DEF",boxes,cutoff)!;
+  const f=p.thresholds?.find(r=>r.position==="F"&&r.market==="player_shots");
+  assert.equal(f?.games.length,5);
+  assert.deepEqual(f?.games[0]?.values,[8,9,10]);
+  for (const b of boxes) b.rosters![0]!.roster![8]!.position={abbreviation:"NOT_A_ROLE"};
+  assert.deepEqual(buildCoachPositionEvidence("soccer","DEF",boxes,cutoff)?.thresholds,[]);
+});
+
+test("thin NCAAF position history can recover using only four older same-season games, not a different season",async()=>{
+  const complete=(i:number,year=2026)=>{const b=box(i,[{name:"passing",labels:["C/ATT","YDS"],athletes:[athlete("q","QB",["10/20","120"])]}]);
+    return {...b,header:{...b.header!,season:{year}}};};
+  const recent=[1,2,3,4].map(i=>complete(i));
+  const thin=buildCoachPositionEvidence("ncaaf","DEF",recent,cutoff)!;
+  assert.equal(thin.thresholds?.[0]?.games.length,4);
+  const older=[complete(5,2025),complete(6,2025),complete(7,2025),complete(8,2025),complete(9)];
+  // A fifth extra result is outside the cap, even if valid.
+  assert.equal(await recoverThinNcaafPositionEvidence(thin,"DEF",recent,2026,cutoff,async()=>older),thin);
+  assert.equal(await recoverThinNcaafPositionEvidence(thin,"DEF",recent,2026,cutoff,async()=>[complete(1),complete(3),complete(4),complete(5,2025)]),thin);
+  const recovered=await recoverThinNcaafPositionEvidence(thin,"DEF",recent,2026,cutoff,async()=>[complete(5),complete(6),complete(7),complete(8),complete(9)]);
+  assert.equal(recovered.thresholds?.find(r=>r.market==="player_pass_yds")?.games.length,8);
+  assert.match(recovered.source,/up to 12 same-season completed games/);
+  let reads=0;
+  assert.equal(await recoverThinNcaafPositionEvidence(recovered,"DEF",recent,2026,cutoff,async()=>{reads++;return older;}),recovered);
+  assert.equal(await recoverThinNcaafPositionEvidence(thin,"DEF",recent,undefined,cutoff,async()=>{reads++;return older;}),thin);
+  assert.equal(reads,0);
 });
