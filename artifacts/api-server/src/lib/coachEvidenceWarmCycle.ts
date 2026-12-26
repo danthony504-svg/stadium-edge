@@ -3,6 +3,7 @@ import { COACH_EVIDENCE_SPORTS, type WarmSportSummary } from "./coachEvidenceWar
 export type BoardGame = { startsAt: string; homeTeamId?: string | null; awayTeamId?: string | null };
 export type WarmDeps = {
   games: (sport: string) => Promise<BoardGame[] | { games: BoardGame[]; complete: boolean }>;
+  peek?: (sport:string,id:string)=>Promise<{state:string;positionState:string}>;
   warm: (sport: string, id: string) => Promise<{state: string; positionState: string}>;
 };
 
@@ -38,8 +39,20 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
         } catch { unavailable++; }
       }));
     }
+    let cachedUnattempted=0,cachedPositionUnattempted=0;
+    if (deps.peek) {
+      const unselected=ids.filter(id=>!selected.includes(id));
+      for(let i=0;i<unselected.length;i+=4)await Promise.all(unselected.slice(i,i+4).map(async id=>{
+        try {
+          const r=await deps.peek!(sport,id);
+          if(r.state==="settled")cachedUnattempted++;
+          if(r.positionState==="settled")cachedPositionUnattempted++;
+        }catch{/* unverified cache coverage */}
+      }));
+    }
     summary.push({ sport, boardIncomplete, upcomingGames: upcoming.length, unmappedGames, invalidGameTimes,
-      teams: ids.length, attempted: selected.length, settled, unavailable, positionExpected: supportsCoachPositionEvidence(sport), positionSettled });
+      teams: ids.length, attempted: selected.length, settled, unavailable, positionExpected: supportsCoachPositionEvidence(sport), positionSettled,
+      ...(deps.peek?{cachedUnattempted,cachedPositionUnattempted}:{}) });
   }
   return summary;
 }

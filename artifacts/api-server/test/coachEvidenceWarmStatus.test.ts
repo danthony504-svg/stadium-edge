@@ -80,3 +80,18 @@ test("real warmer cycle rotates bounded work, continues through board failures a
   assert.deepEqual(partial[0],{sport:"nfl",boardIncomplete:true,upcomingGames:1,unmappedGames:1,invalidGameTimes:1,
     teams:1,attempted:1,settled:1,unavailable:0,positionExpected:true,positionSettled:1});
 });
+
+
+test("bounded rotation does not imply complete board coverage; only fresh cache reads count",async()=>{
+ const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
+ const games=Array.from({length:20},(_,i)=>({startsAt:new Date(now+60000).toISOString(),homeTeamId:String(2*i+1),awayTeamId:String(2*i+2)}));
+ const deps={games:async()=>games,warm:async()=>({state:"settled",positionState:"settled"}),
+   peek:async()=>({state:"settled",positionState:"settled"})};
+ const full=await runCoachEvidenceWarmCycle(deps,now,["nba"]);
+ const others=rows().filter(r=>r.sport!=="nba");
+ assert.equal(describe([...others,...full]).fullCoverageState,"complete");
+ const partial=await runCoachEvidenceWarmCycle({...deps,peek:async()=>({state:"unavailable",positionState:"unavailable"})},now,["nba"]);
+ assert.equal(describe([...others,...partial]).fullCoverageState,"incomplete");
+ const old=rows();old[0]={...old[0],teams:40} as WarmSportSummary;
+ assert.equal(describe(old).fullCoverageState,"unverified");
+});
