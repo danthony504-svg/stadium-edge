@@ -140,3 +140,19 @@ test("same-event football leaders repair a role only when all category participa
   for (const b of boxes)b.boxscore!.players![0]!.statistics![0]!.athletes!.push({athlete:{id:"unknown"},stats:["1/1","3"]});
   assert.deepEqual(buildCoachPositionEvidence("ncaaf","DEF",boxes,cutoff)?.thresholds,[]);
 });
+
+test("ESPN football synthetic Team rows are not athlete appearances; unknown real players still invalidate a game",()=>{
+ const rows=five([{name:"passing",labels:["C/ATT","YDS"],athletes:[
+  athlete("42","QB",["20/30","210"]),{athlete:{id:"-7741",displayName:" Team"},stats:["0/1","0"]}
+ ]},{name:"rushing",labels:["CAR","YDS"],athletes:[
+  athlete("42","QB",["2","3"]),{athlete:{id:"-7741",displayName:" Team"},stats:["2","-2"]}
+ ]}]);
+ const pack=buildCoachPositionEvidence("ncaaf","DEF",rows,cutoff)!;
+ assert.deepEqual(pack.thresholds?.find(r=>r.position==="QB"&&r.market==="player_pass_attempts")?.games[0]?.values,[30]);
+ assert.equal(pack.thresholds?.find(r=>r.position==="QB"&&r.market==="player_pass_yds")?.games.length,5);
+ assert.deepEqual(pack.thresholds?.find(r=>r.position==="QB"&&r.market==="player_rush_yds")?.games[0]?.values,[3]);
+ for(const b of rows)b.boxscore!.players![0]!.statistics![0]!.athletes![1]!.athlete!.id="7741";
+ assert.equal(buildCoachPositionEvidence("ncaaf","DEF",rows,cutoff)?.thresholds?.some(r=>r.market==="player_pass_yds"),false);
+ for(const b of rows){const a=b.boxscore!.players![0]!.statistics![0]!.athletes![1]!.athlete!;a.id="-7741";a.displayName="Unknown athlete";}
+ assert.equal(buildCoachPositionEvidence("ncaaf","DEF",rows,cutoff)?.thresholds?.some(r=>r.market==="player_pass_yds"),false);
+});
