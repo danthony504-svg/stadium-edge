@@ -71,7 +71,7 @@ test("real warmer cycle rotates bounded work, continues through board failures a
   const first=await runCoachEvidenceWarmCycle(deps,now,["nfl","nba"]);
   assert.deepEqual(first[0],{sport:"nfl",boardUnavailable:true});
   assert.deepEqual(first[1],{sport:"nba",boardIncomplete:false,upcomingGames:20,unmappedGames:0,invalidGameTimes:0,
-    teams:40,attempted:24,settled:24,unavailable:0,positionExpected:true,positionSettled:24});
+    teams:40,attempted:32,settled:32,unavailable:0,positionExpected:true,positionSettled:32});
   await runCoachEvidenceWarmCycle(deps,now,["nba"]);
   assert.equal(seen.size,40);assert.equal(peak,4);
   const partial=await runCoachEvidenceWarmCycle({...deps,games:async()=>({complete:false,games:[
@@ -107,16 +107,16 @@ test("cache-only full-board checks reuse a live serving pack but reject expired 
 });
 test("full-board gaps identify actual team IDs and distinguish position insufficiency and cache absence",async()=>{
  const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
- const games=Array.from({length:14},(_,i)=>({startsAt:new Date(now+60000).toISOString(),homeTeamId:String(2*i+1),awayTeamId:String(2*i+2)}));
+ const games=Array.from({length:18},(_,i)=>({startsAt:new Date(now+60000).toISOString(),homeTeamId:String(2*i+1),awayTeamId:String(2*i+2)}));
  const summary=await runCoachEvidenceWarmCycle({games:async()=>games,
    warm:async()=>({state:"settled",positionState:"unavailable",maxPositionGames:4}),
    peek:async()=>({state:"unavailable",positionState:"unavailable"})},now,["nba"]);
  const row=summary[0]!;
  assert.ok(!("boardUnavailable" in row));
- assert.equal(row.teamGaps?.length,28);
- assert.equal(row.teamGaps?.filter(g=>g.reason==="position_sample_below_minimum"&&g.maxPositionGames===4).length,24);
+ assert.equal(row.teamGaps?.length,36);
+ assert.equal(row.teamGaps?.filter(g=>g.reason==="position_sample_below_minimum"&&g.maxPositionGames===4).length,32);
  assert.equal(row.teamGaps?.filter(g=>g.reason==="cache_not_ready").length,4);
- assert.equal(new Set(row.teamGaps?.map(g=>g.teamId)).size,28);
+ assert.equal(new Set(row.teamGaps?.map(g=>g.teamId)).size,36);
  assert.equal(describe([...rows().filter(r=>r.sport!=="nba"),row]).fullCoverageState,"incomplete");
 });
 

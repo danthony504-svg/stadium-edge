@@ -18,12 +18,12 @@ function positionFor(sport: string, raw: string | null | undefined): string | nu
   }
   return null;
 }
-type Evidence = { used: string[]; thin: string[]; rankAdjustment: number };
+type Evidence = { used: string[]; thin: string[]; rankAdjustment: number; conflicts?: boolean };
 const absent = (why: string): Evidence => ({ used: [], thin: [why], rankAdjustment: 0 });
 const fmt = (n: number) => Number(n.toFixed(2)).toString();
 
-/** Optional observed positional context, not an individual forecast or a new
- * qualification gate. Never substitute another position/market/league.
+/** Observed positional context, not an individual forecast. A verified adverse
+ * completed game sample can hold a candidate. Never substitute another position/market/league.
  */
 export function researchPositionEvidence(opts: {
   sport: string; opponentId: string; position?: string | null; market: string;
@@ -50,6 +50,7 @@ export function researchPositionEvidence(opts: {
   const used: string[] = [];
   let gamesCount = 0;
   let rankAdjustment = 0;
+  let conflicts = false;
   if (rows.length === 1) {
     const games = rows[0]!.games;
     const signed = football.has(sport) && ["player_pass_yds","player_rush_yds","player_reception_yds"].includes(market);
@@ -65,10 +66,11 @@ export function researchPositionEvidence(opts: {
         const pushes = values.filter(v => v === line).length;
         // Equal weight per completed game, not per player entry. Pushes are
         // neutral. Shrink the bounded descriptive tie-break toward zero for
-        // small samples; never reinterpret it as EV, probability, or a gate.
+        // small samples; never reinterpret it as EV, probability. A negative observed support is adverse evidence.
         const support = observed.reduce((sum, game) => sum + game.values.reduce((n, value) =>
           n + (value === line ? 0 : (side === "Over" ? value > line : value < line) ? 1 : -1), 0) / game.values.length, 0) / gamesCount;
         rankAdjustment = starterCohort ? 0 : 2 * support * gamesCount / (gamesCount + 5);
+        conflicts = !starterCohort && support < 0;
 
         used.push(`opponent vs ${posName}: ${fmt(values.reduce((sum,v)=>sum+v,0)/values.length)} ${stat} per recorded player entry (${gamesCount} games, ${values.length} entries; ${pack.source})`);
         used.push(`${clears}/${values.length} opposing ${posName} entries were ${side} ${line} ${stat}${pushes ? ` (${pushes} equal to line)` : ""}; historical sample, not this player's win probability`);
@@ -86,7 +88,7 @@ export function researchPositionEvidence(opts: {
     const r = rateRows[0]!;
     used.push(`opponent vs ${posName}: ${fmt(r.per36)} ${stat} per 36 pooled minutes (${r.games} games, ${r.appearances} appearances; ${pack.source})`);
   }
-  return used.length ? { used, thin: [], rankAdjustment } : absent(gamesCount > 0
+  return used.length ? { used, thin: [], rankAdjustment, ...(conflicts ? { conflicts: true } : {}) } : absent(gamesCount > 0
     ? `position-specific matchup sample: ${gamesCount}/${minimumGames} required games; team-wide context only`
     : "verified position-specific matchup unavailable for this market; team-wide context only");
 }

@@ -1,4 +1,4 @@
-import type {AllowanceBox} from './positionAllowance.js';
+import {historicalBasketballPosition,type AllowanceBox} from './positionAllowance.js';
 export type PositionThresholdRow={position:string;market:string;games:Array<{eventId:string;date:string;values:number[]; carries?:number[]}>};
 const markets:Record<string,string>={PTS:'player_points',REB:'player_rebounds',AST:'player_assists',BLK:'player_blocks',STL:'player_steals',TO:'player_turnovers','3PT':'player_threes'};
 /** Complete opposing active-player boxes only; any unknown position stays unknown. */
@@ -12,7 +12,7 @@ export function positionThresholdHistory(boxes:AllowanceBox[],teamId:string,cuto
   const g=groups[0]!,labels=g.labels!,mi=labels.indexOf('MIN');if(labels.lastIndexOf('MIN')!==mi)continue;
   const active=[] as Array<{position:string;stats:string[]}>;const athletes=new Set<string>();let complete=true;
   for(const a of g.athletes??[]){if(a.didNotPlay)continue;const raw=a.stats?.[mi];if(!raw||!/^\d+(?::[0-5]\d|\.\d+)?$/.test(raw)){complete=false;break;}if(Number(raw.split(':')[0])===0&&(!raw.includes(':')||Number(raw.split(':')[1])===0))continue;
-   const aid=a.athlete?.id,pos=a.athlete?.position?.abbreviation?.toUpperCase();if(!aid||athletes.has(aid)||!pos||!['PG','SG','SF','PF','C','G','F'].includes(pos)){complete=false;break;}athletes.add(aid);active.push({position:pos,stats:a.stats!});
+   const aid=a.athlete?.id,pos=aid ? historicalBasketballPosition(box,opponents[0]!.team!.id!,aid,a.athlete?.position) : null;if(!aid||athletes.has(aid)||!pos||!['PG','SG','SF','PF','C','G','F'].includes(pos)){complete=false;break;}athletes.add(aid);active.push({position:pos,stats:a.stats!});
   }
   if(!complete||!active.length)continue;seen.add(id);
   const rules: Array<[string[],string]> = [...Object.entries(markets).map(([label,market]):[string[],string]=>[[label],market]),

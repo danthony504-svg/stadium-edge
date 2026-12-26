@@ -1470,6 +1470,8 @@ export function getMlbBatterSplits(athleteId: string, signal?: AbortSignal): Pro
 // One player's REAL injury designation from ESPN's league-wide report.
 export type InjuryEntry = {
   player: string;
+  athleteId?: string | null;
+  reportedAt?: string | null;
   position: string | null;
   status: string;
   description: string;

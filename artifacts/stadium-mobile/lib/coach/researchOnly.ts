@@ -190,12 +190,13 @@ export function selectResearchTicket(opts: {
     const team = home ? bound.game.homeTeam : bound.game.awayTeam;
     const teamAbbr = (home ? bound.game.homeAbbr : bound.game.awayAbbr) ?? row.teamAbbr;
     const reports = injuriesForMatchup(opts.injuries[sport], [team, teamAbbr].filter((name): name is string => !!name));
-    const lookup = findPlayerInjury(reports, row.player);
+    const lookup = findPlayerInjury(reports, row.player, row.athleteId);
     const injury = lookup.status === "found" ? lookup.entry : null;
     const tone = injury ? injuryTone(injury.status) : null;
     if (tone === "out") { rejected(pick, "player unavailable", "availability"); continue; }
     const positional = researchPositionEvidence({ sport, opponentId: opponent, position: row.position,
       market, line, side: row.side, defense: pack, cutoff: now, minimumGames: MIN_RESEARCH_GAMES });
+    if (positional.conflicts) { rejected(pick, "verified position matchup conflicts with selected side", "matchup"); continue; }
     const used = [
       `posted ${row.side} ${line} at ${row.odds} (${row.sportsbook})`,
       `recent form ${hits}/${form.length} on the selected side of this line`,
@@ -214,8 +215,8 @@ export function selectResearchTicket(opts: {
 
     thin.push(...positional.thin);
 
-    // Verified exact-position history provides a small, bounded ranking adjustment.
-    // It is descriptive only and cannot bypass any qualification floor.
+    // Verified position history provides a bounded ranking adjustment once
+    // the adverse-evidence gate and existing qualification floors are met.
     // Do not compare a team-wide allowance directly to an individual line.
     // The verified matchup sample contributes coverage, while direction
     // comes from the player's observed results at the posted threshold.

@@ -192,3 +192,15 @@ test("thin NCAAF position history can recover using only four older same-season 
   assert.equal(await recoverThinNcaafPositionEvidence(thin,"DEF",recent,undefined,cutoff,async()=>{reads++;return older;}),thin);
   assert.equal(reads,0);
 });
+
+test("basketball exact roles use same-event same-team explicit evidence only", () => {
+  const boxes=five([{labels:["MIN","PTS"],athletes:[athlete("g","G",["30","15"]),athlete("s","SG",["28","11"])]}]);
+  for(const b of boxes) b.rosters=[{team:{id:"OPP"},roster:[{athlete:{id:"g",position:{name:"Point Guard"}}}]}];
+  const pack=buildCoachPositionEvidence("nba","DEF",boxes,cutoff)!;
+  assert.deepEqual(pack.thresholds?.find(row=>row.position==="PG"&&row.market==="player_points")?.games[0]?.values,[15]);
+  assert.deepEqual(pack.thresholds?.find(row=>row.position==="SG"&&row.market==="player_points")?.games[0]?.values,[11]);
+  for(const b of boxes) b.rosters=[{team:{id:"DEF"},roster:[{athlete:{id:"g",position:{name:"Point Guard"}}}]}];
+  const foreign=buildCoachPositionEvidence("nba","DEF",boxes,cutoff)!;
+  assert.equal(foreign.thresholds?.some(row=>row.position==="PG"||row.position==="SG"),false);
+  assert.equal(foreign.rows.some(row=>row.position==="PG"||row.position==="SG"),false);
+});

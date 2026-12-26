@@ -917,7 +917,7 @@ export function PickCard({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 1 }}>
             <Feather name="bar-chart-2" size={12} color={colors.primary} />
             <Text style={{ color: colors.primary, fontFamily: FONT.bold, fontSize: 11 }}>
-              View AI breakdown
+              {hideReadout && pick.isProp ? "View player status" : "View AI breakdown"}
             </Text>
             <Feather name="chevron-right" size={13} color={colors.primary} />
           </View>
