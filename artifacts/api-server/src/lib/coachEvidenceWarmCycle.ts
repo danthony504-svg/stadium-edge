@@ -36,7 +36,7 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
       .sort((a,b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
     const unmappedGames = upcoming.filter(g => !validId(g.homeTeamId) || !validId(g.awayTeamId) || g.homeTeamId === g.awayTeamId).length;
     const ids = [...new Set(upcoming.flatMap(g => [g.homeTeamId, g.awayTeamId]).filter(validId))];
-    const max = sport === "ncaab" ? 40 : 24;
+    const max = sport === "ncaab" ? 40 : ["nba","nhl"].includes(sport) ? 32 : 24;
     const start = (cursor.get(sport) ?? 0) % Math.max(1, ids.length);
     const selected = Array.from({length: Math.min(max, ids.length)}, (_, i) => ids[(start + i) % ids.length]!);
     cursor.set(sport, (start + selected.length) % Math.max(1, ids.length));
