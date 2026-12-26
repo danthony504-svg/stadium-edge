@@ -71,7 +71,7 @@ function soccerStartingRole(position?: HistoricalPosition): string | null {
   if (p === "G" || p === "GK") return "GK";
   if (/^(D|DF|CD(?:-[LR])?|CB|LB|RB|WB|LWB|RWB)$/.test(p)) return "D";
   if (/^(M|MF|CM(?:-[LR])?|DM(?:-[LR])?|AM(?:-[LR])?|LM|RM)$/.test(p)) return "M";
-  if (/^(F|FW|CF(?:-[LR])?|ST|LW|RW)$/.test(p)) return "F";
+  if (/^(F|FW|CF(?:-[LR])?|ST|LW|RW|LF|RF|RCF)$/.test(p)) return "F";
   return null;
 }
 function soccerStartingHistory(teamId: string, boxes: AllowanceBox[], cutoff: number): PositionThresholdRow[] {
@@ -219,4 +219,32 @@ export function buildCoachPositionEvidence(sport: string, teamId: string, boxes:
     rows: basketball.has(sport) ? aggregatePositionAllowances(boxes, teamId, cutoff) : [],
     thresholds,
   };
+}
+
+
+/**
+ * Recover a thin college-football position pack from at most four additional
+ * completed games of the same verified season. Never extend team-wide rows,
+ * change a ready pack, or treat an unverified historical position as a sample.
+ */
+type SeasonBox = AllowanceBox & { header?: { season?: { year?: number } } };
+export async function recoverThinNcaafPositionEvidence(
+  pack: PositionAllowance, teamId: string, recent: SeasonBox[], seasonYear: number | undefined,
+  cutoff: number, loadOlder: () => Promise<SeasonBox[]>,
+): Promise<PositionAllowance> {
+  if (!Number.isSafeInteger(seasonYear) ||
+      (pack.thresholds ?? []).some(row => row.games.filter(game => game.values.length > 0).length >= 5)) return pack;
+  // Only the caller's first eight scheduled events and next four are eligible.
+  // An unknown season is not sufficient proof for the extended sample.
+  const older = (await loadOlder()).slice(0, 4);
+  const verified = [...recent.slice(0, 8), ...older].filter(box => box.header?.season?.year === seasonYear);
+  const extended = buildCoachPositionEvidence("ncaaf", teamId, verified, cutoff);
+  const recovered = (extended?.thresholds ?? []).filter(row => row.games.length >= 5);
+  if (!recovered.length) return pack;
+  const rows = new Map((pack.thresholds ?? []).map(row => [row.position + ":" + row.market, row]));
+  for (const row of recovered) rows.set(row.position + ":" + row.market, {
+    ...row, games: [...row.games].sort((a,b) => Date.parse(b.date) - Date.parse(a.date)).slice(0,8),
+  });
+  return { ...pack, thresholds: [...rows.values()],
+    source: pack.source + "; thin position samples may use up to 12 same-season completed games (at most 8 verified games per position and market)" };
 }
