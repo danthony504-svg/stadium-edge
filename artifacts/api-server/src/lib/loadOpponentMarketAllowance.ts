@@ -10,7 +10,11 @@ import type { AllowanceBox, PositionAllowance } from "./positionAllowance.js";
 
 type Pack = { rows: MarketAllowanceRow[]; positionAllowances: PositionAllowance | null; completedScheduleGames?: number };
 class ThinScheduleError extends Error {
-  constructor(readonly games:number) { super("Insufficient completed games in provider schedule"); }
+  readonly games: number;
+  constructor(games: number) {
+    super("Insufficient completed games in provider schedule");
+    this.games = games;
+  }
 }
 type State = "settled" | "pending" | "unavailable";
 export type PackResult = Pack & { state: State; positionState: State };
