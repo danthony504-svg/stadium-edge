@@ -1,12 +1,23 @@
 import { supportsCoachPositionEvidence } from "./coachPositionEvidence.js";
-import { COACH_EVIDENCE_SPORTS, type WarmSportSummary } from "./coachEvidenceWarmStatus.js";
+import { COACH_EVIDENCE_SPORTS, type WarmSportSummary, type WarmTeamGap } from "./coachEvidenceWarmStatus.js";
 export type BoardGame = { startsAt: string; homeTeamId?: string | null; awayTeamId?: string | null };
+export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number};
 export type WarmDeps = {
   games: (sport: string) => Promise<BoardGame[] | { games: BoardGame[]; complete: boolean }>;
-  peek?: (sport:string,id:string)=>Promise<{state:string;positionState:string}>;
-  warm: (sport: string, id: string) => Promise<{state: string; positionState: string}>;
+  peek?: (sport:string,id:string)=>Promise<WarmPackCheck>;
+  warm: (sport: string, id: string) => Promise<WarmPackCheck>;
 };
 
+
+/** Local pack cache and shared cache must have the same view as the serving path.
+ * The shared generic cache can evict packs under box-score load; never count an
+ * expired local entry, or start provider work just to verify coverage. */
+export async function readFreshWarmPack<T>(
+  local: {expires:number;pack:T}|undefined, shared:()=>Promise<T|undefined>, now=Date.now(),
+):Promise<T|undefined> {
+  if(local && local.expires>now)return local.pack;
+  return shared();
+}
 
 const cursor = new Map<string,number>();
 /** Pure scheduling and aggregation; callers supply board and evidence sources. */
@@ -30,13 +41,22 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
     const selected = Array.from({length: Math.min(max, ids.length)}, (_, i) => ids[(start + i) % ids.length]!);
     cursor.set(sport, (start + selected.length) % Math.max(1, ids.length));
     let settled = 0, unavailable = 0, positionSettled = 0;
+    const positionExpected=supportsCoachPositionEvidence(sport);
+    const teamGaps:WarmTeamGap[]=[];
+    function recordGap(id:string,phase:"warm"|"cache",r:WarmPackCheck) {
+      if(r.state!=="settled")teamGaps.push({teamId:id,phase,reason:phase==="cache"?"cache_not_ready":"pack_unavailable"});
+      else if(positionExpected&&r.positionState!=="settled")teamGaps.push({teamId:id,phase,
+        reason:(r.maxPositionGames??0)>0?"position_sample_below_minimum":"position_unavailable",
+        ...(r.maxPositionGames!==undefined?{maxPositionGames:r.maxPositionGames}:{})});
+    }
     for (let i = 0; i < selected.length; i += 4) {
       await Promise.all(selected.slice(i, i + 4).map(async id => {
         try {
           const r = await deps.warm(sport, id);
           if (r.state === "settled") settled++; else unavailable++;
           if (r.positionState === "settled") positionSettled++;
-        } catch { unavailable++; }
+          recordGap(id,"warm",r);
+        } catch { unavailable++;teamGaps.push({teamId:id,phase:"warm",reason:"check_failed"}); }
       }));
     }
     let cachedUnattempted=0,cachedPositionUnattempted=0;
@@ -47,11 +67,13 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
           const r=await deps.peek!(sport,id);
           if(r.state==="settled")cachedUnattempted++;
           if(r.positionState==="settled")cachedPositionUnattempted++;
-        }catch{/* unverified cache coverage */}
+          recordGap(id,"cache",r);
+        }catch{teamGaps.push({teamId:id,phase:"cache",reason:"check_failed"});}
       }));
     }
     summary.push({ sport, boardIncomplete, upcomingGames: upcoming.length, unmappedGames, invalidGameTimes,
-      teams: ids.length, attempted: selected.length, settled, unavailable, positionExpected: supportsCoachPositionEvidence(sport), positionSettled,
+      teams: ids.length, attempted: selected.length, settled, unavailable, positionExpected, positionSettled,
+      ...(teamGaps.length?{teamGaps:teamGaps.sort((a,b)=>a.teamId.localeCompare(b.teamId))}:{}),
       ...(deps.peek?{cachedUnattempted,cachedPositionUnattempted}:{}) });
   }
   return summary;

@@ -1,11 +1,13 @@
 /** Operational evidence warmer coverage only: never a pick count or a paid refresh. */
 export const COACH_EVIDENCE_SPORTS = ["nfl", "ncaaf", "nba", "wnba", "ncaab", "nhl", "soccer", "mlb"] as const;
 export const EVIDENCE_WARM_FRESH_MS = 45 * 60_000;
+export type WarmTeamGap = { teamId: string; phase: "warm" | "cache"; reason: "pack_unavailable" | "position_unavailable" | "position_sample_below_minimum" | "cache_not_ready" | "check_failed"; maxPositionGames?: number };
 export type WarmSportSummary = { sport: string; boardUnavailable: true } | {
   sport: string; boardIncomplete: boolean; upcomingGames: number; unmappedGames: number;
   invalidGameTimes: number; teams: number; attempted: number; settled: number;
   cachedUnattempted?:number; cachedPositionUnattempted?:number;
   unavailable: number; positionExpected: boolean; positionSettled: number;
+  teamGaps?: WarmTeamGap[];
 };
 export type WarmCycle = { completedAt: number; summary: WarmSportSummary[] };
 export function describeCoachEvidenceWarm(cycle: WarmCycle | null, disabled: boolean, running: boolean, now = Date.now(), lastFailedAt: number | null = null) {

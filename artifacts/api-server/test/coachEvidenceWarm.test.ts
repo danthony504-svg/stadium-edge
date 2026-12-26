@@ -19,7 +19,8 @@ test("ESPN-only warmer rotates a crowded slate, isolates board failures and boun
   };
   const first = await warmCoachEvidence(deps, now, ["nfl","nba"]);
   assert.deepEqual(first[0], {sport:"nfl",boardUnavailable:true});
-  assert.deepEqual(first[1], {sport:"nba",boardIncomplete:false,upcomingGames:20,unmappedGames:0,invalidGameTimes:0,teams:40,attempted:24,settled:24,unavailable:0,positionExpected:true,positionSettled:0});
+  assert.deepEqual(first[1], {sport:"nba",boardIncomplete:false,upcomingGames:20,unmappedGames:0,invalidGameTimes:0,teams:40,attempted:24,settled:24,unavailable:0,positionExpected:true,positionSettled:0,
+    teamGaps:[...seen].sort((a,b)=>a.localeCompare(b)).map(teamId=>({teamId,phase:"warm",reason:"position_unavailable"}))});
   await warmCoachEvidence(deps, now, ["nba"]);
   assert.equal(seen.size, 40);
   assert.equal(peak, 4);
@@ -47,5 +48,6 @@ test("incomplete board and unresolved team IDs remain visible; verified teams st
     warm: async () => ({ state: "settled", positionState: "unavailable" }),
   }, now, ["nfl"]);
   assert.deepEqual(summary[0], { sport: "nfl", boardIncomplete: true, upcomingGames: 1, unmappedGames: 1,
-    invalidGameTimes: 1, teams: 1, attempted: 1, settled: 1, unavailable: 0, positionExpected: true, positionSettled: 0 });
+    invalidGameTimes: 1, teams: 1, attempted: 1, settled: 1, unavailable: 0, positionExpected: true, positionSettled: 0,
+    teamGaps: [{ teamId: "1", phase: "warm", reason: "position_unavailable" }] });
 });

@@ -1,5 +1,6 @@
 import { enrichFootballEventRoster } from "./coachFootballEventRoster.js";
 import { coachSoccerLeagueHint } from "./coachSoccerLeagueHint.js";
+import { readFreshWarmPack } from "./coachEvidenceWarmCycle.js";
 import { cacheGet } from "./store.js";
 import { cachedJson, ESPN_SPORT_PATHS } from "./sports.js";
 import { aggregateOpponentMarkets, opponentMarketRules, type MarketAllowanceBox, type MarketAllowanceRow } from "./opponentMarketAllowance.js";
@@ -35,21 +36,23 @@ function coachOpponentKey(sport:string,teamId:string,ownProduction=false) {
   const baseKey=sport+":"+teamId+(ownProduction?":production":"");
   const path=(sport==="soccer"?coachSoccerLeagueHint(teamId):undefined)??ESPN_SPORT_PATHS[sport];
   const key=sport==="soccer"?baseKey+":"+path:sport==="nfl"&&withPositions&&hasWarmNflParticipation()?baseKey+":nflverse":baseKey;
-  const version=withPositions&&["nfl","ncaaf","soccer"].includes(sport)?"v9":"v8";
+  const version=withPositions&&["nfl","ncaaf"].includes(sport)?"v10":withPositions&&sport==="soccer"?"v9":"v8";
   return {baseKey,path,key,version,cacheKey:`opponent-markets:${key}:${version}`};
 }
 /** Readiness requires at least one usable five-game position row per team.
  * This is pack coverage, not a guarantee of a usable row for every market. */
 export function coachWarmPackStatus(pack:Pack) {
   const p=pack.positionAllowances;
-  const positionReady=pack.rows.length>0 && Boolean(p?.thresholds?.some(row=>row.games.filter(g=>g.values.length>0).length>=5) ||
-    p?.rows.some(row=>row.games>=5));
-  return {state:pack.rows.length?"settled":"unavailable",positionState:positionReady?"settled":"unavailable"};
+  const maxPositionGames=Math.max(0,...(p?.thresholds??[]).map(row=>row.games.filter(g=>g.values.length>0).length),
+    ...(p?.rows??[]).map(row=>row.games));
+  const positionReady=pack.rows.length>0 && maxPositionGames>=5;
+  return {state:pack.rows.length?"settled":"unavailable",positionState:positionReady?"settled":"unavailable",maxPositionGames};
 }
 /** A cache-only read, never enqueues work or calls a data provider. */
 export async function peekCoachOpponentMarketAllowance(sport:string,teamId:string) {
-  const {cacheKey}=coachOpponentKey(sport,teamId);
-  const pack=await cacheGet<Pack>(cacheKey).catch(()=>undefined);
+  const {cacheKey,key}=coachOpponentKey(sport,teamId);
+  const local=ready.get(key);
+  const pack=await readFreshWarmPack(local?.pack.rows.length?local:undefined,()=>cacheGet<Pack>(cacheKey).catch(()=>undefined));
   return coachWarmPackStatus(pack??empty);
 }
 
@@ -75,7 +78,8 @@ export async function opponentMarketAllowanceWithState(
   if (shared?.rows.length) return result(shared, "settled");
   // The old team cache remains usable during rollout; do not expose an empty
   // board solely because a new positional pack has not been populated yet.
-  const prior = (version === "v9" ? await cacheGet<Pack>(`opponent-markets:${key}:v8`).catch(() => undefined) : undefined)
+  const prior = (version === "v10" ? await cacheGet<Pack>(`opponent-markets:${key}:v9`).catch(() => undefined) : undefined)
+    ?? (version !== "v8" ? await cacheGet<Pack>(`opponent-markets:${key}:v8`).catch(() => undefined) : undefined)
     ?? (key !== baseKey && sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v8`).catch(() => undefined) : undefined)
     ?? await cacheGet<Pack>(`opponent-markets:${key}:v7`).catch(() => undefined)
     ?? (sport === "nfl" ? await cacheGet<Pack>(`opponent-markets:${baseKey}:v7`).catch(() => undefined) : undefined)
@@ -98,7 +102,7 @@ export async function opponentMarketAllowanceWithState(
         season?: { year?: number; type?: number };
         events?: Array<{ id?: string; date?: string; competitions?: Array<{ status?: { type?: { completed?: boolean } } }> }>;
       };
-      if ((schedule.events ?? []).filter(e => e.competitions?.[0]?.status?.type?.completed).length < 3 && Number.isSafeInteger(schedule.season?.year) && schedule.season?.type !== 2) {
+      if ((schedule.events ?? []).filter(e => e.competitions?.[0]?.status?.type?.completed).length < (withPositions ? 5 : 3) && Number.isSafeInteger(schedule.season?.year) && schedule.season?.type !== 2) {
         const regular = await read(`https://site.api.espn.com/apis/site/v2/sports/${path}/teams/${encodeURIComponent(teamId)}/schedule?season=${schedule.season!.year}&seasontype=2`) as typeof schedule;
         if (regular.season?.year === schedule.season?.year) schedule = { ...schedule, events: [...(schedule.events ?? []), ...(regular.events ?? [])] };
       }
@@ -130,7 +134,7 @@ export async function opponentMarketAllowanceWithState(
       }
       return { rows, positionAllowances };
     })).catch(() => empty).then(pack => {
-      if (ready.size >= 256) ready.delete(ready.keys().next().value!);
+      if (!ready.has(key) && ready.size >= 256) ready.delete(ready.keys().next().value!);
       ready.set(key, { expires: Date.now() + (pack.rows.length ? 60*60*1000 : 60*1000), pack });
       return pack;
     }).finally(() => pending.delete(key));
