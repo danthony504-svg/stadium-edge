@@ -1,7 +1,7 @@
 import { supportsCoachPositionEvidence } from "./coachPositionEvidence.js";
 import { COACH_EVIDENCE_SPORTS, type WarmSportSummary, type WarmTeamGap } from "./coachEvidenceWarmStatus.js";
 export type BoardGame = { startsAt: string; homeTeamId?: string | null; awayTeamId?: string | null };
-export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number;completedScheduleGames?:number;scheduleSources?:number;scheduleSeason?:number;providerGroupId?:string};
+export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number;completedScheduleGames?:number;scheduleSources?:number;scheduleSeason?:number;providerGroupId?:string;officialBoxGames?:number;officialPositionGames?:number};
 export type WarmDeps = {
   games: (sport: string) => Promise<BoardGame[] | { games: BoardGame[]; complete: boolean }>;
   peek?: (sport:string,id:string)=>Promise<WarmPackCheck>;
@@ -48,7 +48,7 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
       for(let i=0;i<rotated.length;i+=4)await Promise.all(rotated.slice(i,i+4).map(async id=>{
         try {
           const r=await deps.peek!(sport,id);
-          const thin=r.scheduleSources===2&&(r.completedScheduleGames??5)<5;
+          const thin=r.scheduleSources===2&&(r.completedScheduleGames??5)<5&&(r.officialBoxGames??0)<3;
           priority.set(id,r.state==="settled"&&r.positionState==="settled"?3:thin?2:r.state==="settled"?1:0);
         } catch { priority.set(id,0); }
       }));
@@ -65,12 +65,13 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
         ...(r.scheduleSeason!==undefined?{scheduleSeason:r.scheduleSeason}:{}),
         ...(r.providerGroupId!==undefined?{providerGroupId:r.providerGroupId}:{})
       }:{};
-      if(r.state!=="settled")teamGaps.push({teamId:id,phase,
-        ...(r.completedScheduleGames!==undefined&&Number.isInteger(r.completedScheduleGames)&&r.completedScheduleGames>=0&&r.completedScheduleGames<3
+      const school=r.officialBoxGames!==undefined?{officialBoxGames:r.officialBoxGames,officialPositionGames:r.officialPositionGames}:{};
+      if(r.state!=="settled")teamGaps.push({teamId:id,phase,...school,
+        ...(r.officialBoxGames===0?{reason:"official_source_unavailable" as const}:r.completedScheduleGames!==undefined&&Number.isInteger(r.completedScheduleGames)&&r.completedScheduleGames>=0&&r.completedScheduleGames<3
           ? {reason:"schedule_sample_below_minimum" as const,completedScheduleGames:r.completedScheduleGames,...source}
           : {reason:phase==="cache"?"cache_not_ready":"pack_unavailable"})});
-      else if(positionExpected&&r.positionState!=="settled")teamGaps.push({teamId:id,phase,
-        reason:r.scheduleSources===2 && r.completedScheduleGames!==undefined && r.completedScheduleGames<5
+      else if(positionExpected&&r.positionState!=="settled")teamGaps.push({teamId:id,phase,...school,
+        reason:r.officialBoxGames===0?"official_source_unavailable":r.officialBoxGames!==undefined?"official_position_sample_below_minimum":r.scheduleSources===2 && r.completedScheduleGames!==undefined && r.completedScheduleGames<5
           ?"schedule_sample_below_position_minimum"
           :(r.maxPositionGames??0)>0?"position_sample_below_minimum":"position_unavailable",
         ...(r.maxPositionGames!==undefined?{maxPositionGames:r.maxPositionGames}:{}),

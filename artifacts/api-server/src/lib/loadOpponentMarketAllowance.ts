@@ -8,8 +8,9 @@ import { buildCoachPositionEvidence, recoverThinNcaafPositionEvidence, recoverTh
 import { hasWarmNflParticipation } from "./coachNflParticipation.js";
 import type { AllowanceBox, PositionAllowance } from "./positionAllowance.js";
 import { resolveCoachNcaabSchedule, type CoachSchedule } from "./coachNcaabSchedule.js";
+import { mergeSchoolEvidence, peekSchoolEvidence } from "./coachNcaabSchoolCache.js";
 
-type Pack = { rows: MarketAllowanceRow[]; positionAllowances: PositionAllowance | null; completedScheduleGames?: number; scheduleSources?: number; scheduleSeason?: number; providerGroupId?: string };
+type Pack = { rows: MarketAllowanceRow[]; positionAllowances: PositionAllowance | null; completedScheduleGames?: number; scheduleSources?: number; scheduleSeason?: number; providerGroupId?: string; officialBoxGames?:number; officialPositionGames?:number };
 class ThinScheduleError extends Error {
   readonly games: number;
   constructor(games: number) {
@@ -70,7 +71,8 @@ export function coachWarmPackStatus(pack:Pack) {
     ...(pack.completedScheduleGames !== undefined ? {completedScheduleGames:pack.completedScheduleGames}: {}),
     ...(pack.scheduleSources !== undefined ? {scheduleSources:pack.scheduleSources}: {}),
     ...(pack.scheduleSeason !== undefined ? {scheduleSeason:pack.scheduleSeason}: {}),
-    ...(pack.providerGroupId !== undefined ? {providerGroupId:pack.providerGroupId}: {})};
+    ...(pack.providerGroupId !== undefined ? {providerGroupId:pack.providerGroupId}: {}),
+    ...(pack.officialBoxGames!==undefined?{officialBoxGames:pack.officialBoxGames,officialPositionGames:pack.officialPositionGames}:{})};
 }
 /** During v13 rollout, an already-ready v12 pack may serve until its original
  * shared-cache TTL expires, only if its recorded samples are from the current
@@ -91,9 +93,10 @@ export async function peekCoachOpponentMarketAllowance(sport:string,teamId:strin
   const pack=await readFreshWarmPack(trustedLocal,()=>cacheGet<Pack>(cacheKey).catch(()=>undefined));
   if(!pack && version==="v13"){
     const prior=await cacheGet<Pack>(`opponent-markets:${key}:v12`).catch(()=>undefined);
-    if(canReuseNcaabV12(prior))return coachWarmPackStatus(prior);
+    if(canReuseNcaabV12(prior))return coachWarmPackStatus(mergeSchoolEvidence(prior,await peekSchoolEvidence(teamId)));
   }
-  return coachWarmPackStatus(pack ?? (local && local.expires>Date.now()?local.pack:empty));
+  const base=pack ?? (local && local.expires>Date.now()?local.pack:empty);
+  return coachWarmPackStatus(sport==="ncaab"?mergeSchoolEvidence(base,await peekSchoolEvidence(teamId)):base);
 }
 
 /** Coach gets cached evidence immediately; cold work prewarms in background, not on ticket's critical path. */
@@ -102,6 +105,15 @@ export async function opponentMarketAllowance(sport: string, teamId: string, wai
 }
 
 export async function opponentMarketAllowanceWithState(
+  sport: string, teamId: string, wait = false, ownProduction = false,
+): Promise<PackResult> {
+  const base=await opponentMarketAllowanceEspn(sport,teamId,wait,ownProduction);
+  if(sport!=="ncaab"||ownProduction)return base;
+  const merged=mergeSchoolEvidence(base,await peekSchoolEvidence(teamId));
+  const status=coachWarmPackStatus(merged);
+  return {...merged,state:status.state==="settled"?"settled":base.state,positionState:status.positionState==="settled"?"settled":base.positionState==="pending"?"pending":"unavailable"};
+}
+async function opponentMarketAllowanceEspn(
   sport: string, teamId: string, wait = false, ownProduction = false,
 ): Promise<PackResult> {
   const withPositions = !ownProduction && supportsCoachPositionEvidence(sport);
