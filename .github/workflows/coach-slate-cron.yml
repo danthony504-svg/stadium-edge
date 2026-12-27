@@ -88,6 +88,25 @@ jobs:
               gaps |= (row["boardIncomplete"] or row["unmappedGames"] > 0 or row["invalidGameTimes"] > 0
                        or row["unavailable"] > 0 or (row["positionExpected"] and row["positionSettled"] != row["attempted"])
                        or (row["teams"] > 0 and row["attempted"] == 0))
+          # Keep the strict full-board gate, but show which coverage is missing
+          # and distinguish provider-short schedules from refresh/cache failures.
+          # This output never changes the evidence thresholds or exit criteria.
+          from collections import Counter
+          for row in rows:
+              sport = row["sport"]
+              if row.get("boardUnavailable") is True:
+                  print(f"{sport}: game board unavailable")
+                  continue
+              teams = row["teams"]
+              packs = row["settled"] + row["cachedUnattempted"]
+              positions = row["positionSettled"] + row["cachedPositionUnattempted"]
+              print(f"{sport}: opponent packs {packs}/{teams}; " +
+                    (f"position evidence {positions}/{teams}" if row["positionExpected"] else "position evidence not required"))
+              team_gaps = row.get("teamGaps", [])
+              if isinstance(team_gaps, list):
+                  reasons = Counter(g["reason"] for g in team_gaps if isinstance(g, dict) and isinstance(g.get("reason"), str))
+                  for reason, count in sorted(reasons.items()):
+                      print(f"  {sport} {reason}: {count} team(s)")
           if gaps:
               fail("Incomplete opponent or position evidence coverage; no simulation was run")
           expected = "no_upcoming_games" if not active else "rotating_sample_ready" if rotating else "sample_ready"
