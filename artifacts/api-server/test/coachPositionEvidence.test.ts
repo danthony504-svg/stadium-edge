@@ -204,3 +204,20 @@ test("basketball exact roles use same-event same-team explicit evidence only", (
   assert.equal(foreign.thresholds?.some(row=>row.position==="PG"||row.position==="SG"),false);
   assert.equal(foreign.rows.some(row=>row.position==="PG"||row.position==="SG"),false);
 });
+
+test("NCAAB recovers only verified same-season exact cohorts with five appearances, not 3 or duplicate events",async()=>{
+  const {recoverThinNcaabPositionEvidence}=await import("../src/lib/coachPositionEvidence.js");
+  const complete=(i:number,year=2027)=>{const b=box(i,[{labels:["MIN","PTS","REB","AST"],athletes:[athlete("g","PG",["30","15","4","5"])]}]);
+    return {...b,header:{...b.header!,season:{year}}};};
+  const recent=[1,2,3].map(i=>complete(i));
+  const thin=buildCoachPositionEvidence("ncaab","DEF",recent,cutoff)!;
+  assert.equal(thin.thresholds?.find(r=>r.position==="PG"&&r.market==="player_points")?.games.length,3);
+  const recovered=await recoverThinNcaabPositionEvidence(thin,"DEF",recent,2027,cutoff,async()=>[complete(4),complete(5),complete(6)]);
+  const pg=recovered.thresholds?.find(r=>r.position==="PG"&&r.market==="player_points");
+  assert.equal(pg?.games.length,6);assert.ok(pg?.games.every(g=>g.values.length===1));
+  assert.deepEqual(recovered.rows,thin.rows,"team/per36 rows not overwritten by expanded position sample");
+  assert.equal(await recoverThinNcaabPositionEvidence(thin,"DEF",recent,2027,cutoff,async()=>[complete(3),complete(4),complete(5,2026)]),thin);
+  let reads=0;
+  assert.equal(await recoverThinNcaabPositionEvidence(recovered,"DEF",recent,2027,cutoff,async()=>{reads++;return []}),recovered);
+  assert.equal(reads,0);
+});

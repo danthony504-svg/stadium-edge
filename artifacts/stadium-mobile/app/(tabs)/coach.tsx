@@ -1,3 +1,5 @@
+import { CoachAiResearchModal } from "@/components/coach/CoachAiResearchModal";
+import { aiResearchEnabled, type AiResearchEvent } from "@/lib/coach/aiResearchContext";
 import { coachResearchOnlyEnabled, RESEARCH_RANKING_NOTICE } from "@/lib/coach/researchOnly";
 import { researchSummaryForCards } from "@/lib/coach/researchEvidencePresentation";
 import { coachTicketCardSummary } from "@/lib/coachTicketCardSummary";
@@ -148,7 +150,8 @@ export default function CoachScreen() {
     },
   ]);
   const [statusPick,setStatusPick] = useState<ParsedPick | null>(null);
-  useEffect(() => { if (!coachPremiumUnlocked || !isSignedIn) setStatusPick(null); }, [coachPremiumUnlocked,isSignedIn]);
+  const [aiResearchEvent,setAiResearchEvent] = useState<AiResearchEvent | null>(null);
+  useEffect(() => { if (!coachPremiumUnlocked || !isSignedIn) { setStatusPick(null); setAiResearchEvent(null); } }, [coachPremiumUnlocked,isSignedIn]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [expandedHeldLines, setExpandedHeldLines] = useState<string | null>(null);
@@ -1311,6 +1314,12 @@ export default function CoachScreen() {
                         lockPickDetails={freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).showSubscribeToReveal}
                         allowSlipActions={!item.researchOnly && item.responseKind !== "nleg_ticket" && freeCoachCardPresentation(item.requestedLegs, coachPremiumUnlocked).allowSlipActions}
                       />
+                      {aiResearchEnabled() && item.researchOnlyMode && coachPremiumUnlocked && isSignedIn && pick.aiResearchEvent &&
+                        !item.picks?.slice(0,idx).some(p => p.aiResearchEvent?.eventId === pick.aiResearchEvent?.eventId && p.aiResearchEvent?.sport === pick.aiResearchEvent?.sport) ? (
+                        <Pressable accessibilityRole="button" onPress={() => setAiResearchEvent(pick.aiResearchEvent!)} style={{alignSelf:"flex-start",padding:10}}>
+                          <Text style={{color:colors.primary,fontFamily:FONT.semibold,fontSize:13}}>View AI research</Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   );
                 })}
@@ -1593,6 +1602,7 @@ export default function CoachScreen() {
         ) : null}
       </KeyboardAvoidingView>
       {statusPick && coachPremiumUnlocked && isSignedIn ? <CoachPlayerStatus pick={statusPick} onClose={() => setStatusPick(null)} /> : null}
+      {aiResearchEvent && coachPremiumUnlocked && isSignedIn ? <CoachAiResearchModal key={aiResearchEvent.eventId+"-"+aiResearchEvent.startsAt} event={aiResearchEvent} onClose={() => setAiResearchEvent(null)} /> : null}
     </View>
   );
 }

@@ -248,3 +248,29 @@ export async function recoverThinNcaafPositionEvidence(
   return { ...pack, thresholds: [...rows.values()],
     source: pack.source + "; thin position samples may use up to 12 same-season completed games (at most 8 verified games per position and market)" };
 }
+
+/** Recover thin NCAAB cohorts with at most four more verified same-season boxes.
+ * Recompute exact per-market thresholds only; do not alter the eight-game team
+ * totals, borrow from a prior year, or infer a player's position. */
+export async function recoverThinNcaabPositionEvidence(
+  pack: PositionAllowance, teamId: string, recent: SeasonBox[], seasonYear: number | undefined,
+  cutoff: number, loadOlder: () => Promise<SeasonBox[]>,
+): Promise<PositionAllowance> {
+  const count=(r:PositionThresholdRow)=>new Set(r.games.filter(g=>g.values.length>0).map(g=>g.eventId)).size;
+  if (!Number.isSafeInteger(seasonYear) ||
+      (pack.thresholds??[]).some(r=>count(r)>=5) || pack.rows.some(r=>r.games>=5)) return pack;
+  const older=(await loadOlder()).slice(0,4);
+  const verified=[...recent.slice(0,8),...older].filter(b=>b.header?.season?.year===seasonYear);
+  const extended=buildCoachPositionEvidence("ncaab",teamId,verified,cutoff);
+  const rows=new Map((pack.thresholds??[]).map(row=>[row.position+":"+row.market,row]));
+  let recovered=false;
+  for(const row of extended?.thresholds??[]){
+    const key=row.position+":"+row.market;
+    if (count(row)<5 || (rows.has(key)&&count(rows.get(key)!)>=5)) continue;
+    const games=[...row.games].filter(g=>g.values.length>0).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)).slice(0,8);
+    if (games.length<5) continue;
+    rows.set(key,{...row,games}); recovered=true;
+  }
+  return recovered ? {...pack,thresholds:[...rows.values()],
+    source:pack.source+"; thin NCAAB position samples may use up to 12 same-season games (at most 8 verified games per position and market)"} : pack;
+}

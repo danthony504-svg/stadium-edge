@@ -230,6 +230,7 @@ export function redactPremiumPickFields<T extends RedactablePick>(pick: T): T {
     awayAbbr: null,
     homeAbbr: null,
     athleteId: null,
+    aiResearchEvent: undefined,
     altOptions: undefined,
     simAltLines: undefined,
     liveCoach: redactedLive,

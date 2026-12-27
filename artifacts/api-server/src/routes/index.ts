@@ -1,3 +1,4 @@
+import coachAiResearchRouter from "./coachAiResearch.js";
 import ncaafResearchPreviewRouter from "./ncaafResearchPreview.js";
 import ncaabResearchPreviewRouter from "./ncaabResearchPreview.js";
 import cfbdValidationRouter from "./cfbdValidation.js";
@@ -77,6 +78,7 @@ router.use(simulateRouter);
 router.use(liveOddsRouter);
 router.use(modelCalibrationRouter);
 router.use(coachSlateRouter);
+router.use(coachAiResearchRouter);
 router.use(cfbdValidationRouter);
 router.use(fantasyRouter);
 router.use(subscriptionsRouter);

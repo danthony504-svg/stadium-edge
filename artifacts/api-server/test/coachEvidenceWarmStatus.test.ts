@@ -133,3 +133,29 @@ test("a known thin provider schedule remains incomplete and distinct from an unk
  ]);
  assert.equal(describe([...rows().filter(r=>r.sport!=="ncaab"),row]).fullCoverageState,"incomplete");
 });
+
+test("72-team NCAAB slate warms every cold cache first while keeping the 40-team cap and truthful thin-source coverage",async()=>{
+ const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
+ const games=Array.from({length:36},(_,i)=>({startsAt:new Date(now+60000).toISOString(),homeTeamId:String(2*i+1),awayTeamId:String(2*i+2)}));
+ const ready=new Set(Array.from({length:47},(_,i)=>String(i+1)));
+ const selected:string[]=[];
+ const knownThin=new Set(Array.from({length:16},(_,i)=>String(i+48)));
+ const peek=async(_sport:string,id:string)=>ready.has(id)?{state:"settled",positionState:"settled"}:
+  knownThin.has(id)?{state:"unavailable",positionState:"unavailable",completedScheduleGames:1,scheduleSources:2,scheduleSeason:2027,providerGroupId:"51"}:{state:"unavailable",positionState:"unavailable"};
+ const deps={games:async()=>games,peek,warm:async(_sport:string,id:string)=>{
+  selected.push(id);if(!knownThin.has(id))ready.add(id);return peek(_sport,id);
+ }};
+ const [r]=await runCoachEvidenceWarmCycle(deps,now,["ncaab"]);assert.ok(r&&!("boardUnavailable" in r));
+ assert.equal(r.attempted,40);assert.ok([...Array(9)].every((_,i)=>selected.slice(0,9).includes(String(64+i))));
+ assert.equal(r.teamGaps?.length,16);assert.equal(r.cachedUnattempted!+r.settled,56);
+ assert.equal(describe([...rows().filter(r=>r.sport!=="ncaab"),r]).fullCoverageState,"incomplete");
+});
+test("a three-game verified provider schedule is labelled below the five-game position minimum even when team rows settle",async()=>{
+ const {runCoachEvidenceWarmCycle}=await import("../src/lib/coachEvidenceWarmCycle.js");
+ const [row]=await runCoachEvidenceWarmCycle({games:async()=>[{startsAt:new Date(now+60_000).toISOString(),homeTeamId:"1",awayTeamId:"2"}],
+  warm:async()=>({state:"settled",positionState:"unavailable",maxPositionGames:3,completedScheduleGames:3,scheduleSources:2,scheduleSeason:2027,providerGroupId:"51"})},now,["ncaab"]);
+ assert.ok(row&&!("boardUnavailable" in row));
+ assert.equal(row.teamGaps?.[0]?.reason,"schedule_sample_below_position_minimum");
+ assert.equal(row.teamGaps?.[0]?.completedScheduleGames,3);
+ assert.equal(describe([...rows().filter(r=>r.sport!=="ncaab"),row]).state,"incomplete");
+});

@@ -378,6 +378,30 @@ async function authedFetch(
   }) as unknown as Promise<Response>;
 }
 
+/** Cache-only context; a button press never runs a model or changes a ticket. */
+export async function getCoachAiResearch(event: import("./coach/aiResearchContext").AiResearchEvent, signal?: AbortSignal): Promise<unknown> {
+  const params = new URLSearchParams({ sport: event.sport, eventId: event.eventId, startsAt: event.startsAt });
+  return runCoachBounded(async child => {
+    const response = await authedFetch(`/coach/ai-research?${params}`, { signal: child });
+    if (!response.ok) return { status: "not_available" };
+    return response.json();
+  }, 5000, signal);
+}
+
+/** Optional cache-only ranking input, one bounded read. Never calls OpenAI. */
+export async function getCoachAiResearchRanking(events: readonly import("./coach/aiResearchContext").AiResearchEvent[], signal?: AbortSignal): Promise<unknown[]> {
+  if (!events.length) return [];
+  return runCoachBounded(async child => {
+    const response = await authedFetch("/coach/ai-research/ranking", {
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({events:events.slice(0,24).map(({sport,eventId,startsAt})=>({sport,eventId,startsAt}))}),signal:child,
+    });
+    if(!response.ok)return [];
+    const data=await response.json() as { status?:string;contexts?:unknown[] };
+    return data?.status==="available"&&Array.isArray(data.contexts)?data.contexts.slice(0,24):[];
+  }, 1200, signal).catch(()=>[]);
+}
+
 // ---------- Cross-device sync (per signed-in user) ----------
 
 // Whitelisted namespaces on the server (routes/sync.ts). "coachBuild" is

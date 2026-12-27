@@ -91,3 +91,19 @@ test("rotating and idle cycles are distinguished from complete coverage",()=>{
   assert.equal(verifyEvidence({...base,state:"no_upcoming_games",bySport:idle}).code,0);
   assert.equal(verifyEvidence({...base,state:"no_upcoming_games",bySport:idle.slice(0,7)}).code,1);
 });
+
+test("NCAAB source-limited coverage explains the historical failure without turning the full-board gate green",()=>{
+  const base=healthyEvidence();
+  const row=base.bySport.find(r=>r.sport==="ncaab")!;
+  Object.assign(row,{upcomingGames:36,teams:72,attempted:40,settled:25,unavailable:15,
+    positionSettled:24,cachedUnattempted:23,cachedPositionUnattempted:23,teamGaps:[
+    ...Array.from({length:15},(_,i)=>({teamId:String(i),reason:"schedule_sample_below_minimum"})),
+    ...Array.from({length:9},(_,i)=>({teamId:String(i+15),reason:"cache_not_ready"})),
+    {teamId:"2855",reason:"schedule_sample_below_position_minimum"}]});
+  const result=verifyEvidence({...base,state:"incomplete",fullCoverageState:"incomplete"});
+  assert.equal(result.code,1,result.output);
+  assert.match(result.output,/ncaab: opponent packs 48\/72; position evidence 47\/72/);
+  assert.match(result.output,/ncaab schedule_sample_below_minimum: 15 team/);
+  assert.match(result.output,/ncaab cache_not_ready: 9 team/);
+  assert.doesNotMatch(result.output,/PASS:/);
+});

@@ -4,6 +4,7 @@ import { COACH_EVIDENCE_SPORTS, describeCoachEvidenceWarm, type WarmCycle } from
 
 import { runCoachEvidenceWarmCycle, type WarmDeps, type BoardGame } from "./coachEvidenceWarmCycle.js";
 
+import { warmSchoolEvidence } from "./coachNcaabSchoolCache.js";
 import { warmNflParticipation } from "./coachNflParticipation.js";
 
 const SPORTS = COACH_EVIDENCE_SPORTS;
@@ -20,7 +21,12 @@ const defaults: WarmDeps = {
     if (!Array.isArray(rows)) throw new Error("board response invalid");
     return { games: rows as BoardGame[], complete: response.headers.get("x-coach-evidence-board-complete") === "1" };
   },
-  warm: async (sport, id) => coachWarmPackStatus(await opponentMarketAllowanceWithState(sport, id, true)),
+  warm: async (sport, id) => {
+    const status=coachWarmPackStatus(await opponentMarketAllowanceWithState(sport,id,true));
+    if(sport!=="ncaab"||status.positionState==="settled")return status;
+    const school=await warmSchoolEvidence(id);
+    return school===undefined?status:peekCoachOpponentMarketAllowance(sport,id);
+  },
   peek: peekCoachOpponentMarketAllowance,
 };
 /** ESPN and opt-in NFLverse, independent of the paid-odds switches. No user requests or

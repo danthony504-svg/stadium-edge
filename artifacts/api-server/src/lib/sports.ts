@@ -128,7 +128,7 @@ export const ESPN_SOCCER_SCOREBOARD_PATHS: readonly string[] = [
 const cachedJsonFlight = createSingleFlight();
 export async function cachedJson<T>(
   key: string,
-  ttlMs: number,
+  ttlMs: number | ((value:T)=>number),
   fetcher: () => Promise<T>,
 ): Promise<T> {
   const hit = await cacheGet<T>(key);
@@ -138,7 +138,7 @@ export async function cachedJson<T>(
     const sharedHit = await cacheGet<T>(key);
     if (sharedHit !== undefined) return sharedHit;
     const value = await fetcher();
-    await cacheSet(key, value, ttlMs);
+    await cacheSet(key, value, typeof ttlMs === "function" ? ttlMs(value) : ttlMs);
     return value;
   });
 }

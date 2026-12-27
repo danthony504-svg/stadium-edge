@@ -1,7 +1,7 @@
 import { supportsCoachPositionEvidence } from "./coachPositionEvidence.js";
 import { COACH_EVIDENCE_SPORTS, type WarmSportSummary, type WarmTeamGap } from "./coachEvidenceWarmStatus.js";
 export type BoardGame = { startsAt: string; homeTeamId?: string | null; awayTeamId?: string | null };
-export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number;completedScheduleGames?:number};
+export type WarmPackCheck = {state:string;positionState:string;maxPositionGames?:number;completedScheduleGames?:number;scheduleSources?:number;scheduleSeason?:number;providerGroupId?:string;officialBoxGames?:number;officialPositionGames?:number};
 export type WarmDeps = {
   games: (sport: string) => Promise<BoardGame[] | { games: BoardGame[]; complete: boolean }>;
   peek?: (sport:string,id:string)=>Promise<WarmPackCheck>;
@@ -38,19 +38,44 @@ export async function runCoachEvidenceWarmCycle(deps: WarmDeps, now = Date.now()
     const ids = [...new Set(upcoming.flatMap(g => [g.homeTeamId, g.awayTeamId]).filter(validId))];
     const max = sport === "ncaab" ? 40 : ["nba","nhl"].includes(sport) ? 32 : 24;
     const start = (cursor.get(sport) ?? 0) % Math.max(1, ids.length);
-    const selected = Array.from({length: Math.min(max, ids.length)}, (_, i) => ids[(start + i) % ids.length]!);
+    const rotated=Array.from({length:ids.length},(_,i)=>ids[(start+i)%ids.length]!);
+    // Preserve the original cap and concurrency. On big NCAAB slates, check
+    // serving-cache coverage before spending the limited warm slots. A cold
+    // cache gets priority over already-verified thin sources and healthy packs.
+    // The rotating order breaks priority ties, avoiding low-ID starvation.
+    if (sport==="ncaab" && deps.peek && ids.length>max) {
+      const priority=new Map<string,number>();
+      for(let i=0;i<rotated.length;i+=4)await Promise.all(rotated.slice(i,i+4).map(async id=>{
+        try {
+          const r=await deps.peek!(sport,id);
+          const thin=r.scheduleSources===2&&(r.completedScheduleGames??5)<5&&(r.officialBoxGames??0)<3;
+          priority.set(id,r.state==="settled"&&r.positionState==="settled"?3:thin?2:r.state==="settled"?1:0);
+        } catch { priority.set(id,0); }
+      }));
+      rotated.sort((a,b)=>(priority.get(a)??0)-(priority.get(b)??0));
+    }
+    const selected=rotated.slice(0,max);
     cursor.set(sport, (start + selected.length) % Math.max(1, ids.length));
     let settled = 0, unavailable = 0, positionSettled = 0;
     const positionExpected=supportsCoachPositionEvidence(sport);
     const teamGaps:WarmTeamGap[]=[];
     function recordGap(id:string,phase:"warm"|"cache",r:WarmPackCheck) {
-      if(r.state!=="settled")teamGaps.push({teamId:id,phase,
-        ...(r.completedScheduleGames!==undefined&&Number.isInteger(r.completedScheduleGames)&&r.completedScheduleGames>=0&&r.completedScheduleGames<3
-          ? {reason:"schedule_sample_below_minimum" as const,completedScheduleGames:r.completedScheduleGames}
+      const source=r.scheduleSources===2 ? {
+        scheduleSources:r.scheduleSources,
+        ...(r.scheduleSeason!==undefined?{scheduleSeason:r.scheduleSeason}:{}),
+        ...(r.providerGroupId!==undefined?{providerGroupId:r.providerGroupId}:{})
+      }:{};
+      const school=r.officialBoxGames!==undefined?{officialBoxGames:r.officialBoxGames,officialPositionGames:r.officialPositionGames}:{};
+      if(r.state!=="settled")teamGaps.push({teamId:id,phase,...school,
+        ...(r.officialBoxGames===0?{reason:"official_source_unavailable" as const}:r.completedScheduleGames!==undefined&&Number.isInteger(r.completedScheduleGames)&&r.completedScheduleGames>=0&&r.completedScheduleGames<3
+          ? {reason:"schedule_sample_below_minimum" as const,completedScheduleGames:r.completedScheduleGames,...source}
           : {reason:phase==="cache"?"cache_not_ready":"pack_unavailable"})});
-      else if(positionExpected&&r.positionState!=="settled")teamGaps.push({teamId:id,phase,
-        reason:(r.maxPositionGames??0)>0?"position_sample_below_minimum":"position_unavailable",
-        ...(r.maxPositionGames!==undefined?{maxPositionGames:r.maxPositionGames}:{})});
+      else if(positionExpected&&r.positionState!=="settled")teamGaps.push({teamId:id,phase,...school,
+        reason:r.officialBoxGames===0?"official_source_unavailable":r.officialBoxGames!==undefined?"official_position_sample_below_minimum":r.scheduleSources===2 && r.completedScheduleGames!==undefined && r.completedScheduleGames<5
+          ?"schedule_sample_below_position_minimum"
+          :(r.maxPositionGames??0)>0?"position_sample_below_minimum":"position_unavailable",
+        ...(r.maxPositionGames!==undefined?{maxPositionGames:r.maxPositionGames}:{}),
+        ...(r.scheduleSources===2&&r.completedScheduleGames!==undefined?{completedScheduleGames:r.completedScheduleGames,...source}:{})});
     }
     for (let i = 0; i < selected.length; i += 4) {
       await Promise.all(selected.slice(i, i + 4).map(async id => {

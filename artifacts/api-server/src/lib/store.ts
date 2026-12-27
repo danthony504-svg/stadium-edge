@@ -257,3 +257,22 @@ export async function reserveDailyOddsCredits(caller: string, credits: number, l
   localCreditReservations.set(key, used + credits);
   return true;
 }
+
+/** Dedicated cross-instance AI budget AND per-event cooldown. Fail closed:
+ * no memory fallback, no retries/credit refunds, no sharing of odds credits.
+ * One Lua operation prevents two replicas reserving the same event. */
+export async function reserveCoachAiResearchCall(eventKey: string, limit: number): Promise<boolean> {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) return false;
+  const redis = getRedis();
+  if (!redis) return false;
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    return (await redis.eval(
+      "if redis.call('EXISTS',KEYS[2])==1 then return 0 end; local used=tonumber(redis.call('GET',KEYS[1]) or '0'); if used>=tonumber(ARGV[1]) then return 0 end; redis.call('INCR',KEYS[1]); redis.call('EXPIRE',KEYS[1],172800); redis.call('SET',KEYS[2],'1','EX',1800); return 1",
+      2, `coach:ai-research:daily:${day}`, `coach:ai-research:attempt:${eventKey}`, limit,
+    )) === 1;
+  } catch {
+    logger.warn("coach AI research reservation unavailable");
+    return false;
+  }
+}
