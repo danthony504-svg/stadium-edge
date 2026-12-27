@@ -378,6 +378,16 @@ async function authedFetch(
   }) as unknown as Promise<Response>;
 }
 
+/** Cache-only context; a button press never runs a model or changes a ticket. */
+export async function getCoachAiResearch(event: import("./coach/aiResearchContext").AiResearchEvent, signal?: AbortSignal): Promise<unknown> {
+  const params = new URLSearchParams({ sport: event.sport, eventId: event.eventId, startsAt: event.startsAt });
+  return runCoachBounded(async child => {
+    const response = await authedFetch(`/coach/ai-research?${params}`, { signal: child });
+    if (!response.ok) return { status: "not_available" };
+    return response.json();
+  }, 5000, signal);
+}
+
 // ---------- Cross-device sync (per signed-in user) ----------
 
 // Whitelisted namespaces on the server (routes/sync.ts). "coachBuild" is

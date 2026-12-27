@@ -1,3 +1,4 @@
+import { aiResearchEventForGame } from "./aiResearchContext.ts";
 import { describeShortfall, type ShortfallInput } from "../coachShortfallReason.ts";
 import type { ParsedPick } from "../../components/PickCard.tsx";
 import type { EspnGame, InjuryTeam, MatchupHistoryEntry, OddsGame, PropPoolEntry } from "../api.ts";
@@ -328,7 +329,11 @@ export function selectResearchTicket(opts: {
   const capNote = seated.length < opts.target && drops.has("same game prop cap")
     ? `Per-game prop limit: ${propCap} qualified props per game; additional same-game props were held.`
     : "";
-  const picks = seated.map(({ pick, used, thin }) => ({ ...pick, researchEvidence: { used, thin } }));
+  const picks = seated.map(({ pick, used, thin }) => {
+    const binding = bindings.get(JSON.stringify([pick.sport, pick.eventId]));
+    return { ...pick, researchEvidence: { used, thin },
+      aiResearchEvent: binding ? aiResearchEventForGame(binding.game) : undefined };
+  });
   const detail = picks.map(researchEvidenceParagraph);
   const short = seated.length < opts.target
     ? `Returned ${seated.length} of ${opts.target} requested legs.\n\n${describeShortfall({ requested: opts.target, delivered: seated.length,

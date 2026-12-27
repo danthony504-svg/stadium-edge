@@ -1,3 +1,4 @@
+import { startCoachAiResearchScheduler, stopCoachAiResearchScheduler } from "./lib/coachAiResearchScheduler.js";
 import { startCoachEvidenceScheduler, stopCoachEvidenceScheduler } from "./lib/coachEvidenceWarm.js";
 import { readFile } from "node:fs/promises";
 import { pool } from "@workspace/db";
@@ -103,6 +104,7 @@ const server = app.listen(port, (err) => {
   queueNcaabResearchValidation();
   startPrebuildScheduler();
   startCoachEvidenceScheduler();
+  startCoachAiResearchScheduler();
   startQuoteLoop();
   startSimLoop();
 });
@@ -112,6 +114,7 @@ process.once("SIGTERM", () => {
   stopNcaabResearchValidation();
   stopPrebuildScheduler();
   stopCoachEvidenceScheduler();
+  stopCoachAiResearchScheduler();
   stopQuoteLoop();
   stopSimLoop();
   server.close(() => process.exit(0));

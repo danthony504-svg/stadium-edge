@@ -43,9 +43,10 @@ function normFightKey(away: string, home: string): string {
   return `${norm(away)}|${norm(home)}`;
 }
 
-function mapEspnEventToUfcFights(e: EspnEvent): SlateGameRow[] {
+function mapEspnEventToUfcFights(e: EspnEvent, strict = false): SlateGameRow[] {
   const out: SlateGameRow[] = [];
   for (const comp of e.competitions ?? []) {
+    if (strict && (!comp.id || !comp.date)) continue;
     const { home, away } = resolveEspnCompetitorSides(comp?.competitors, true);
     const awayName = espnCompetitorName(away);
     const homeName = espnCompetitorName(home);
@@ -88,7 +89,7 @@ function mapEspnEventToUfcFights(e: EspnEvent): SlateGameRow[] {
   return out;
 }
 
-async function fetchEspnUfcFights(): Promise<SlateGameRow[]> {
+export async function fetchEspnUfcFights(strict = false): Promise<SlateGameRow[]> {
   const path = ESPN_SPORT_PATHS.ufc;
   if (!path) return [];
   const data = await cachedJson(
@@ -96,12 +97,12 @@ async function fetchEspnUfcFights(): Promise<SlateGameRow[]> {
     60 * 1000,
     async () => {
       const url = `https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`;
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
       if (!r.ok) throw new Error(`ESPN ${r.status}`);
       return (await r.json()) as { events?: EspnEvent[] };
     },
   );
-  return (data.events ?? []).flatMap(mapEspnEventToUfcFights);
+  return (data.events ?? []).flatMap(e => mapEspnEventToUfcFights(e, strict));
 }
 
 /** Merge venue/IDs from ESPN when odds matched the same bout. */
