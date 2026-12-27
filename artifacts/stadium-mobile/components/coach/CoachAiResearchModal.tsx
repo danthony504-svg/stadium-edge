@@ -32,7 +32,7 @@ export function CoachAiResearchModal({event,onClose}: {event:AiResearchEvent;onC
       </View>
       <ScrollView contentContainerStyle={{padding:16,paddingBottom:insets.bottom+16,gap:12}}>
         <Text style={{fontFamily:FONT.bold,color:c.foreground,fontSize:18}}>{event.awayTeam} @ {event.homeTeam}</Text>
-        <Text style={{color:c.mutedForeground,lineHeight:20}}>Source-linked AI context only. This does not change Coach's picks or establish a winning probability. Verify the linked information before relying on it.</Text>
+        <Text style={{color:c.mutedForeground,lineHeight:20}}>Source-linked AI context. When the ranking pilot is enabled, only independently corroborated risk signals can lower a qualified option’s rank. AI notes alone do not qualify picks or establish winning probabilities. Verify the linked information before relying on it.</Text>
         {state.loading?<Text style={{color:c.mutedForeground}}>Checking saved research…</Text>:!context?
           <Text style={{color:c.mutedForeground}}>No current sourced AI research available for this event. Coach's existing research is unchanged.</Text>:<>
           <Text style={{color:c.mutedForeground,fontSize:12}}>GPT-6.3 Astra · Researched {new Date(context.researchedAt).toLocaleString()} · Expires {new Date(context.expiresAt).toLocaleTimeString()}</Text>

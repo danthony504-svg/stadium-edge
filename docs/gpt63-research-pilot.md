@@ -63,3 +63,52 @@ does not change any pick. The premium redaction removes the new metadata.
    separate Simulator research validation and app-wide consumer integrations,
    never replace deterministic simulation with generated probabilities.
 5. Postgame evaluation, observability, release approval, then optional OTA.
+
+## Phase 2 — opt-in corroborated risk ranking
+
+The display-only Phase 1 behavior above remains the default. A separately
+gated ranking pilot now accepts structured, source-linked player risk signals.
+The model reports hypotheses, not a score or a pick; no free-text note alters
+qualification or rank.
+
+Enable only after Phase 1 live review and explicit pilot approval:
+- Backend: `COACH_AI_RESEARCH_RANKING_ENABLED=1`, in addition to Phase 1
+  configuration.
+- Internal mobile preview: both `EXPO_PUBLIC_COACH_AI_RESEARCH=1` and
+  `EXPO_PUBLIC_COACH_AI_RANKING=1`.
+- One authenticated premium, cache-only request to
+  `POST /api/coach/ai-research/ranking`, max 24 exact ESPN identities,
+  1.2-second client deadline, parallel with existing context reads.
+  No model calls or paid odds calls are triggered by a Coach build.
+  Empty, missing, disabled, delayed or conflicting reports fall back to
+  the same evidence-only ranking.
+
+Ranking eligibility and all existing hard gates are unchanged. After each
+prop candidate independently qualifies:
+- Exact player name, exact team, verified event and unique verified athlete
+  identity must match. The model cannot supply player or team IDs.
+- A non-ESPN allowed official-domain citation plus an exact athlete-ID
+  ESPN questionable designation reported within 24h can lower rank by
+  four heuristic points. Confirmed out stays blocked by the old gate.
+- A directional usage claim can lower rank by six heuristic points if
+  independently observed stat logs corroborate a material change: latest
+  two completed games vs preceding three, at least 25% change and an
+  absolute threshold (4 minutes for basketball/soccer, 3 minutes for NHL,
+  1 opportunity for supported football/baseball stats). Uses only consistent
+  recorded metrics and sufficiently recent distinct dates. Declining usage
+  cautions overs; increasing usage cautions unders; contradictory signals
+  or missing data do not alter rank.
+- The maximum incremental penalty per option is six rank points,
+  non-stacking. No affirmative boost, odds, expected value, grade,
+  win probability, qualification or synthetic pick. Game moneylines,
+  unsupported markets, and Simulator scoring are unchanged.
+- Neither source citations nor agreement prove a source is current or
+  the model is accurate. Live report audit and historical outcome
+  comparison are required before public release.
+
+Local 10-leg A/B test (synthetic 6-game NBA/NFL/NHL slate, 132 posted
+candidate sides): 10/10 before and after; six props and four moneylines
+both; three corroborated usage-risk players went from three seated
+to zero, with three replacements. Six qualified prop sides were
+down-ranked across three players. This is a deliberately constructed
+risk-filter regression, not an actual result-based accuracy backtest.

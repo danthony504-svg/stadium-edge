@@ -1,3 +1,5 @@
+import { aiResearchRankingEnabled } from "./aiResearchContext.ts";
+import { aiResearchRankingEvents } from "./aiResearchRanking.ts";
 import { createCoachPropFunnel, type CoachPropFunnel, type CoachPropFunnelRecorder } from "../coachPropFunnel.ts";
 import { researchTimeoutDetails } from "./researchTimeout.ts";
 import { resolveCoachRequestMarketPolicy, RESEARCH_COLLEGE_HELD_NOTE, RESEARCH_MARKET_HELD_NOTE, RESEARCH_NO_ALLOWED_MARKETS_NOTE } from "./researchCollegeRequest.ts";
@@ -43,6 +45,7 @@ import {
   getGames,
   getLiveOdds,
   getCoachOdds,
+  getCoachAiResearchRanking,
   type EspnGame,
   type MatchupHistoryEntry,
   type OddsGame,
@@ -868,6 +871,14 @@ async function buildCoachParlayImpl(opts: {
             : Promise.resolve({ footballGameEnv: {} }),
       },
       {
+        fallback: [] as unknown[],
+        run: async (signal) => researchMode && aiResearchRankingEnabled() && activePropPool.length
+          ? getCoachAiResearchRanking(aiResearchRankingEvents(
+              researchEventBindings(filterPicksByAllowedSports(inputs.oddsGames, askSportScope, inputs.espnGames), inputs.espnGames, Date.now()),
+              activePropPool), signal)
+          : [],
+      },
+      {
         fallback: {} as Record<string, MatchupHistoryEntry>,
         run: async (signal) =>
           // Game-line / mixed tickets need mlLean opponent comparison (NFL parity).
@@ -891,6 +902,7 @@ async function buildCoachParlayImpl(opts: {
     earlyHistory,
     oppRushDefense,
     football,
+    aiResearchContexts,
     matchupHistoryRaw,
   ] = context.values;
   contextArm.dispose();
@@ -945,6 +957,7 @@ async function buildCoachParlayImpl(opts: {
       props: activePropPool,
       defense: oppRushDefense,
       history: earlyHistory,
+      aiResearchContexts: aiResearchRankingEnabled() ? aiResearchContexts : undefined,
       injuries: injuryPack.injuriesBySport,
       matchups: matchupHistoryRaw,
       moneylines: requestPolicy.moneylines,

@@ -1,4 +1,5 @@
 import { aiResearchEventForGame } from "./aiResearchContext.ts";
+import { createAiResearchRanker } from "./aiResearchRanking.ts";
 import { describeShortfall, type ShortfallInput } from "../coachShortfallReason.ts";
 import type { ParsedPick } from "../../components/PickCard.tsx";
 import type { EspnGame, InjuryTeam, MatchupHistoryEntry, OddsGame, PropPoolEntry } from "../api.ts";
@@ -84,6 +85,8 @@ export function selectResearchTicket(opts: {
   propFunnel?: ShortfallInput["propFunnel"];
   propWarning?: string;
   now?: number;
+  /** Optional batch of cached source-linked reports; never an eligibility gate. */
+  aiResearchContexts?: readonly unknown[];
 }) {
   const now = opts.now ?? Date.now();
   const drops = new Map(opts.preScreenDrops);
@@ -97,6 +100,9 @@ export function selectResearchTicket(opts: {
   };
   const bindings = researchEventBindings(opts.oddsGames, opts.games, now);
   const verifiedProps = new Map<ParsedPick, string>();
+  const ranker = createAiResearchRanker({rawContexts:opts.aiResearchContexts,bindings,props:opts.props,now});
+  const riskPlayers = new Set<string>();
+  let adjustedCandidates=0;
 
   function fresh(pick: ParsedPick, at = now) {
     if (!pick.startsAt || !(Date.parse(pick.startsAt) > at)) {
@@ -222,9 +228,16 @@ export function selectResearchTicket(opts: {
     // The verified matchup sample contributes coverage, while direction
     // comes from the player's observed results at the posted threshold.
     const matchPoints = Math.min(1, allowance.sampleSize / 10);
+    const rankRisk = ranker.adjust(row,bound,form,injury,market,ambiguous);
+    if(rankRisk.penalty>0){
+      adjustedCandidates++;
+      riskPlayers.add(JSON.stringify([sport,row.athleteId]));
+      used.push(...rankRisk.used);
+      observe(pick,"grading","ai_research_corroborated_rank_caution",{finalGate:"research_evidence",historyGames:form.length});
+    }
     const score = 100 * (hits - form.length / 2) / (form.length + 5) +
       matchPoints + positional.rankAdjustment + Math.min(1, minutes.length / 5) + (row.position ? 0.25 : 0) -
-      (tone === "doubt" ? 3 : 0);
+      (tone === "doubt" ? 3 : 0) - rankRisk.penalty;
     verifiedProps.set(pick, researchEventKey(bound));
     opts.audit?.recordVerifiedResearchBinding?.(pick);
     observe(pick, "grading", "qualified_for_staging", { finalGate: "research_evidence", historyGames: form.length });
@@ -348,6 +361,8 @@ export function selectResearchTicket(opts: {
   return {
     picks,
     researchThinEvidenceCount: seated.filter(row => row.thin.length > 0).length,
-    note: [`Research only. ${RESEARCH_RANKING_NOTICE}`, short, capNote, correlationNote, ...detail].filter(Boolean).join("\n\n"),
+    aiResearchRanking: { matchingReports: ranker.contextCount, adjustedCandidates, riskPlayers: riskPlayers.size },
+    note: [`Research only. ${RESEARCH_RANKING_NOTICE}`, short, capNote, correlationNote,
+      adjustedCandidates ? `AI research cross-check: ranked ${adjustedCandidates} qualified prop options lower across ${riskPlayers.size} player(s) due to corroborated availability or usage risks. Ranking heuristic only; no win probability.` : opts.aiResearchContexts !== undefined ? (ranker.contextCount ? "AI research: no corroborated ranking risks in the qualified prop options." : "AI research: no current matching ranking reports; existing evidence ranking used.") : "", ...detail].filter(Boolean).join("\n\n"),
   };
 }

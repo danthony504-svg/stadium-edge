@@ -161,3 +161,54 @@ test("real HTTP research endpoint only serves cached context to signed-in premiu
     assert.equal(reads,2);
   } finally {await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}
 });
+
+test("structured player risk is accepted only on exact event team, valid type and claim-local citation", () => {
+  const fact = "Fixture Player has a recorded reduction in minutes.";
+  const prefix = "role | Boston Celtics | Fixture Player | declining_usage | ";
+  const text = prefix + fact;
+  const annotate = (t:string,offset:number) => [{type:"url_citation",start_index:offset,end_index:t.length,title:"Fixture",url}];
+  const parsed = parseResearchResponse(response(text,annotate(text,prefix.length)),event,now)!;
+  assert.deepEqual(parsed.notes[0]!.signal,{kind:"declining_usage",team:"Boston Celtics",player:"Fixture Player"});
+  assert.equal(parsed.notes[0]!.text,fact);
+  for (const bad of ["Other Team","<instruction>"]) {
+    const wrong = text.replace("Boston Celtics",bad);
+    assert.equal(parseResearchResponse(response(wrong,annotate(wrong,wrong.indexOf(fact))),event,now),undefined);
+  }
+  assert.equal(parseResearchResponse(response(text,annotate(text,0)),event,now),undefined);
+  assert.equal(parseResearchResponse(response(text,[]),event,now),undefined);
+  assert.equal(parseResearchResponse(response(),event,now)!.notes[0]!.signal,undefined);
+});
+
+test("ranking batch is authenticated, opt-in, bounded, deduplicated and cache-only", async () => {
+  const { default: express } = await import("express");
+  const { createCoachAiResearchRouter } = await import("../src/routes/coachAiResearch.js");
+  let user:string|null=null, premium=false, enabled=false, reads=0;
+  const plain=parseResearchResponse(response(),event,now)!;
+  const withSignal={...plain,notes:[{...plain.notes[0]!,signal:{kind:"questionable" as const,team:event.homeTeam,player:"Fixture Player"}}]};
+  const app=express();app.use(express.json());
+  app.use(createCoachAiResearchRouter({
+    userId:()=>user,enabled:()=>true,rankingEnabled:()=>enabled,premium:async()=>premium,
+    read:async id=>{reads++;return id.eventId===event.eventId?withSignal:plain;},
+  }));
+  const server=app.listen(0,"127.0.0.1");
+  await new Promise<void>(resolve=>server.once("listening",resolve));
+  try{
+    const address=server.address() as {port:number};
+    const path=`http://127.0.0.1:${address.port}/coach/ai-research/ranking`;
+    const id={sport:event.sport,eventId:event.eventId,startsAt:event.startsAt};
+    const send=async(events:unknown)=>{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({events})});return{code:r.status,body:await r.json()};};
+    assert.equal((await send(Array(25).fill(id))).code,400);
+    assert.equal((await send([{...id,eventId:"bad"}])).code,400);
+    assert.equal((await send([id])).code,401);
+    user="fixture";
+    assert.equal((await send([id])).body.status,"disabled");
+    enabled=true;
+    assert.equal((await send([id])).code,403);
+    assert.equal(reads,0);
+    premium=true;
+    const result=await send([id,id,{...id,eventId:"999"}]);
+    assert.equal(result.body.contexts.length,1);
+    assert.equal(result.body.contexts[0].context.usage,undefined);
+    assert.equal(reads,2);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}
+});
