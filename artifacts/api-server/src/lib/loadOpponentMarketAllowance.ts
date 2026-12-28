@@ -1,3 +1,4 @@
+import { historicalOpponentPackTtl, COACH_OPPONENT_LOCAL_CAPACITY } from "./coachHistoricalPackTtl.js";
 import { enrichFootballEventRoster } from "./coachFootballEventRoster.js";
 import { coachSoccerLeagueHint } from "./coachSoccerLeagueHint.js";
 import { readFreshWarmPack } from "./coachEvidenceWarmCycle.js";
@@ -39,17 +40,16 @@ function bounded<T>(run: () => Promise<T>): Promise<T> {
   });
 }
 const empty: Pack = { rows: [], positionAllowances: null };
-const HOUR=60*60_000;
-const NCAAB_THIN_SOURCE_TTL=30*60_000;
-const NCAAB_THIN_POSITION_TTL=15*60_000;
 function verifiedNcaabThin(pack:Pack):boolean {
   return pack.scheduleSources===2 && pack.completedScheduleGames!==undefined && pack.completedScheduleGames<3;
 }
 function opponentPackTtl(ncaab:boolean,pack:Pack):number {
-  if (!ncaab) return pack.rows.length ? HOUR : 60_000;
-  if (pack.scheduleSources===2 && (pack.completedScheduleGames??5)<5) return NCAAB_THIN_SOURCE_TTL;
-  if (pack.rows.length) return coachWarmPackStatus(pack).positionState==="settled" ? HOUR : NCAAB_THIN_POSITION_TTL;
-  return 60_000;
+  return historicalOpponentPackTtl({
+    ncaab, hasRows:pack.rows.length>0,
+    verifiedThinSchedule:pack.scheduleSources===2 && (pack.completedScheduleGames??5)<5,
+    positionReady:ncaab && coachWarmPackStatus(pack).positionState==="settled",
+    verifiedCurrentSeason:ncaab && canReuseNcaabV12(pack),
+  });
 }
 
 function coachOpponentKey(sport:string,teamId:string,ownProduction=false) {
@@ -232,7 +232,7 @@ async function opponentMarketAllowanceEspn(
       }
       return { rows, positionAllowances, ...details };
     })).catch(error => error instanceof ThinScheduleError ? {...empty,completedScheduleGames:error.games} : empty).then(pack => {
-      if (!ready.has(key) && ready.size >= 256) ready.delete(ready.keys().next().value!);
+      if (!ready.has(key) && ready.size >= COACH_OPPONENT_LOCAL_CAPACITY) ready.delete(ready.keys().next().value!);
       ready.set(key, { expires: Date.now() + opponentPackTtl(ncaab,pack), pack });
       return pack;
     }).finally(() => pending.delete(key));
