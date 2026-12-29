@@ -1,3 +1,4 @@
+import { TennisCalendarUnavailable } from "../lib/activeTennisOddsKeys.js";
 import { countOddsOperationalEvent } from "../lib/oddsOperationalSummary.js";
 import { oddsRequestTelemetry, withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
 import { readCoachOddsCache, rememberCoachOddsSource, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
@@ -70,7 +71,17 @@ async (req, res): Promise<void> => {
   // leagues, tennis = the active ATP + WTA tournaments) which are fetched and
   // merged. Tennis keys are resolved dynamically from the live Odds API calendar
   // (the per-tournament keys change week to week); everything else is static.
-  const oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly || browseCacheOnly);
+  let oddsKeys: string[];
+  try {
+    oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly || browseCacheOnly);
+  } catch (err) {
+    if (!(err instanceof TennisCalendarUnavailable)) throw err;
+    req.log.warn({ caller, sportId, cacheOnly: coachCacheOnly || browseCacheOnly }, "tennis odds calendar unavailable");
+    res.status(coachCacheOnly || browseCacheOnly ? 409 : 503).json({
+      code: coachCacheOnly || browseCacheOnly ? "COACH_ODDS_CACHE_MISS" : "ODDS_CALENDAR_UNAVAILABLE",
+    });
+    return;
+  }
   // Table Tennis is winner-odds (moneyline) ONLY — it has no Odds API keys and
   // comes from the Bovada fallback, which lists only the match moneyline.
   // Tennis carries the match winner (h2h), game spread (handicap), and Total

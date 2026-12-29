@@ -1,3 +1,4 @@
+import { activeTennisOddsKeys, TennisCalendarUnavailable } from "./activeTennisOddsKeys.js";
 import { readCoachOddsCache } from "./coachOddsCache.js";
 import { oddsProviderFetch } from "./oddsProviderQuota.js";
 import { createSingleFlight } from "./singleFlight.js";
@@ -30,10 +31,8 @@ export const ODDS_SPORT_KEYS: Record<string, string | string[]> = {
   ncaaf: "americanfootball_ncaaf",
   ncaab: "basketball_ncaab",
   ufc: "mma_mixed_martial_arts",
-  // Fallback only — tennis keys are resolved dynamically (see resolveOddsKeys).
-  // The Odds API has a separate key per tournament, so a hardcoded major goes
-  // empty the moment that major ends.
-  tennis: ["tennis_atp_french_open", "tennis_wta_french_open"],
+  // Tennis has no fixed tournament key; use the verified active calendar.
+  tennis: [],
   // Table tennis has no Odds API coverage — empty keys force the Bovada
   // fallback (lib/games.ts BOVADA_PATHS), which serves the match moneyline.
   tabletennis: [],
@@ -60,14 +59,17 @@ export const ODDS_SPORT_KEYS: Record<string, string | string[]> = {
 // the live grass-court events live under entirely different keys). So for tennis
 // we discover the active ATP/WTA tournament keys from the Odds API sports list
 // (cached 30 min) and fetch those, keeping the tab in step with the live
-// calendar. Fail-safe: on any error, or if nothing is active, fall back to the
-// static keys.
+// calendar. Tennis distinguishes a verified empty calendar from an unavailable
+// calendar; cricket retains its legacy static fallback.
 export async function resolveOddsKeys(sportId: string, cacheOnly = false): Promise<string[]> {
   const raw = ODDS_SPORT_KEYS[sportId];
   const staticKeys = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
   if (sportId !== "tennis" && sportId !== "cricket") return staticKeys;
   const apiKey = process.env["ODDS_API_KEY"];
-  if (!apiKey) return staticKeys;
+  if (!apiKey) {
+    if (sportId === "tennis") throw new TennisCalendarUnavailable();
+    return staticKeys;
+  }
   const prefix = sportId === "tennis" ? "tennis_" : "cricket_";
   try {
     type SportsList = Array<{ key?: string; active?: boolean }>;
@@ -80,6 +82,11 @@ export async function resolveOddsKeys(sportId: string, cacheOnly = false): Promi
         return (await r.json()) as Array<{ key?: string; active?: boolean }>;
       },
     );
+    if (sportId === "tennis") {
+      const keys = activeTennisOddsKeys(list);
+      if (keys === null) throw new TennisCalendarUnavailable();
+      return keys;
+    }
     const active = list
       .filter(
         (s) =>
@@ -90,6 +97,7 @@ export async function resolveOddsKeys(sportId: string, cacheOnly = false): Promi
       .map((s) => s.key as string);
     return active.length ? active : staticKeys;
   } catch {
+    if (sportId === "tennis") throw new TennisCalendarUnavailable();
     return staticKeys;
   }
 }
