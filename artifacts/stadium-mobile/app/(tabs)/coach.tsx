@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -56,7 +57,7 @@ import {
 import { buildChatContext, streamChat, type ChatContext, type PropPoolEntry } from "@/lib/api";
 import { buildCoachParlay } from "@/lib/coach/buildParlay";
 import { isOpenCoachParlayAsk, resolveBuildLegTarget } from "@/lib/coach/parseAsk";
-import { COACH_QUICK_PROMPTS, COACH_WELCOME_TEXT, shouldShowCoachQuickPrompts } from "@/lib/coach/quickPrompts";
+import { COACH_QUICK_PROMPTS, COACH_WELCOME_TEXT, claimCoachQuickPrompt, shouldShowCoachQuickPrompts } from "@/lib/coach/quickPrompts";
 import {
   buildLiveCoachRecommendations,
   wantsLiveCoachAsk,
@@ -159,7 +160,7 @@ export default function CoachScreen() {
   const [attachedImages, setAttachedImages] = useState<{ uri: string; dataUrl: string }[]>([]);
   const [pickingImage, setPickingImage] = useState(false);
   const listRef = useRef<FlatList<CoachMessage>>(null);
-  const composerRef = useRef<TextInput>(null);
+  const quickPromptClaimRef = useRef(false);
   const showQuickPrompts = shouldShowCoachQuickPrompts({
     showComposer, welcomeOnly: messages.length === 1 && messages[0]?.id === "welcome",
     draft, busy, attachmentCount: attachedImages.length, pickingImage,
@@ -1147,6 +1148,7 @@ export default function CoachScreen() {
       };
       messagesRef.current = [welcome];
       setMessages([welcome]);
+      quickPromptClaimRef.current = false;
       autoPreviewOnFocusRef.current = false;
       autoPreviewStyleRef.current = launch.freePreviewStyle;
     }
@@ -1210,7 +1212,7 @@ export default function CoachScreen() {
           ListFooterComponent={showQuickPrompts ? (
             <View style={{ paddingHorizontal: 16, paddingTop: 12, alignItems: "flex-start", gap: 5 }}>
               <Text style={{ color: colors.mutedForeground, fontFamily: FONT.body, fontSize: 12, marginBottom: 2 }}>
-                Tap a suggestion, then send
+                Tap a suggestion to ask Coach
               </Text>
               {COACH_QUICK_PROMPTS.map((prompt) => (
                 <Pressable
@@ -1219,16 +1221,19 @@ export default function CoachScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={prompt.label}
                   accessibilityHint={prompt.id === "game-matchup"
-                    ? "Fills the message. Add the teams before sending."
+                    ? "Starts research on today's upcoming matchups."
                     : prompt.id === "longshot"
-                      ? "Fills a question about longshot odds and risks."
-                      : "Fills an editable message without sending it."}
+                      ? "Asks Coach to explain longshot odds and risks."
+                      : "Immediately sends this request to Coach."}
                   onPress={() => {
-                    // Match the composer's own auth/busy state; no send or odds
-                    // request occurs until the user presses Send.
-                    if (!showQuickPrompts) return;
-                    setDraft(prompt.ask);
-                    composerRef.current?.focus();
+                    // Claim synchronously: two rapid presses must not start a
+                    // second request or turn into a stop action.
+                    if (!claimCoachQuickPrompt(quickPromptClaimRef,
+                      showQuickPrompts && messagesRef.current.length === 1 &&
+                      messagesRef.current[0]?.id === "welcome")) return;
+                    Keyboard.dismiss();
+                    followLatestRef.current = true;
+                    void send(prompt.ask);
                   }}
                   style={({ pressed }) => ({
                     alignSelf: "flex-start",
@@ -1591,7 +1596,6 @@ export default function CoachScreen() {
             )}
           </Pressable>
           <TextInput
-            ref={composerRef}
             value={draft}
             onChangeText={setDraft}
             placeholder="Ask for a parlay, player props, matchup…"
