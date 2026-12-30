@@ -1,6 +1,6 @@
-import { activeTennisOddsKeys, TennisCalendarUnavailable } from "./activeTennisOddsKeys.js";
+import { activeTennisOddsKeys, TennisCalendarUnavailable, activeConfiguredSoccerOddsKeys, SoccerCalendarUnavailable, CONFIGURED_SOCCER_ODDS_KEYS } from "./activeTennisOddsKeys.js";
 import { readCoachOddsCache } from "./coachOddsCache.js";
-import { oddsProviderFetch } from "./oddsProviderQuota.js";
+import { oddsProviderFetch, type OddsCaller } from "./oddsProviderQuota.js";
 import { createSingleFlight } from "./singleFlight.js";
 import type { Request, Response, NextFunction } from "express";
 import { getAuth } from "@clerk/express";
@@ -19,15 +19,7 @@ export const ODDS_SPORT_KEYS: Record<string, string | string[]> = {
   wnba: "basketball_wnba",
   mlb: "baseball_mlb",
   nhl: "icehockey_nhl",
-  soccer: [
-    "soccer_fifa_world_cup",
-    "soccer_uefa_champs_league",
-    "soccer_france_ligue_one",
-    "soccer_brazil_campeonato",
-    "soccer_japan_j_league",
-    "soccer_italy_serie_b",
-    "soccer_spain_segunda_division",
-  ],
+  soccer: [...CONFIGURED_SOCCER_ODDS_KEYS],
   ncaaf: "americanfootball_ncaaf",
   ncaab: "basketball_ncaab",
   ufc: "mma_mixed_martial_arts",
@@ -61,27 +53,46 @@ export const ODDS_SPORT_KEYS: Record<string, string | string[]> = {
 // (cached 30 min) and fetch those, keeping the tab in step with the live
 // calendar. Tennis distinguishes a verified empty calendar from an unavailable
 // calendar; cricket retains its legacy static fallback.
-export async function resolveOddsKeys(sportId: string, cacheOnly = false): Promise<string[]> {
+export async function resolveOddsKeys(sportId: string, cacheOnly = false, caller: OddsCaller = "app_browse"): Promise<string[]> {
   const raw = ODDS_SPORT_KEYS[sportId];
   const staticKeys = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
-  if (sportId !== "tennis" && sportId !== "cricket") return staticKeys;
+  if (sportId !== "tennis" && sportId !== "cricket" && sportId !== "soccer") return staticKeys;
   const apiKey = process.env["ODDS_API_KEY"];
   if (!apiKey) {
     if (sportId === "tennis") throw new TennisCalendarUnavailable();
+    if (sportId === "soccer") throw new SoccerCalendarUnavailable();
     return staticKeys;
   }
   const prefix = sportId === "tennis" ? "tennis_" : "cricket_";
   try {
     type SportsList = Array<{ key?: string; active?: boolean }>;
-    const list = cacheOnly ? await readCoachOddsCache<SportsList>("odds:sportslist:v1") : await cachedJson<SportsList>(
+    // Soccer may discover its active keys on a cold calendar read. The sports
+    // list is the zero-credit endpoint, not a paid odds refresh. Single flight
+    // and failure cooldown prevent repeated discovery during provider outages.
+    const discover = () => cachedJson<SportsList>(
       "odds:sportslist:v1",
       30 * 60 * 1000,
       async () => {
-        const r = await oddsProviderFetch(`https://api.the-odds-api.com/v4/sports/?apiKey=${apiKey}`, "app_browse");
+        if (await rateLimitHit("odds-calendar-discovery", 60_000, 1)) throw new Error("Odds calendar discovery cooling down");
+        const r = await oddsProviderFetch(`https://api.the-odds-api.com/v4/sports/?apiKey=${apiKey}`, caller);
+        // Do not cache malformed responses as a verified empty calendar.
         if (!r.ok) throw new Error(`Odds API sports list ${r.status}`);
-        return (await r.json()) as Array<{ key?: string; active?: boolean }>;
+        const rows: unknown = await r.json();
+        if (activeTennisOddsKeys(rows) === null) throw new Error("Invalid odds calendar");
+        return rows as SportsList;
       },
     );
+    const list = cacheOnly
+      ? await readCoachOddsCache<SportsList>("odds:sportslist:v1").catch(err => {
+          if (sportId !== "soccer") throw err;
+          return discover();
+        })
+      : await discover();
+    if (sportId === "soccer") {
+      const keys = activeConfiguredSoccerOddsKeys(list);
+      if (keys === null) throw new SoccerCalendarUnavailable();
+      return keys;
+    }
     if (sportId === "tennis") {
       const keys = activeTennisOddsKeys(list);
       if (keys === null) throw new TennisCalendarUnavailable();
@@ -98,6 +109,7 @@ export async function resolveOddsKeys(sportId: string, cacheOnly = false): Promi
     return active.length ? active : staticKeys;
   } catch {
     if (sportId === "tennis") throw new TennisCalendarUnavailable();
+    if (sportId === "soccer") throw new SoccerCalendarUnavailable();
     return staticKeys;
   }
 }

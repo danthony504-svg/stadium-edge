@@ -4,6 +4,7 @@ import { rateLimitHit, reserveDailyOddsCredits } from "./store.js";
 import { oddsRequestTelemetry } from "./oddsRequestTelemetry.js";
 import { paceOddsProvider, type PaceTiming } from "./oddsProviderPacing.js";
 import { logger } from "./logger.js";
+import { sendTelegramMessage } from "./telegramAlert.js";
 
 export const ODDS_QUOTA_EXHAUSTED = "ODDS_PROVIDER_QUOTA_EXHAUSTED";
 
@@ -31,12 +32,15 @@ function headerInteger(headers: Headers, name: string): number | null {
   return raw != null && /^\d+$/.test(raw) ? Number(raw) : null;
 }
 
-export async function sendOddsCreditAlert(text: string): Promise<boolean> {
-  const destination = process.env.ODDS_CREDIT_ALERT_WEBHOOK_URL;
-  if (!destination) return false;
+export async function sendOddsCreditAlert(text: string, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch): Promise<boolean> {
+  const destination = env.ODDS_CREDIT_ALERT_WEBHOOK_URL?.trim();
+  if (!destination) {
+    const result = await sendTelegramMessage(text, env, fetchFn);
+    return result.ok && !result.skipped;
+  }
   try {
     if (new URL(destination).protocol !== "https:") return false;
-    const result = await fetch(destination, {
+    const result = await fetchFn(destination, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ text }), signal: AbortSignal.timeout(3000), redirect: "error",
     });
@@ -48,6 +52,7 @@ export function reportOddsOperationalAlert(kind: string, message: string): void 
   void (async () => {
     if (await rateLimitHit(`odds-ops-alert:${kind}`, 15 * 60_000, 1)) return;
     if (!await sendOddsCreditAlert(message)) logger.warn({ kind }, "odds operational alert delivery unavailable");
+    else logger.info({ kind }, "odds operational alert delivered");
   })().catch(() => logger.warn({ kind }, "odds operational alert failed"));
 }
 

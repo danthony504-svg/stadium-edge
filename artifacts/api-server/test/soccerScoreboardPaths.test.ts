@@ -8,13 +8,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("ESPN soccer scoreboards cover Odds soccer league families (source)", () => {
   const sports = readFileSync(join(root, "src/lib/sports.ts"), "utf8");
+  const calendar = readFileSync(join(root, "src/lib/activeTennisOddsKeys.ts"), "utf8");
+  assert.match(sports, /soccer: \[\.\.\.CONFIGURED_SOCCER_ODDS_KEYS\]/);
   const games = readFileSync(join(root, "src/routes/games.ts"), "utf8");
 
-  assert.match(sports, /soccer_france_ligue_one/);
-  assert.match(sports, /soccer_brazil_campeonato/);
-  assert.match(sports, /soccer_japan_j_league/);
-  assert.match(sports, /soccer_italy_serie_b/);
-  assert.match(sports, /soccer_spain_segunda_division/);
+  assert.match(calendar, /soccer_france_ligue_one/);
+  assert.match(calendar, /soccer_brazil_campeonato/);
+  assert.match(calendar, /soccer_japan_j_league/);
+  assert.match(calendar, /soccer_italy_serie_b/);
+  assert.match(calendar, /soccer_spain_segunda_division/);
 
   // Scoreboard merge must include club leagues beyond UCL + WC — otherwise
   // Coach phones TEAM_IDS_UNRESOLVED for Ligue 1 / Brazil / etc.
