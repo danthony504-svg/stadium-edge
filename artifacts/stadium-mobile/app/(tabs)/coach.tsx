@@ -56,6 +56,7 @@ import {
 import { buildChatContext, streamChat, type ChatContext, type PropPoolEntry } from "@/lib/api";
 import { buildCoachParlay } from "@/lib/coach/buildParlay";
 import { isOpenCoachParlayAsk, resolveBuildLegTarget } from "@/lib/coach/parseAsk";
+import { COACH_QUICK_PROMPTS, COACH_WELCOME_TEXT, shouldShowCoachQuickPrompts } from "@/lib/coach/quickPrompts";
 import {
   buildLiveCoachRecommendations,
   wantsLiveCoachAsk,
@@ -146,7 +147,7 @@ export default function CoachScreen() {
     {
       id: "welcome",
       role: "assistant",
-      text: "Ask for a parlay, value bet, or matchup. Picks are grounded in tonight's real odds — never invented.",
+      text: COACH_WELCOME_TEXT,
     },
   ]);
   const [statusPick,setStatusPick] = useState<ParsedPick | null>(null);
@@ -158,6 +159,11 @@ export default function CoachScreen() {
   const [attachedImages, setAttachedImages] = useState<{ uri: string; dataUrl: string }[]>([]);
   const [pickingImage, setPickingImage] = useState(false);
   const listRef = useRef<FlatList<CoachMessage>>(null);
+  const composerRef = useRef<TextInput>(null);
+  const showQuickPrompts = shouldShowCoachQuickPrompts({
+    showComposer, welcomeOnly: messages.length === 1 && messages[0]?.id === "welcome",
+    draft, busy, attachmentCount: attachedImages.length, pickingImage,
+  });
   const followLatestRef = useRef(true);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -1137,7 +1143,7 @@ export default function CoachScreen() {
     if (launch?.freshThread && !busy) {
       const welcome: CoachMessage = {
         id: "welcome", role: "assistant",
-        text: "Ask for a parlay, value bet, or matchup. Picks are grounded in tonight's real odds — never invented.",
+        text: COACH_WELCOME_TEXT,
       };
       messagesRef.current = [welcome];
       setMessages([welcome]);
@@ -1184,7 +1190,7 @@ export default function CoachScreen() {
             AI Coach
           </Text>
           <Text style={{ color: colors.mutedForeground, fontFamily: FONT.body, fontSize: 13 }}>
-            Picks grounded in tonight's real odds — never invented.
+            Research-backed picks using posted odds. No guaranteed outcomes.
           </Text>
         </View>
       </AppHeader>
@@ -1198,7 +1204,52 @@ export default function CoachScreen() {
           ref={listRef}
           data={messages}
           keyExtractor={(m) => m.id}
-          contentContainerStyle={{ paddingBottom: 16, gap: 10 }}
+          contentContainerStyle={{ paddingBottom: 16, gap: 10, flexGrow: showQuickPrompts ? 1 : undefined }}
+          keyboardShouldPersistTaps="handled"
+          ListFooterComponentStyle={showQuickPrompts ? { marginTop: "auto" } : undefined}
+          ListFooterComponent={showQuickPrompts ? (
+            <View style={{ paddingHorizontal: 16, paddingTop: 12, alignItems: "flex-start", gap: 5 }}>
+              <Text style={{ color: colors.mutedForeground, fontFamily: FONT.body, fontSize: 12, marginBottom: 2 }}>
+                Tap a suggestion, then send
+              </Text>
+              {COACH_QUICK_PROMPTS.map((prompt) => (
+                <Pressable
+                  key={prompt.id}
+                  testID={`coach-quick-prompt-${prompt.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={prompt.label}
+                  accessibilityHint={prompt.id === "game-matchup"
+                    ? "Fills the message. Add the teams before sending."
+                    : prompt.id === "longshot"
+                      ? "Fills a question about longshot odds and risks."
+                      : "Fills an editable message without sending it."}
+                  onPress={() => {
+                    // Match the composer's own auth/busy state; no send or odds
+                    // request occurs until the user presses Send.
+                    if (!showQuickPrompts) return;
+                    setDraft(prompt.ask);
+                    composerRef.current?.focus();
+                  }}
+                  style={({ pressed }) => ({
+                    alignSelf: "flex-start",
+                    minHeight: 44,
+                    justifyContent: "center",
+                    borderRadius: 22,
+                    borderWidth: 1.5,
+                    borderColor: colors.primary,
+                    backgroundColor: colors.background,
+                    paddingHorizontal: 16,
+                    paddingVertical: 8,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <Text style={{ color: colors.foreground, fontFamily: FONT.bold, fontSize: 13 }}>
+                    {prompt.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
             followLatestRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 100;
           }}
@@ -1540,9 +1591,10 @@ export default function CoachScreen() {
             )}
           </Pressable>
           <TextInput
+            ref={composerRef}
             value={draft}
             onChangeText={setDraft}
-            placeholder="Ask for a parlay, value bet, matchup…"
+            placeholder="Ask for a parlay, player props, matchup…"
             placeholderTextColor={colors.mutedForeground}
             editable={!busy}
             multiline
