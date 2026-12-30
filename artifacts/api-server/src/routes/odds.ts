@@ -1,12 +1,13 @@
-import { TennisCalendarUnavailable } from "../lib/activeTennisOddsKeys.js";
+import { TennisCalendarUnavailable, SoccerCalendarUnavailable } from "../lib/activeTennisOddsKeys.js";
 import { countOddsOperationalEvent } from "../lib/oddsOperationalSummary.js";
 import { oddsRequestTelemetry, withOddsRequestTelemetry } from "../lib/oddsRequestTelemetry.js";
-import { readCoachOddsCache, rememberCoachOddsSource, rememberOddsCacheFill } from "../lib/coachOddsCache.js";
+import { readCoachOddsCache, rememberCoachOddsSource } from "../lib/coachOddsCache.js";
 import { oddsProviderFetch, type OddsCaller } from "../lib/oddsProviderQuota.js";
-import { bulkOddsCacheKey, fetchBulkOdds, recoverBulkOdds } from "../lib/oddsColdStart.js";
+import { bulkOddsCacheKey, warmBulkOdds, recoverBulkOdds } from "../lib/oddsColdStart.js";
 import { Router, type IRouter } from "express";
 import { GetOddsQueryParams, GetOddsResponse } from "@workspace/api-zod";
 import { ODDS_SPORT_KEYS, resolveOddsKeys, cachedJson, rateLimit } from "../lib/sports";
+import { filterGamePeriodOddsKeys } from "../lib/oddsPeriodKeys.js";
 import { mergeAltPeriodMarkets } from "../lib/oddsAltDevig";
 import { resolveWorldCupTeam } from "./props";
 
@@ -73,10 +74,10 @@ async (req, res): Promise<void> => {
   // (the per-tournament keys change week to week); everything else is static.
   let oddsKeys: string[];
   try {
-    oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly || browseCacheOnly);
+    oddsKeys = await resolveOddsKeys(sportId, coachCacheOnly || browseCacheOnly, caller);
   } catch (err) {
-    if (!(err instanceof TennisCalendarUnavailable)) throw err;
-    req.log.warn({ caller, sportId, cacheOnly: coachCacheOnly || browseCacheOnly }, "tennis odds calendar unavailable");
+    if (!(err instanceof TennisCalendarUnavailable) && !(err instanceof SoccerCalendarUnavailable)) throw err;
+    req.log.warn({ caller, sportId, cacheOnly: coachCacheOnly || browseCacheOnly }, `${sportId} odds calendar unavailable`);
     res.status(coachCacheOnly || browseCacheOnly ? 409 : 503).json({
       code: coachCacheOnly || browseCacheOnly ? "COACH_ODDS_CACHE_MISS" : "ODDS_CALENDAR_UNAVAILABLE",
     });
@@ -121,8 +122,6 @@ async (req, res): Promise<void> => {
     const perKey = await Promise.all(
       oddsKeys.map(async (key, keyIndex) => {
         const cacheKey = bulkOddsCacheKey(key);
-        const ttlMs = 5 * 60_000;
-        const load = () => fetchBulkOdds<RawOddsGame>(key, bulkMarkets, caller);
         try {
           if (coachCacheOnly || browseCacheOnly) {
             countOddsOperationalEvent("cacheLookups");
@@ -134,23 +133,34 @@ async (req, res): Promise<void> => {
               countOddsOperationalEvent("cacheMisses");
               req.log.info({ caller, sportKey: key, outcome: "miss" }, "bulk odds cache lookup");
               try {
-                const providerIndex = sportId === "soccer" ? oddsKeys.indexOf("soccer_uefa_champs_league") : 0;
-                return await recoverBulkOdds<RawOddsGame>(key, bulkMarkets, keyIndex === providerIndex);
+                const preferredSoccerIndex = oddsKeys.indexOf("soccer_uefa_champs_league");
+                const providerIndex = sportId === "soccer" && preferredSoccerIndex >= 0 ? preferredSoccerIndex : 0;
+                const rows = await recoverBulkOdds<RawOddsGame>(key, bulkMarkets, keyIndex === providerIndex);
+                req.log.info({ caller, sportKey: key, recovery: "fresh" }, "bulk odds cache recovery");
+                return rows;
               } catch (err) {
                 if (!coachCacheOnly) throw err;
-                return await readCoachOddsCache<RawOddsGame[]>(cacheKey, undefined, true);
+                const rows = await readCoachOddsCache<RawOddsGame[]>(cacheKey, undefined, true);
+                req.log.info({ caller, sportKey: key, recovery: "retained_or_fresh" }, "bulk odds cache recovery");
+                return rows;
               }
             }
           }
-          return await cachedJson(cacheKey, ttlMs, () =>
-            rememberOddsCacheFill(cacheKey, ttlMs, () => rememberCoachOddsSource(cacheKey, load)));
+          return await warmBulkOdds<RawOddsGame>(key, bulkMarkets, caller);
         } catch {
-          if (coachCacheOnly) unavailableCacheKeys++;
+          if (coachCacheOnly || browseCacheOnly) {
+            req.log.warn({ caller, sportKey: key, recovery: "unavailable" }, "bulk odds cache recovery");
+          }
+          unavailableCacheKeys++;
           return [] as RawOddsGame[];
         }
       }),
     );
     let games = perKey.flat();
+    if (scheduled && unavailableCacheKeys > 0 && unavailableCacheKeys === oddsKeys.length) {
+      res.status(503).json({ code: "ODDS_SCHEDULED_FILL_UNAVAILABLE" });
+      return;
+    }
     if (coachCacheOnly && unavailableCacheKeys > 0 && unavailableCacheKeys === oddsKeys.length) {
       res.status(409).json({ code: "COACH_ODDS_CACHE_MISS" });
       return;
@@ -263,7 +273,7 @@ async (req, res): Promise<void> => {
     const upcoming = skipAltPeriod || (browseCacheOnly && !openedEvent) ? [] : games.filter((g) => {
       const t = new Date(g.commence_time).getTime();
       return !isNaN(t) && t > (scheduled ? now : now - 30 * 60 * 1000) && t < now + WINDOW_MS;
-    }).slice(0, 20); // cap credit spend — raised for full-board period/alt coverage
+    }).sort((a, b) => Date.parse(a.commence_time) - Date.parse(b.commence_time)).slice(0, 20); // cap credit spend — raised for full-board period/alt coverage
     // Per-event extra markets: alternate ladders PLUS period markets
     // (game-level halves/quarters: h2h/spreads/totals for h1, h2, q1-q4,
     // plus alternate_spreads_h1 and alternate_totals_h1 — the "half lines"
@@ -323,7 +333,10 @@ async (req, res): Promise<void> => {
     const periodMarketsFor = (sportKey: string) => {
       if (sportKey.startsWith("baseball")) return PERIOD_MARKETS_BASEBALL;
       if (sportKey.startsWith("soccer")) return PERIOD_MARKETS_SOCCER;
-      return PERIOD_MARKETS_DEFAULT;
+      // The men's NCAA basketball feed is played in halves, not quarters.
+      // Keep every actual game/half/team-total market, avoiding unsupported
+      // quarter reservations (no change to NBA/WNBA/football).
+      return filterGamePeriodOddsKeys(sportKey, PERIOD_MARKETS_DEFAULT);
     };
     // Alt/period outcomes retain per-book prices + honest no-vig (exact
     // event/market/period/side/point identity; never synthesize opposing sides).

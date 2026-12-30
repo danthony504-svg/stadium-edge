@@ -326,8 +326,6 @@ export async function sendTelegramMessage(
   const chatId = (env.TELEGRAM_CHAT_ID ?? "").trim();
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 5_000);
     const res = await fetchFn(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -336,20 +334,22 @@ export async function sendTelegramMessage(
         text: text.slice(0, 3500),
         disable_web_page_preview: true,
       }),
-      signal: ac.signal,
+      signal: AbortSignal.timeout(5_000),
+      redirect: "error",
     });
-    clearTimeout(timer);
     if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      logger.warn(
-        { status: res.status, detail: detail.slice(0, 200) },
-        "telegram send failed",
-      );
+      logger.warn({ status: res.status }, "telegram send failed");
       return { ok: false, error: `http ${res.status}` };
     }
+    const result: unknown = await res.json().catch(() => null);
+    if (!result || typeof result !== "object" || !("ok" in result) || result.ok !== true) {
+      logger.warn("telegram response did not acknowledge delivery");
+      return { ok: false, error: "telegram delivery not acknowledged" };
+    }
     return { ok: true };
-  } catch (err) {
-    logger.warn({ err }, "telegram send error");
-    return { ok: false, error: err instanceof Error ? err.message : "send failed" };
+  } catch {
+    // Never log the request URL, token, chat ID, or response body.
+    logger.warn("telegram send error");
+    return { ok: false, error: "send failed" };
   }
 }

@@ -69,10 +69,25 @@ const bulkOddsMemory: OddsMemoryCache = {
 const eventOddsMemory: OddsMemoryCache = {
   entries: new Map(), bytes: 0, maxBytes: 24 * 1024 * 1024, maxEntries: 384,
 };
+// Prevent high-volume ESPN box-score writes from evicting the live calendar
+// or current-season NCAA research packs. These are byte- and entry-bounded
+// cache partitions, not an extension of their evidence or quote TTLs.
+const calendarMemory: OddsMemoryCache = {
+  entries: new Map(), bytes: 0, maxBytes: 512 * 1024, maxEntries: 2,
+};
+const ncaabPackMemory: OddsMemoryCache = {
+  entries: new Map(), bytes: 0, maxBytes: 16 * 1024 * 1024, maxEntries: 512,
+};
+const schoolEvidenceMemory: OddsMemoryCache = {
+  entries: new Map(), bytes: 0, maxBytes: 8 * 1024 * 1024, maxEntries: 128,
+};
 const retainedOddsPrefix = "coach:odds-retained:";
 
 function oddsMemoryCache(key: string): OddsMemoryCache | undefined {
   const source = key.startsWith(retainedOddsPrefix) ? key.slice(retainedOddsPrefix.length) : key;
+  if (source === "odds:sportslist:v1") return calendarMemory;
+  if (source.startsWith("opponent-markets:ncaab:")) return ncaabPackMemory;
+  if (source.startsWith("coach-ncaab-school-evidence:")) return schoolEvidenceMemory;
   if (/^odds:[^:]+:us:v4$/.test(source)) return bulkOddsMemory;
   if (/^(odds:[^:]+:us:alt:|props(?:-[^:]+)?:production:)/.test(source)) return eventOddsMemory;
   return undefined;

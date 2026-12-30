@@ -126,6 +126,9 @@ async function opponentMarketAllowanceEspn(
   const {baseKey,path,key,version,cacheKey}=coachOpponentKey(sport,teamId,ownProduction);
   const old = ready.get(key);
   if (old && old.expires > Date.now()) {
+    // Keep an actively used pack in the bounded LRU without re-dating it.
+    ready.delete(key);
+    ready.set(key, old);
     if (old.pack.rows.length) return result(old.pack,"settled");
     if (ncaab && verifiedNcaabThin(old.pack)) return result(old.pack,"unavailable","unavailable");
   }
@@ -232,7 +235,8 @@ async function opponentMarketAllowanceEspn(
       }
       return { rows, positionAllowances, ...details };
     })).catch(error => error instanceof ThinScheduleError ? {...empty,completedScheduleGames:error.games} : empty).then(pack => {
-      if (!ready.has(key) && ready.size >= COACH_OPPONENT_LOCAL_CAPACITY) ready.delete(ready.keys().next().value!);
+      ready.delete(key);
+      if (ready.size >= COACH_OPPONENT_LOCAL_CAPACITY) ready.delete(ready.keys().next().value!);
       ready.set(key, { expires: Date.now() + opponentPackTtl(ncaab,pack), pack });
       return pack;
     }).finally(() => pending.delete(key));
